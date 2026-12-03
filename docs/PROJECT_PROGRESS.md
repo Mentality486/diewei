@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-03（阶段 4 API 设计交付：155 接口 / 111 错误码 / OpenAPI 双工具零 error）
-**当前阶段**：阶段 4（API 设计）— **已完成，等待用户审核**
-**下一阶段**：阶段 5（工程结构落地）
+**最后更新**：2026-12-03（阶段 5 工程结构落地完成：三端工程 + 七道门禁全绿）
+**当前阶段**：阶段 5（工程结构落地）— **已完成，等待用户审核**
+**下一阶段**：阶段 6（模块开发，11 批）
 
 ---
 
@@ -17,7 +17,7 @@
 | 2 | 系统架构设计 | ✅ 完成 | Mermaid 图 + 选型理由 | ✅ 用户已确认（m00552） |
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
-| 5 | 工程结构落地 | ⬜ 未开始 | 编译/构建/compose 通过 | — |
+| 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
 | 6 | 模块开发（11 批） | ⬜ 未开始 | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
@@ -184,10 +184,120 @@
 
 ---
 
-## 四、未完成 / 明确不做（当前阶段）
+## 四、阶段 5 完成明细
 
-- 未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。
-- 未创建 `diewei-server` / `diewei-app` / `diewei-admin-web`（阶段 5 起）。
+### 4.1 产出文件（三端工程 + 编排 + 文档，共 108 文件 / 12956 行）
+
+**后端 `diewei-server/`（10 pom + 46 java = 3596 行）**
+
+| 模块 | 文件 | 行数 | 内容 |
+| --- | ---: | ---: | --- |
+| `diewei-common` | 20 | 1668 | `ApiResponse`/`ErrorCode`(生成 112 码)/`BizException`/`RequestIdHolder`/`CursorPage`/`OffsetPage`/`PageQuery`/`ValidationDetail`/`TenantPrincipal`/`TenantContext`/8 枚举/`PermissionCode`(21 码)/`RequirePermission` |
+| `diewei-domain` | 10 | 498 | `Tenant`/`AppUser`/`UserProfile`/`UserSetting`/`QuotaAccount` + 4 Mapper + `MessageStateMachine` |
+| `diewei-security` | 8 | 657 | `JwtProperties`/`JwtTokenProvider`(双 audience 双密钥)、6 环过滤器、`FilterErrorWriter`、`SecurityConfig`(Argon2id) |
+| `diewei-gateway` | 4 | 342 | `ModelGateway`、`ModelProviderAdapter`(3 协议)、`ChatChunk`、`ChatStream` |
+| `diewei-application` | 1 | 26 | 用例层约定（事务边界、AR-06 禁令） |
+| `diewei-api` | 1 | 175 | `GlobalExceptionHandler`（11 个 handler） |
+| `diewei-admin` / `diewei-worker` | 0 | 0 | 仅 pom（未开始，非"完成"） |
+| `diewei-boot` | 1 | 22 | `DieweiApplication` |
+| 测试 | 1 | 208 | `ArchitectureTest`（AR-01~AR-08） |
+
+**后台 `diewei-admin-web/`（18 文件 / 2319 行）**：`api/`(types/permissions/http/admin)、`stores/auth`、`router`(权限守卫)、`layouts/AdminLayout`、8 个页面（登录/总览/健康/用户列表/用户详情/账号/403/404）、`vite.config.ts` + `tsconfig.json` + `pnpm-workspace.yaml`。
+
+**App `diewei-app/`（15 文件 / 1972 行）**：`app/`(组装 + `AppState` + 三态 `BootstrapView`)、`core/`(config/theme/error/network/storage)、`domain/models`、`data/repositories`、`features/auth|home`、`test/widget_test.dart`。
+
+**编排 `docker/`（291 行）**：`docker-compose.yml`(174)、`Dockerfile`(67，两阶段 + 非 root uid 1001)、`.env.example`(50)。
+
+**文档 `docs/05-engineering/`（4 份）**：`ENGINEERING_STANDARDS.md`(277)、`PROJECT_LAYOUT.md`(309)、`BUILD_REPORT.md`、`STAGE5_ACCEPTANCE_REPORT.md`。
+
+**工具 `tools/codegen/`（1 个）**：`gen_java_errorcode.py`（从 `api_errors.py` 生成 Java 枚举，`--check` 逐字节比对）。
+
+### 4.2 关键工程决策（D-049~D-055，详见 DECISION_LOG）
+
+1. **错误码从 Python 源数据生成 Java 枚举**（D-049）：`tools/codegen/gen_java_errorcode.py` 单向生成 + `--check` 门禁。手抄 111 个码必然漂移。
+2. **ArchUnit 规则放 `diewei-boot`**（D-050）：只有 boot 依赖全部 9 模块，同一 ClassLoader 才看得见所有类；放单模块里规则对空集合恒真、**静默失效**。配套 `requireSamples(pkg)` 先断言包下确有类。
+3. **前端只登记已实现页面**（D-051）：41 页只做 8 页，未实现的**不登记路由**——登记空组件等于 `AGENTS.md` §5.1 禁止的"空文件冒充完成"，且会让 `pnpm build` 绿灯而跑起来白屏。
+4. **`ApiClient` 单飞 refresh**（D-052）：refresh 是 ROTATED 轮换制，并发三个 401 各发一次会把新 token 用旧 token 判重放（1107）并**吊销该设备全部会话**——一次冷启动就能踢人下线。用 `Completer` 合并并发刷新。
+5. **运行时 Swagger 关闭**（D-053）：`docs/04-api/OPENAPI.yaml` 是唯一真相源，运行时文档会造出第二真相源。
+6. **对象存储镜像从 `minio/minio` 改为 `pgsty/silo`**（D-054）：MinIO 2025-10-23 停止发布社区版、Docker Hub 已下架、quay.io 需登录（401）。Silo 是社区维护分支，`entrypoint`/`cmd`/`MINIO_*` 变量全兼容。
+7. **项目内自带 `.mvn/settings.xml`**（D-055）：用户全局 `settings.xml` 的私有 Nexus 配了 `<mirrorOf>*</mirrorOf>` 且不可达（`http://10.7.0.185:8081` 超时），导致 Maven 直接失败且不回落中央仓。项目内 `<mirrorOf>central</mirrorOf>` 指阿里云，**未改动用户全局配置**（仅备份）。
+
+### 4.3 验证结果（七道门禁全绿，`database/scripts/gate_stage5.sh` 一键复现）
+
+| # | 门禁 | 结果 |
+| --- | --- | --- |
+| 1 | `gen_java_errorcode.py --check` | ✅ 112 个码逐字节一致 |
+| 2 | `gen_openapi.py --check` | ✅ 155 接口 / 111 码 / 217 schema |
+| 3 | `mvn -q -B clean package` | ✅ rc=0，jar **62 MB**，62 个 class |
+| 4 | `mvn -B test` | ✅ 8 tests / 0 failures / 1.441 s |
+| 5 | `pnpm build` | ✅ rc=0，1712 modules，24 产物，`dist` 1.6 MB，4.72 s |
+| 6 | `flutter analyze` | ✅ `No issues found!`（8.3 s） |
+| 7 | `flutter test` | ✅ `+2: All tests passed!` |
+
+**基础设施实测**：`docker compose up -d postgres redis minio` → 三容器 **healthy**（`diewei-postgres` 5432 / `diewei-redis` 6380→6379 / `diewei-minio` 9000-9001）；`docker compose config --quiet` 通过。
+
+**Flyway 实跑**（`java -jar` 起 boot 连上述 PG）：6 个迁移全部 `success=t`，`information_schema.tables` 计数 **126**。
+
+**接口探活**：`GET /actuator/health` → 200 `{"status":"UP"}`；`GET /api/v1/me` 无 token → 401；`GET /api/v1/nope` 无 token → 401（非 404，见 §4.4 第 5 条）。
+
+### 4.4 本阶段发现的真实问题（10 条，均已处置或登记）
+
+1. **`mvn test` 绿而 `mvn clean package` 红**（最隐蔽）：`ArchitectureTest` 用了 `DO_NOT_INCLUDE_JARS`，`mvn test` 时兄弟模块依赖是 `target/classes` 目录、扫得到；`package` 时已打 jar 被过滤成空 → 6 条规则报「规则样本为空」。删掉该选项后两者一致。**教训：只在一个 Maven 阶段成立的测试配置，必须两个阶段各验一次。**
+2. **MinIO 镜像下架**：`pull access denied for minio/minio`。实测 `bitnami/minio`/`quay.io/minio` 均不可用，改用 `pgsty/silo`。
+3. **`flutter analyze` 有 info 即非零**：9 条 `package:flutter/material.dart` 弃用 info + 2 条 `prefer_initializing_formals` + 3 条脚手架 `test/widget_test.dart` 的 error。逐条修到 `No issues found!`——出口条件「无 error」实际要「零 issue」。
+4. **`SecurityConfig` 缺失导致 `Using generated security password`**：Spring Security 默认内存用户被装配。写显式配置关掉 basic/formLogin，`PasswordEncoder` 用 `Argon2PasswordEncoder(16,32,1,16384,2)`。
+5. **401 优先于 404 是设计如此**：`AuthorizationFilter` 在 `DispatcherServlet` 之前拦下非公开路径，不向未认证者泄露「路是否存在」，与 1004 口径一致。
+6. **宿主机 6379 被 Windows 侧 `redis-server`(PID 7468) 占用**：Docker Desktop 端口转发报 `/forwards/expose 500`。redis 宿主端口改 6380（可 `DIEWEI_REDIS_HOST_PORT` 覆盖）。
+7. **`.env` 变量名与 `application.yml` 不匹配**：首版写 `DB_HOST`/`REDIS_HOST`，应用根本不读。改为 `DIEWEI_DB_URL`/`DIEWEI_REDIS_HOST` 等。
+8. **`ErrorCode.METHOD_NOT_ALLOWED` 不存在**：契约 111 个业务码中无 405 对应码。不编造，改 `buildWithStatus(405, INVALID_PARAM, "不支持的请求方法", null)`。
+9. **V5 迁移的 `WARN ... already a transaction in progress (25001)`**：V5 内部有显式 `BEGIN`，与 Flyway 事务叠加。不阻断（`success=t`），阶段 6 清理。
+10. **pnpm 12 的构建白名单键名变更**：`package.json` 的 `pnpm.onlyBuiltDependencies` 失效，须写 `pnpm-workspace.yaml` 的 `allowBuilds`；用旧名会静默忽略并每次 install 报 `ERR_PNPM_IGNORED_BUILDS`。
+
+### 4.5 对照契约修正的 7 处偏差（写代码时才暴露）
+
+| # | 我按"常见做法"猜的 | 契约实际 |
+| --- | --- | --- |
+| 1 | 公开路径含 `/auth/password/reset-request`、`/auth/email/verify` | 真实为 `/verify-email`、`/resend-verification`、`/forgot-password`、`/reset-password` |
+| 2 | access token 默认 2h | **900s** |
+| 3 | 后台错误码只写 8 个，`2006`=`ADMIN_LOCKED` | 13 个，`2006`=`ADMIN_CANNOT_MODIFY_SELF` |
+| 4 | 改密用 POST | **PUT** `/admin/me/password` |
+| 5 | 用户状态可置 `LOCKED` | 枚举只有 `ACTIVE`/`DISABLED`（`LOCKED` 是登录失败自动触发的临时态） |
+| 6 | 自造 `AdminUserDetail extends AdminUserListItem` 两层 | 列表与详情**共用** `AdminUserDto` |
+| 7 | `revokeUserDevice` 第二参是设备指纹串 | 是设备**记录 ID**（`did`，number） |
+
+**7 处没有一处是契约写错，全部是我猜的。** 结论：写代码时对照契约的成本，远低于上线后前后端各按自己理解实现再对账。
+
+### 4.6 一项契约与 DDL 的真实冲突（未解决，阶段 6 必须定夺）
+
+- `app_user` 表**没有** `email_verified` 列，验证状态只能由 `status` 表达
+- 但 `ck_app_user_status` 只允许 `ACTIVE/LOCKED/DISABLED/PENDING_DELETION`，**没有 PENDING**
+- `API_SPEC.md:145-150` 要求注册后 `status='ACTIVE'` 且「验证邮箱后才能登录」
+- `API_SPEC.md:186` 又说登录会返回 `1105 EMAIL_NOT_VERIFIED`
+
+三者互斥：注册即 ACTIVE 则 1105 永不触发；要表达未验证则 DDL 缺状态值。**必须改 DDL 或改流程，不允许两种口径并存。**
+
+### 4.7 工程债与经验（阶段 6 起持续沿用）
+
+- **`@Data` 禁用**：生成的 `equals/hashCode` 基于全部字段，`toString` 会把密码哈希打进日志。
+- **手写 `@Select` 必须自己写 `deleted_at IS NULL`**：`@TableLogic` 只管 MyBatis-Plus 自生成语句。
+- **架构门禁必须用两个 Maven 阶段各验一次**（见 §4.4 第 1 条）。
+- **生成 Java javadoc 时 `{@code ...}` 与 Python f-string 花括号冲突**，一律字符串拼接。
+- **涉及文件权限的 git 操作必须在 WSL 内执行**：Windows 侧经 UNC 读不到真实 POSIX 模式位，`core.filemode=true` 下会把 `100755` 误报为已修改。
+- **`<mirrorOf>*</mirrorOf>` 把私有库变成单点**：一旦不可达整个构建死锁且不回落中央仓。
+
+---
+
+## 五、未完成 / 明确不做（当前阶段）
+
+- ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
+- ✅ 已创建 `diewei-server` / `diewei-admin-web` / `diewei-app` / `docker/`。
+- **`api`/`admin`/`worker` 三模块只有 pom，无真实纵向切片**：跑起来只有 `/actuator/health`。
+- **`docker compose` 的 `api`/`worker` 未构建启动**（AC-P5-09 未完成），阶段 7 前必须补。
+- **ArchUnit AR-01/AR-07 用 `allowEmptyShould(true)`**（`knowledge` 与 `admin` 包为空），域补齐后改回严格。
+- **后台 41 页只做 8 页**，未实现的页面清单写在 `router/index.ts` 注释。
+- **App 只有 3 页**（登录/注册/首页空态）。
+- **无 `.gitattributes`**：`core.autocrlf=true` 下每个文件都有 CRLF 警告。
+- **`UserSetting.extra`(JSONB) 用 `String` 承载**：无业务读路径，有真实查询需求时再引 TypeHandler。
 - **初始化数据的价格与额度是占位值**（D-040），不可当既定商业策略。
 - **所有向量都是构造数据**，无一条来自真实 embedding 模型；检索质量留阶段 7。
 - 预建月分区只有 14 个月，之后依赖 `*_default`（MG-L01）。
@@ -206,48 +316,68 @@
 
 ---
 
-## 五、下一步（阶段 5 计划）
+## 六、下一步（阶段 6 计划）
 
-阶段 5 是「工程结构落地」，出口条件见 `ACCEPTANCE_CRITERIA.md` §1：`mvn -q package` 成功、`flutter analyze` 无 error、`pnpm build` 成功、compose 起得来。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。**开工前必须先获用户书面确认阶段 5 验收**（`AGENTS.md` §4）。
 
 | # | 任务 | 依据 |
 | --- | --- | --- |
-| 1 | 后端 Maven 多模块骨架（`diewei-server`，四层 `controller→application→domain→infrastructure`，根包 `com.diewei`） | `MODULE_DESIGN.md` §7.1 |
-| 2 | 统一底座：`ApiResponse<T>`、`ErrorCode`（从 `tools/api/api_errors.py` 生成 Java 枚举，**避免两处各写**）、`BizException`、`GlobalExceptionHandler`、`ResponseWrapperAdvice` | `MODULE_DESIGN.md` §2.3 / §7.2 |
-| 3 | 过滤器链骨架（`RequestIdFilter → CorsFilter → AdminOrUserTokenFilter → TenantContextFilter → RateLimitFilter → AuthorizationFilter`） | `MODULE_DESIGN.md` §4.1 |
-| 4 | 后台 Vue3 工程（Vite + TS + Pinia + Element Plus），`pnpm build` 通过 | `TECH_STACK_DECISION.md` |
-| 5 | Flutter 工程骨架，`flutter analyze` 无 error | 同上；**需先装 Flutter SDK（R-ENV-01）** |
-| 6 | `docker-compose`（PG / Redis / MinIO / 后端 / Nginx）+ 健康检查 | `DEPLOYMENT_ARCHITECTURE.md` |
-| 7 | 用 `openapi-generator` 生成 TS/Dart 客户端骨架，验证 OpenAPI 可被消费 | 阶段 4 报告 §6 第 7 条 |
-| 8 | 工程规范文档（`docs/05-engineering/`） | `TODO.md` 阶段 5 |
+| 1 | **先定夺 §四 4.6 的三方冲突**（`email_verified` / `PENDING` / `1105`），改 DDL 或改流程 | `PROJECT_PROGRESS.md` §4.6 |
+| 2 | 第 1 批：认证纵向切片（注册/登录/刷新/登出/邮箱验证/改密/会话管理），打通 `controller→application→domain→mapper` 全链路 | `API_SPEC.md:140-260`、`SEQUENCE_DIAGRAMS.md` |
+| 3 | 补 `api`/`admin`/`worker` 第一批控制器与服务（AI-01 基线） | `MODULE_DESIGN.md` §7 |
+| 4 | `docker build` 打通 api/worker 镜像（AC-P5-09） | `docker/Dockerfile` |
+| 5 | ArchUnit AR-01/AR-07 改回严格模式（去掉 `allowEmptyShould`） | `ArchitectureTest.java` |
+| 6 | 后台按 `ADMIN_PAGE_LIST.md` 补页面（按权限域分批，先 A-24/A-30/A-31） | `ADMIN_PAGE_LIST.md:60-98` |
+| 7 | App 按 `APP_PAGE_LIST.md` 补页面（会话 / 记忆 / 知识库） | `APP_PAGE_LIST.md` |
+| 8 | 补 `.gitattributes` 统一 CRLF；清理 V5 迁移里的显式事务语句 | §4.4 第 9 条 |
+| 9 | `subject_hash` 的盐管理方案定稿（KMS / 环境变量 / 配置表） | §五 第 3 条 |
+| 10 | 管理员 TOTP 绑定/解绑流程（`2004`/`2005` 已有码无流程） | §五 |
+| 11 | 用 `openapi-generator` 生成 TS/Dart 客户端，验证 OpenAPI 可被消费 | 阶段 4 报告 §6 第 7 条 |
 
-**环境前置**：Flutter SDK、pnpm、pip 未安装（见 §六「缺失」），第 4/5 项开工前必须解决。
+### 6.1 阶段 6 单批 DoD（每批都按这个过）
+
+1. `mvn -q -DskipTests package` + `mvn test` **两个阶段都过**（§4.4 第 1 条的教训）
+2. 新增接口的 DTO 与 `docs/04-api/` 契约逐字段核对；契约要改就先改 `tools/api/` 再重跑生成器
+3. 新增错误码先写进 `api_errors.py`，再 `gen_java_errorcode.py`（禁止手改 `ErrorCode.java`）
+4. 租户过滤一律走 `TenantContext`，不许从参数取（AR-02 会拦，但要人先想对）
+5. 写接口必须有 `Idempotency-Key` 处理（契约里 4 个必填 + 80 个逐条声明）
+6. 该批涉及的存储层改动必须附「真跑一次」的证据（Flyway 迁移 + 一条真实 SQL 结果）
 
 ---
 
-## 六、环境快照（阶段 4 实测）
+## 七、环境快照（阶段 5 实测）
 
 | 项 | 值 |
 | --- | --- |
 | OS | Ubuntu 24.04.4 LTS（WSL2），20 核 / 15 GB 内存（可用 13G）/ 922 GB 可用 |
 | 工作区 | `/home/wangchong/projects/diewei`（UNC：`\\wsl.localhost\Ubuntu-24.04\home\wangchong\projects\diewei`） |
 | 属主 | wangchong:wangchong（root 属主问题已由 D-017 修复） |
-| JDK | OpenJDK 21.0.13.1 |
+| JDK | OpenJDK 21.0.13.1（`JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64`） |
 | Maven | 3.9.9（/opt/apache-maven-3.9.9，`/usr/local/bin/mvn`） |
 | Node / npm | v22.22.0 / 10.9.4 |
+| **pnpm** | **12.25.1**（`~/.npm-global/bin/pnpm`，原生 ELF 可执行文件） |
+| **Flutter** | **3.50.1 stable**（Dart 3.14.0 / DevTools 2.61.0，`~/flutter`） |
 | Docker | 29.9.3（Docker Desktop），Compose v5.7.0 |
+| **开发库容器** | `diewei-postgres`(5432) / `diewei-redis`(6380→6379) / `diewei-minio`(9000-9001)，三者 healthy |
 | **验证用 PG 容器** | `diewei-pg-verify` = `pgvector/pgvector:pg16`，端口 `55432:5432`，用户 `diewei` / 库 `diewei` + `diewei_ddl_test` |
 | **PostgreSQL 实测版本** | **16.16** (Debian 16.16-1.pgdg12+1)，**pgvector 0.8.7** |
 | Git | 2.43.0，user.name=WangChong，user.email=17638357663@163.com |
-| Python | 3.12.3 + **PyYAML 6.0.1**（生成器唯一依赖） |
-| **缺失** | flutter、pnpm、redis-cli、`unzip`、**pip/pipx/uv**；无 macOS/Xcode |
+| Python | 3.12.3 + **PyYAML 6.0.1**（生成器唯一依赖）+ **pip 26.3**（`--user`，`/home/wangchong/.local`） |
+| 对象存储镜像 | `pgsty/silo:latest`（替代已下架的 `minio/minio`，见 D-054） |
+| Shell 环境变量 | `PUB_HOSTED_URL`/`FLUTTER_STORAGE_BASE_URL` 已写入 `~/.bashrc` 与 `~/.profile`；`PATH` 含 `~/.npm-global/bin`、`~/flutter/bin`、`~/.local/bin` |
+| **仍缺失** | Android SDK（仅打包 APK 需要，`analyze`/`test` 不需要）、redis-cli、`unzip`、Chrome、Linux 桌面工具链（clang/ninja/libgtk-3-dev）；无 sudo 权限；无 macOS/Xcode |
 
-### 6.1 环境与工具链经验（后续复用）
+### 7.1 环境与工具链经验（后续复用）
 
 - **psql 不再需要装在宿主**：用 Docker Desktop 起 `pgvector/pgvector:pg16`，`docker cp` + `psql -f` 即可跑全部 DDL 与断言。这是用户 m00552 的直接指示。
 - `mmdc`（mermaid-cli）不可用（puppeteer Chromium 下载超时、缓存 zip 损坏、系统无 `unzip`）；替代方案 `jsdom + mermaid`，需给 `getBBox` / `getComputedTextLength` / `getScreenCTM` / `CSSStyleSheet` / `CSS.escape` 打垫片。
 - PowerShell 调 WSL 时 `$`、反引号、`|`、中文、嵌套引号都会被 pwsh 抢先解析 → **复杂脚本一律用 write 工具落盘再执行**（`wsl.exe -d Ubuntu-24.04 -- python3 /path/x.py`），或直接用 `read`/`grep` 工具走 UNC 路径。`head`/`tail`/`sed` 在 pwsh 里不是 cmdlet，必须包在 `bash -c` 内。
-- psql 脚本里不要写 `NOTICE xxx` 伪语句（会报语法错），用 `SELECT 'marker' AS m;` 或 `DO $$ ... RAISE NOTICE ... $$`。
-- **无 pip 时 Python 生态基本不可用**：装不了 `openapi_spec_validator` 等库，只能走 `npx` 的 Node 工具（`@redocly/cli`、`@apidevtools/swagger-cli`）。阶段 5 的 Java 工具链不受影响，但若要用 Python 做数据校验，需先解决 pip。
+  - 补充（阶段 5 反复踩）：双引号里的 `$(...)` 与含 `(`/`)` 的路径会被 PowerShell 抢先展开，报 `Get-Date : 无法绑定参数"Date"` 或 `syntax error near unexpected token '('`。**已固定为「一律落盘 .sh 再 `wsl.exe -- bash /path/x.sh`」**，脚本内自己 `export PATH="$HOME/.npm-global/bin:$HOME/flutter/bin:/usr/local/bin:/usr/bin:/bin"`。
+- **无 sudo 时所有安装落 `$HOME`**：`corepack enable pnpm` 写 `/usr/bin` 报 `EACCES`，改用 `npm install -g pnpm`（prefix 已是 `~/.npm-global`）；`ensurepip` 不可用，改用 `get-pip.py --user --break-system-packages`。
+- **官方源可能极慢或已下架**：`storage.googleapis.com` 实测 45 KB/s（1.4GB 要 9 小时），换 `storage.flutter-io.cn` 后 5~8 MB/s；`minio/minio` 已从 Docker Hub 删除。**装任何东西前先测速/先试拉，不要假设官方源可用。**
+- **`flutter analyze` 有 info 即返回非零**：出口条件写「无 error」时，实际必须做到零 issue。
+- **pnpm 12 的构建白名单键名变了**：`package.json` 的 `pnpm.onlyBuiltDependencies` 失效，须写 `pnpm-workspace.yaml` 的 `allowBuilds`。
+- **`<mirrorOf>*</mirrorOf>` 是单点**：私有 Nexus 不可达时 Maven 直接失败且不回落中央仓。项目内自带 `.mvn/settings.xml`（`<mirrorOf>central</mirrorOf>` → 阿里云）+ `.mvn/maven.config` 自动加载。
+- **涉及文件权限的 git 操作必须在 WSL 内执行**：Windows 侧经 UNC 读不到真实 POSIX 模式位，`core.filemode=true` 下把 `100755` 误报为已修改（`git diff --stat` 却是 0 行）。
 - **`npx --yes` 首次运行会拉包**，`@redocly/cli` 约 30 秒；CI 里应预装或缓存，不要每次现拉。
 - 生成器类脚本的价值在 `--check` 模式：它让「产物与源数据是否一致」变成一条布尔判断，而不是靠人读四份文档比对。

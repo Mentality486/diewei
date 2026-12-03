@@ -99,27 +99,50 @@
 - [ ] SSE 续传窗口（Redis 1 小时，超时后如何恢复未定义）
 - [ ] 分页上限 100 的压测（未在 3 亿量级验证深分页）
 - [ ] `/subscription/change` 支付流程（V1 只记意向）
-- [ ] 客户端 SDK 生成（Dart/TS，留阶段 5）
+- [ ] 客户端 SDK 生成（Dart/TS，阶段 5 未做，顺延阶段 6）
 - [ ] `API_EXAMPLES.md` 的构造值替换为真实响应（阶段 6）
 
 ---
 
-## 阶段 5（工程结构）
+## 阶段 5（工程结构）— 已完成，待用户审核
 
-- [ ] 后端 Maven 多模块骨架 + 可 `mvn package`
-- [ ] 后台 Vue3 工程 + `pnpm build` 通过
-- [ ] Flutter 工程 + `flutter analyze` 无 error
-- [ ] docker-compose（PG/Redis/MinIO/后端/Nginx）
-- [ ] 工程规范文档
+- [x] 后端 Maven 多模块骨架（**9 模块**：common/domain/security/gateway/application/api/admin/worker/boot）+ 可 `mvn clean package`（jar 62 MB / 62 class）
+- [x] 后台 Vue3 工程（Vite 6 + TS 5.7 + Pinia + Element Plus）+ `pnpm build` 通过（24 产物 / 1.6 MB / 4.72 s）
+- [x] Flutter 工程 + `flutter analyze` **零 issue** + `flutter test` 2/2 通过
+- [x] docker-compose（postgres/redis/对象存储/api/worker）+ 健康检查；三基础容器实测 **healthy**
+- [x] 工程规范文档（`docs/05-engineering/` 4 份：规范 277 行 / 目录 309 行 / 构建报告 / 验收报告）
+- [x] **错误码生成器** `tools/codegen/gen_java_errorcode.py`：112 码从 `api_errors.py` 单向生成 + `--check` 门禁
+- [x] **ArchUnit 架构门禁** 8 条规则（AR-01~AR-08），`mvn test` 强制执行
+- [x] **六环过滤器链**（RequestId → CORS → Token → TenantContext → RateLimit → Authorization）
+- [x] **`ApiClient` 单飞 refresh**：避免并发 401 触发 1107 重放导致设备全部会话被吊销
+- [x] **七道门禁一键复现**（`database/scripts/gate_stage5.sh` → `ALL_GATES_PASSED`）
+- [x] **Flyway 实跑** 6 个迁移全 `success=t`，`information_schema.tables` = 126
+- [ ] **`docker build` 打通 api/worker 镜像**（AC-P5-09）← 本阶段唯一未完成的出口相关项
+- [ ] **用户确认阶段 5** ← 唯一门禁
+
+### 阶段 5 遗留待决
+
+- [ ] `api`/`admin`/`worker` 三模块无真实纵向切片，跑起来只有 `/actuator/health`（阶段 6 第 1 批）
+- [ ] ArchUnit AR-01/AR-07 用 `allowEmptyShould(true)`（`knowledge`/`admin` 包为空），域补齐后改回严格
+- [ ] **`app_user` 无 `email_verified` 列 + `ck_app_user_status` 无 `PENDING` + `1105 EMAIL_NOT_VERIFIED` 三方互斥**（见 `PROJECT_PROGRESS.md` §4.6，阶段 6 必须先定夺）
+- [ ] 后台 41 页只做 8 页（清单在 `router/index.ts` 注释）
+- [ ] App 只有 3 页（登录/注册/首页空态）
+- [ ] `.gitattributes` 缺失，`core.autocrlf=true` 下每个文件都有 CRLF 警告
+- [ ] V5 迁移内部有显式 `BEGIN`，与 Flyway 事务叠加产生 `WARN 25001`，阶段 6 清理
+- [ ] `UserSetting.extra`(JSONB) 用 `String` 承载，有真实查询需求时再引 TypeHandler
+- [ ] 后台 948 KB 的 element-plus 整包引入（刻意接受，若需瘦身改按需引入）
+- [ ] **对象存储用 `pgsty/silo` 替代已下架的 `minio/minio`**（D-054），长期维护性登记 R-EXT-07，阶段 7 须实测分片上传/预签名/桶策略
 
 ---
 
 ## 环境待办（阻塞后续阶段）
 
-- [!] 安装 Flutter SDK — 阻塞阶段 5 的 App 构建与 analyze（R-ENV-01）
-- [!] 安装 pnpm（`corepack enable pnpm`）— 阻塞阶段 5 后台构建（R-ENV-03）
+- [x] ~~安装 Flutter SDK~~ → **已解决**：3.50.1 stable（镜像 `storage.flutter-io.cn`，官方源仅 45 KB/s）
+- [x] ~~安装 pnpm~~ → **已解决**：12.25.1（`npm install -g`，无 sudo 故 `corepack enable` 不可用）
+- [x] ~~安装 pip~~ → **已解决**：26.3（`get-pip.py --user --break-system-packages`，`ensurepip` 不可用）
 - [x] ~~安装 psql / 用 docker exec~~ → **已解决**：改用 Docker Desktop 起 `pgvector/pgvector:pg16` 容器（`diewei-pg-verify`，端口 55432）执行全部 DDL 与断言，宿主无需装 psql
 - [x] ~~pgvector 扩展可用性~~ → **已实测**：0.8.7，`halfvec` + HNSW 全支持
+- [ ] **Android SDK**（仅打包 APK 需要；`flutter analyze`/`flutter test` 不需要，故不阻塞阶段 5/6）
 - [ ] 安装 redis-cli（可选，仅排障用）
 - [ ] 确认可用的模型 Provider Key（至少 1 家真实 Key 供端到端验证）
 - [ ] 确认 ASR/TTS 供应商（TBD-02）

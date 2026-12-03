@@ -443,6 +443,105 @@
 
 ---
 
+## D-049 错误码从 Python 源数据单向生成 Java 枚举，`--check` 作提交门禁
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：技术选型 / 一致性
+- 决策：`ErrorCode.java` **不手写**。由 `tools/codegen/gen_java_errorcode.py` 从 `tools/api/api_errors.py` 的 `ERRORS` 生成到 `diewei-server/diewei-common/src/main/java/com/diewei/common/api/ErrorCode.java`（112 个码 = 111 业务 + `OK`），并支持 `--check` 逐字节比对。提交前必跑 `--check`。
+- 理由：阶段 4 的 111 个错误码定义在 Python 源数据里，Java 侧必然要一份枚举。手抄一遍的后果是「改了 Python 忘了改 Java」或反过来，而错误码是前后端与运维共同的契约，漂移的代价是线上排障时对不上号。生成器把「是否一致」变成一条布尔判断，`--check` 让它成为门禁而不是自觉。
+- 影响：
+  - 新错误码必须**先**写进 `api_errors.py`，再重跑生成器；**禁止手工编辑 `ErrorCode.java`**（已在文件头与 `AGENTS.md` §10 标注）。
+  - 生成器现在是 Python 与 Java 两侧的共同上游，成为单点（登记 R-BLD-02）。
+  - 生成 Java javadoc 时 `{@code ...}` 与 Python f-string 的花括号冲突，模板一律用字符串拼接（踩过一次 `SyntaxError: f-string: expecting a valid expression after '{'`）。
+  - `fromCode()` 未命中返回 `INTERNAL_ERROR` 而非 `null`，避免调用方漏判。
+- 状态：生效
+
+---
+
+## D-050 ArchUnit 架构规则放在 `diewei-boot`，并配 `requireSamples` 前置断言
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：架构 / 流程
+- 决策：AR-01~AR-08 八条架构规则写在 `diewei-server/diewei-boot/src/test/java/com/diewei/boot/architecture/ArchitectureTest.java`，由 `mvn test` 强制执行。每条规则执行前先 `requireSamples(pkg)` 断言目标包下确有类。
+- 理由：只有 `diewei-boot` 依赖全部 9 个模块，同一个 `ClassLoader` 才看得见所有类。把规则放进任何单个模块，ArchUnit 对「包不存在 / 空集合」恒真——规则**静默失效**，比没有规则更危险，因为它给人虚假的安全感。`requireSamples` 是对这个失效模式的第二道防线：包名写错或类没建就当场失败，而不是"通过"。
+- 影响：
+  - **必须同时验 `mvn test` 与 `mvn clean package` 两个阶段**：`mvn test` 时兄弟模块依赖是 `target/classes` 目录，`package` 时已打 jar。本阶段就因 `DO_NOT_INCLUDE_JARS` 导致前者 8/8 绿、后者 6 条规则失败（报「规则样本为空」）。已删除该选项并写进 `ENGINEERING_STANDARDS.md` §1.2。
+  - AR-01（`knowledge` 包空）与 AR-07（`admin` 包空）暂用 `allowEmptyShould(true)`，阶段 6 域补齐后必须改回严格（已入 `TODO.md`）。
+- 状态：生效
+
+---
+
+## D-051 前端只登记已实现的页面，未实现的清单写在注释里
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：产品范围 / 流程
+- 决策：`diewei-admin-web` 的路由表只登记 8 个已闭环页面（登录 / 数据总览 / 系统健康 / 用户列表 / 用户详情 / 个人账号 / 403 / 404）。`ADMIN_PAGE_LIST.md` 里未实现的 33 页**不登记路由**，改为在 `src/router/index.ts` 顶部注释列明待补清单。
+- 理由：登记 41 条路由配 33 个空组件，会让 `pnpm build` 绿灯而跑起来白屏——比缺页面更糟，因为"构建通过"会被当成"功能完成"。空组件就是 `AGENTS.md` §5 第 1 条禁止的"空文件冒充完成"的 Vue 形态。
+- 影响：菜单从路由表推导（`meta.permission` 过滤），所以补页面 = 补一个 `views/*.vue` + 路由表加一行，菜单自动出现。阶段 6~7 按权限域分批补齐。
+- 状态：生效
+
+---
+
+## D-052 App 的 token 刷新必须单飞（`_RefreshGate`），否则一次冷启动就能踢人下线
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：架构 / 安全
+- 决策：`diewei-app` 的 `ApiClient` 内实现 `_RefreshGate`（用 `Completer` 合并并发刷新）。并发多个 401 只发起一次 refresh，其余请求等同一个结果；刷新后的重放**只做一次**，不再递归。
+- 理由：契约（D-045 与 `API_SPEC.md`）规定 refresh 是 **ROTATED 轮换制**：用过一次即失效；若拿已用过的 refresh 再请求，服务端判定为**重放**并返回 `1107`，同时**吊销该设备的全部会话**。App 冷启动时通常会并发发出多个请求（`GET /me`、会话列表、配置），若各自 401 后各自 refresh，第 2、3 个请求拿的就是已被轮换的旧 token —— 用户会在正常启动时被登出，且服务端记一条安全事件。这不是理论风险，是必现路径。
+- 影响：
+  - `refresh` 的网络失败**不清凭据**（地铁里断网一次就把用户登出是最招人烦的体验之一），只有格式化/协议错误才清。
+  - `onAuthLost` 回调由 `AppState` 统一处理，页面不自行判断是否登出。
+  - 阶段 6 若引入更多并发请求（消息流、记忆列表），该 gate 是唯一出口，不得绕过。
+- 状态：生效
+
+---
+
+## D-053 运行时 Swagger/OpenAPI 文档默认关闭
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：技术选型 / 一致性
+- 决策：`springdoc.api-docs.enabled` 与 `springdoc.swagger-ui.enabled` 在 `application.yml` 中默认 `false`（可用环境变量打开）。契约真相源只有 `docs/04-api/OPENAPI.yaml` 一份。
+- 理由：若允许运行时生成文档，就会出现第二真相源：注解上的描述与 `docs/04-api/` 一旦不一致，没人能判断哪个对。这个项目已经为"单一事实源 + 生成器"付出过成本（阶段 4 的 D-042），不能在运行时又开一个口子。
+- 影响：
+  - 想看运行时文档：`SPRINGDOC_API-DOCS_ENABLED=true` 临时开启，**仅排障用**，不得作为对外交付。
+  - 接口变更的正规路径：改 `tools/api/api_endpoints.py` → 重跑 `gen_openapi.py` → `--check` 通过 → 同步改 Java 控制器。
+- 状态：生效
+
+---
+
+## D-054 对象存储镜像从 `minio/minio` 改为 `pgsty/silo`（MinIO 已下架）
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：环境 / 技术选型
+- 决策：开发态 docker 编排中的对象存储镜像由 `minio/minio:latest` 改为 **`pgsty/silo:latest`**。服务名、端口、`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` 变量、`server /data --console-address ":9001"` 启动参数全部保持不变。
+- 理由：
+  - 实测 `docker pull minio/minio:latest` 返回 `pull access denied for minio/minio, repository does not exist or may require 'docker login'`。
+  - 多源印证：MinIO 于 2025-10-23 停止发布社区版镜像，Docker Hub 已删除；quay.io 副本需登录（401 UNAUTHORIZED）。
+  - 逐个实测替代镜像：`bitnami/minio:latest` 与 `bitnami/minio:2025.7.23` 均 not found；`quay.io/minio/minio` 401；`chrislusf/seaweedfs` 可用但需额外配置 filer、与 S3 语义有差异；**`pgsty/silo` 可用**。
+  - Silo 是 MinIO 的社区维护分支（AGPL，Pigsty 项目），`docker image inspect` 确认 `entrypoint=["/usr/bin/docker-entrypoint.sh"] cmd=["silo"]`，原有 `command` 原样可用，`MINIO_*` 变量兼容。
+- 影响：
+  - `docs/02-architecture/DEPLOYMENT_ARCHITECTURE.md` 已同步（表行、§4 compose 示例、新增 §4.2 变更说明）。
+  - 应用代码只依赖 S3 协议（AWS SDK v2 + 自定义 endpoint），不依赖 MinIO 特有 API，故业务代码零改动。
+  - **长期维护性存疑**，登记 R-EXT-07；阶段 7 必须实测：>5MB 文件分片上传、预签名 URL 有效期、桶策略（private）。
+  - 生产环境可改用云厂商 OSS/S3/COS，本决策只约束开发态与自托管部署。
+- 状态：生效
+
+---
+
+## D-055 项目内自带 Maven 配置，绕开不可达的私有 Nexus（不改动用户全局 settings）
+- 日期：2026-12-03
+- 阶段：阶段 5
+- 类型：环境 / 构建
+- 决策：在 `diewei-server/.mvn/settings.xml` 中登记 `<mirrorOf>central</mirrorOf>` → `https://maven.aliyun.com/repository/public`，并用 `diewei-server/.mvn/maven.config`（内容两行 `--settings` 与 `.mvn/settings.xml`）让 Maven 3.9 自动加载。**不改动** `~/.m2/settings.xml`（仅备份为 `~/.m2/settings.xml.bak`）。
+- 理由：用户全局 `settings.xml` 里把私有 Nexus `http://10.7.0.185:8081/repository/maven-public/` 配成 `<mirrorOf>*</mirrorOf>`，而该地址实测**无响应**（`curl --max-time 8` 连 http_code 都没拿到）。Maven 在 `<mirrorOf>*</mirrorOf>` 下不会回落到中央仓，而是直接失败：`Non-resolvable parent POM ... Cannot access nexus ... in offline mode`。改全局配置会影响同一台机器上的其他项目，故只在本次工程内隔离。
+- 影响：
+  - 换机器/CI 构建时需带上 `.mvn/` 目录（已在 `Dockerfile` 中 `COPY`）。
+  - `<mirrorOf>*</mirrorOf>` 是把私有库变成单点的典型反模式；未来接入公司私服时应改为 `<mirrorOf>*,!private-repo</mirrorOf>` 或按仓库名精确匹配。
+  - 阿里云镜像对 `spring-boot-starter-parent:3.3.13` 等具体 artifact 返回 200（根路径 404 属正常），已验证可下载。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

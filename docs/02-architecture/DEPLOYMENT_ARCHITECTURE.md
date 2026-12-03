@@ -83,7 +83,7 @@ graph TB
 | `diewei-worker` | 同镜像，`--spring.profiles.active=worker` | 2 | 2G | 日志挂载 | 消费与定时任务 |
 | `postgres` | `pgvector/pgvector:pg16` | 4 | 4G | `pgdata` | `shared_buffers=1GB` |
 | `redis` | `redis:7-alpine` | 1 | 1G | `redisdata` | `maxmemory 768mb` + LRU |
-| `minio` | `minio/minio:latest` | 2 | 1G | `miniodata` | 单盘模式 |
+| `minio` | `pgsty/silo:latest` | 2 | 1G | `miniodata` | 单盘模式；**镜像名变更见 §4.2** |
 | 合计 | — | ~14 | ~12.5G | — | 15G 内存机器需调低（见 §3.1） |
 
 ### 3.1 15G 内存机器的实际配比
@@ -145,7 +145,12 @@ services:
     networks: [diewei-net]
 
   minio:
-    image: minio/minio:latest
+    # 镜像名已变更：minio/minio 于 2025-10 停止发布社区版并从 Docker Hub 下架，
+    # 拉取报 `repository does not exist`；quay.io 的副本需登录（401）。
+    # 改用其社区维护分支 Silo（pgsty/silo，AGPL）。S3 API、MINIO_* 环境变量、
+    # `server /data --console-address` 启动参数全部兼容，其余配置零改动。
+    # 详见 §4.2。
+    image: pgsty/silo:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY}
@@ -190,7 +195,7 @@ services:
 | --- | --- | --- |
 | `DB_NAME` / `DB_USER` / `DB_PASSWORD` | 是 | 库名 `diewei` |
 | `REDIS_PASSWORD` | 是 | Redis 密码（不对公网也必须设） |
-| `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | 是 | MinIO |
+| `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | 是 | S3 兼容存储（MinIO/Silo） |
 | `JWT_USER_SECRET` / `JWT_ADMIN_SECRET` | 是 | **两套独立密钥**，≥ 32 字节随机 |
 | `AES_MASTER_KEY` | 是 | 用于加密用户 API Key，32 字节 base64 |
 | `PLATFORM_*_API_KEY` | 视配置 | 平台模型 Key（也可只存加密表） |
@@ -198,6 +203,37 @@ services:
 | `SPRING_PROFILES_ACTIVE` | 是 | `api` / `worker` |
 
 **启动强制校验**：`diewei-boot` 的 `@PostConstruct` 校验上述变量存在且强度合格；缺失即 `ApplicationContext` 启动失败（不允许默认弱密钥，AGENTS 铁律 6）。
+
+### 4.2 对象存储镜像变更：`minio/minio` → `pgsty/silo`
+
+**背景（阶段 5 实测，2026-12-03）**：`docker pull minio/minio:latest` 返回
+`pull access denied for minio/minio, repository does not exist or may require 'docker login'`。
+MinIO 已于 2025-10-23 停止发布社区版镜像，Docker Hub 上的 `minio/minio` 被删除；
+Quay 上的副本需登录（`401 UNAUTHORIZED`）。
+
+**实测不可用的候选**（逐个 `docker pull` 验过）：
+
+| 镜像 | 结果 |
+| --- | --- |
+| `minio/minio:latest` / `RELEASE.2025-04-22...` | ✗ `repository does not exist` |
+| `quay.io/minio/minio` | ✗ `401 UNAUTHORIZED` |
+| `bitnami/minio:latest` / `:2025.7.23` | ✗ `not found` |
+| `chrislusf/seaweedfs:latest` | ✓ 可用（但 S3 兼容层需额外配置 filer） |
+| **`pgsty/silo:latest`** | ✓ **采用** |
+
+**选用 `pgsty/silo`**（MinIO 的社区维护分支，Pigsty 项目，AGPL）的理由：
+
+- `docker image inspect` 确认 `entrypoint=["/usr/bin/docker-entrypoint.sh"]`、`cmd=["silo"]`，
+  因此原 `command: server /data --console-address ":9001"` **原样可用**，只需把命令首词理解为 `silo` 而非 `minio`。
+- `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` 环境变量名保持兼容，`.env` 无需改动。
+- 自带 `mc ready local` 子命令，健康检查可用且不依赖外网与 curl。
+- S3 API 与 MinIO 一致，后端沿用 AWS SDK / `S3_ENDPOINT` 指向即可。
+
+**风险与待验证项**：
+
+- Silo 是社区分支而非官方发行版，长期维护性需持续观察（已登记 `RISK_REGISTER.md` R-EXT-07）。
+- 阶段 7 必须实测：分片上传（多媒体文件 >5MB）、预签名 URL 有效期、桶策略 private 生效。
+- 若后续 MinIO 恢复社区镜像或采购商业授权，只需改回 `image:` 一行，其余配置不变。
 
 ---
 
