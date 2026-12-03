@@ -10,7 +10,17 @@
 | 上游 | [PRD.md](../01-product/PRD.md) §7、[ARCHITECTURE.md](../02-architecture/ARCHITECTURE.md) §14、[DATA_FLOW.md](../02-architecture/DATA_FLOW.md) §11 |
 | 下游 | 阶段 4 API 字段定义、阶段 6 实体类与 Mapper |
 
-> **本文件的数字不是估算。** 全部 63 张表 / 847 个字段 / 552 个约束 / 133 个非约束索引，均由 `database/migrations/V1`~`V6` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
+> **本文件的数字不是估算。** 全部 63 张表 / 854 个字段 / 306 个约束 / 135 个非约束索引，均由 `database/migrations/V1`~`V6` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
+>
+> 计数口径（三档，都真实，只是粒度不同）：
+>
+> | 口径 | 约束数 | 说明 |
+> | --- | --- | --- |
+> | `pg_constraint` 全部对象 | **601** | 含分区子表各自继承的一份 |
+> | **排除分区子表**（`relispartition = false`） | **306** | 本文件采用这一档 |
+> | 再合并分区展开产生的 FK 副本 | **274** | = FK 102（用户声明）+ PK 63 + CHECK 109 |
+>
+> 第三档最小的原因：PG 在父表是分区表时，会把子表上的外键**展开**成指向每个分区的一份副本。例如 `message_part` 只声明了 1 个 `fk_message_part_message`，但库里多了 16 个 `message_part_message_id_tenant_id_fkey*`（`conparentid = 17492`、`conislocal = false`），分别指向 `message_p0`…`p15`。全库这样的内部副本共 48 个。**写 DDL 时只需声明逻辑外键，副本由 PG 自动维护，不要手写。**
 
 ---
 
@@ -93,7 +103,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 36 | `model_capability` | model_capability | 模型域 | 普通表 | 8 | 4 | 1 | 模型能力矩阵。运行期所有能力判断只读本表，禁止依据模型名称推断 |
 | 37 | `agent_model_config` | agent_model_config | 模型域 | 普通表 | 13 | 7 | 2 | Agent 按用途选模型。切换模型必须重建上下文（FR-CTX-05），不依赖供应商原生记忆 |
 | 38 | `user_api_key` | user_api_key | 模型域 | 普通表 | 14 | 5 | 1 | 用户 BYOK 密钥。AES-GCM 加密存储（FR-MODEL-05） |
-| 39 | `model_usage` | model_usage | 模型域 | 分区表 | 21 | 4 | 4 | 模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT） |
+| 39 | `model_usage` | model_usage | 模型域 | 分区表 | 23 | 5 | 5 | 模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT）。账号注销… |
 | 40 | `media_asset` | media_asset | 媒体域 | 普通表 | 20 | 7 | 3 | 媒体资产。只存对象存储 key，不存 URL（PRD §7 第 6 条），URL 由签名接口实时生成 |
 | 41 | `media_analysis` | media_analysis | 媒体域 | 普通表 | 13 | 5 | 2 | 图片分析结果缓存。同一媒体同一分析类型只做一次，命中则复用 |
 | 42 | `audio_transcript` | audio_transcript | 媒体域 | 普通表 | 14 | 4 | 1 | 音频转写（ASR）结果。V1 供应商未定（TBD-02） |
@@ -107,19 +117,21 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 50 | `billing_rule` | billing_rule | 商业化域 | 普通表 | 17 | 4 | 2 | 计费规则（配置表）。额度/价格全部配置化，禁止硬编码（D-015） |
 | 51 | `credit_rule` | credit_rule | 商业化域 | 普通表 | 14 | 4 | 1 | 积分规则（配置表）。V1 只启用 SIGNUP 与 COMPENSATION |
 | 52 | `quota_account` | quota_account | 商业化域 | 普通表 | 17 | 6 | 1 | 额度账户。available = total_granted - used - reserved，由应用层在事务内维护 |
-| 53 | `quota_transaction` | quota_transaction | 商业化域 | 分区表 | 14 | 3 | 3 | 额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at |
+| 53 | `quota_transaction` | quota_transaction | 商业化域 | 分区表 | 16 | 4 | 3 | 额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at。账号注销后脱敏保留 3 年（D-041） |
 | 54 | `entitlement` | entitlement | 商业化域 | 普通表 | 13 | 5 | 2 | 权益实例。套餐变更时按 plan.features 重建，不覆盖 PROMO 来源的权益 |
 | 55 | `subscription` | subscription | 商业化域 | 普通表 | 17 | 7 | 3 | 订阅实例。V1 支付通道未定（TBD-04），可先由后台手工授予 |
 | 56 | `system_config` | system_config | 系统与运维域 | 普通表 | 11 | 2 | 2 | 系统配置（平台级）。运行期由 ConfigReloadJob 每 5 分钟刷新缓存 |
 | 57 | `system_config_history` | system_config_history | 系统与运维域 | 普通表 | 8 | 1 | 2 | 配置变更历史，只追加，满足审计要求（敏感操作进审计） |
 | 58 | `async_job` | async_job | 系统与运维域 | 普通表 | 18 | 4 | 4 | 异步任务。领域事件在事务提交后经 @TransactionalEventListener(AFTER_COMMIT) … |
 | 59 | `job_execution_log` | job_execution_log | 系统与运维域 | 普通表 | 14 | 3 | 2 | 每次任务执行一条记录。卡住检测（RUNNING 超 30min）依赖本表 |
-| 60 | `data_deletion_request` | data_deletion_request | 系统与运维域 | 普通表 | 16 | 5 | 2 | 删除申请。7 天冷静期内可撤销；execute_at 必须有索引供清理任务扫描 |
+| 60 | `data_deletion_request` | data_deletion_request | 系统与运维域 | 普通表 | 17 | 5 | 2 | 删除申请。7 天冷静期内可撤销；execute_at 必须有索引供清理任务扫描 |
 | 61 | `reminder` | reminder | 系统与运维域 | 普通表 | 15 | 5 | 2 | 提醒。V1 只做一次性时间提醒的最小闭环（架构 §14 说明） |
 | 62 | `reminder_execution_log` | reminder_execution_log | 系统与运维域 | 普通表 | 12 | 4 | 2 | 提醒每次触发一条。V1 通知走 App 前台本地通知（C3 推送降级） |
-| 63 | `audit_log` | audit_log | 系统与运维域 | 分区表 | 15 | 3 | 5 | 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区，保留 ≥3 年 |
+| 63 | `audit_log` | audit_log | 系统与运维域 | 分区表 | 17 | 4 | 6 | 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区。账号注销后脱敏保留 3 年（D-041） |
 
-**合计：63 张表（其中分区表 4 张）、847 个字段、552 个约束、133 个非约束索引。**
+**合计：63 张表（其中分区表 4 张）、854 个字段、306 个约束、135 个非约束索引。**
+
+> 上表「约束」列按"设计语义"计：分区子表继承的约束副本不计入，同一子表指向同一父表的多份外键（如 `message_part` 对 16 个 `message_p*` 分区各有一份 `message_part_message_id_tenant_id_fkey*`）也只算一条。若按 `pg_constraint` 原始对象数，则是 601。
 
 ---
 
@@ -897,13 +909,13 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 
 #### `model_usage`
 
-> 模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT）
+> 模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT）。账号注销后脱敏保留 3 年（D-041）
 
 | 列 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | — |  |
-| `tenant_id` | `bigint` | 否 | — | 含 tenant_id 是查询与隔离前提；分区键为 created_at，故主键为 (id, created_at) |
-| `user_id` | `bigint` | 否 | — |  |
+| `tenant_id` | `bigint` | 否 | — | 含 tenant_id 是查询与隔离前提；分区键为 created_at，故主键为 (id, created_at)。账号注销后置 0（脱敏哨兵，D-041） |
+| `user_id` | `bigint` | 否 | — | 账号注销后置 0（脱敏哨兵，D-041），归属改由 subject_hash 表达 |
 | `agent_id` | `bigint` | 是 | — |  |
 | `conversation_id` | `bigint` | 是 | — |  |
 | `message_id` | `bigint` | 是 | — |  |
@@ -919,6 +931,8 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `error_code` | `character varying(64)` | 是 | — |  |
 | `request_id` | `character varying(64)` | 是 | — |  |
 | `amount` | `numeric(14,6)` | 否 | `0` | 按 model_definition 单价折算金额，用于对账与报表 |
+| `subject_hash` | `character varying(64)` | 是 | — | salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中 |
+| `anonymized_at` | `timestamp with time zone` | 是 | — | 脱敏时间；NULL 表示该行仍为明文归属（未注销）。保留期清理扫 anonymized_at |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `deleted_at` | `timestamp with time zone` | 是 | — |  |
@@ -1203,23 +1217,25 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 
 #### `quota_transaction`
 
-> 额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at
+> 额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at。账号注销后脱敏保留 3 年（D-041）
 
 | 列 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | — |  |
-| `tenant_id` | `bigint` | 否 | — |  |
+| `tenant_id` | `bigint` | 否 | — | 租户 id；账号注销脱敏后置哨兵 0（D-041）。注意：本表按 tenant_id HASH 分区，UPDATE 改分区键会触发跨分区行迁移 |
 | `user_id` | `bigint` | 否 | — |  |
 | `account_id` | `bigint` | 否 | — |  |
 | `quota_type` | `character varying(16)` | 否 | `'TOKEN'::character varying` |  |
 | `tx_type` | `character varying(32)` | 否 | — |  |
 | `amount` | `bigint` | 否 | — | 正数为增加、负数为扣减；balance_after 为该笔后余额快照 |
 | `balance_after` | `bigint` | 否 | — |  |
-| `idempotency_key` | `character varying(128)` | 否 | — | 业务幂等键，如 settle:{usageId}，同租户内唯一；防重复扣费 |
+| `idempotency_key` | `character varying(128)` | 否 | — | 业务幂等键，如 settle:{usageId}，同租户内唯一；防重复扣费。脱敏时改写为 anon:{id} |
 | `ref_type` | `character varying(32)` | 是 | — | 关联对象类型，如 MODEL_USAGE / SUBSCRIPTION / ADMIN_ADJUST |
-| `ref_id` | `bigint` | 是 | — |  |
+| `ref_id` | `bigint` | 是 | — | 关联对象 id；脱敏时置 NULL（否则可反查到 message/model_usage） |
 | `remark` | `character varying(255)` | 是 | — |  |
 | `operator_id` | `bigint` | 是 | — |  |
+| `subject_hash` | `character varying(64)` | 是 | — | salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中 |
+| `anonymized_at` | `timestamp with time zone` | 是 | — | 脱敏时间；NULL 表示未脱敏。保留期清理按它计算 3 年 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
 
 #### `entitlement`
@@ -1354,8 +1370,9 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 列 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | — |  |
-| `tenant_id` | `bigint` | 否 | — |  |
-| `user_id` | `bigint` | 否 | — |  |
+| `tenant_id` | `bigint` | 是 | — |  |
+| `user_id` | `bigint` | 是 | — |  |
+| `subject_hash` | `character varying(64)` | 是 | — | 注销回执指纹 salt(sha256(user_id))，不含 PII；tenant_id/user_id 在删除后置 NULL（D-041） |
 | `scope_type` | `character varying(16)` | 否 | `'FULL_ACCOUNT'::character varying` |  |
 | `reason` | `character varying(512)` | 是 | — |  |
 | `status` | `character varying(16)` | 否 | `'PENDING'::character varying` |  |
@@ -1413,14 +1430,14 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 
 #### `audit_log`
 
-> 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区，保留 ≥3 年
+> 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区。账号注销后脱敏保留 3 年（D-041）
 
 | 列 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | — |  |
-| `tenant_id` | `bigint` | 是 | — | 系统级操作为 NULL；管理员操作可为 NULL（平台级） |
+| `tenant_id` | `bigint` | 是 | — | 系统级操作为 NULL；管理员操作可为 NULL（平台级）；账号注销脱敏后置 NULL |
 | `actor_type` | `character varying(16)` | 否 | — |  |
-| `actor_id` | `bigint` | 是 | — | 操作者 id；账号删除后由脱敏任务替换并写入 actor_id_hash（见 DATA_DICTIONARY §11） |
+| `actor_id` | `bigint` | 是 | — | 操作者 id；账号注销脱敏后置 NULL，归属改由 subject_hash 表达（D-041） |
 | `actor_name` | `character varying(128)` | 是 | — |  |
 | `action` | `character varying(64)` | 否 | — |  |
 | `resource_type` | `character varying(64)` | 是 | — |  |
@@ -1431,5 +1448,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `ip_address` | `inet` | 是 | — |  |
 | `user_agent` | `character varying(512)` | 是 | — |  |
 | `request_id` | `character varying(64)` | 是 | — |  |
+| `subject_hash` | `character varying(64)` | 是 | — | salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中 |
+| `anonymized_at` | `timestamp with time zone` | 是 | — | 脱敏时间；NULL 表示未脱敏。保留期清理按它计算 3 年 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
 

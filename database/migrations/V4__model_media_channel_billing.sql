@@ -207,13 +207,23 @@ CREATE TABLE model_usage (
     error_code        VARCHAR(64),
     request_id        VARCHAR(64),
     amount            NUMERIC(14, 6) NOT NULL DEFAULT 0,
+    -- 注销脱敏（D-041）：tenant_id/user_id/account_id 一律置 0（哨兵 = "已脱敏"，IDENTITY 从 1 起，永不产出 0），
+    -- agent_id/conversation_id/message_id 置 NULL；保留 model_id/tokens/amount/created_at 这些"用量事实"。
+    -- 置 0 而不是保留原值，是为了杜绝"用 app_user 备份反查回来"这唯一的再识别路径。
+    subject_hash      VARCHAR(64),
+    anonymized_at     timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
     updated_at        timestamptz NOT NULL DEFAULT now(),
     deleted_at        timestamptz,
     PRIMARY KEY (id, created_at),
     CONSTRAINT ck_model_usage_purpose CHECK (purpose IN ('CHAT', 'EMBEDDING', 'SUMMARY', 'MEMORY_EXTRACT', 'ASR', 'TTS')),
     CONSTRAINT ck_model_usage_status  CHECK (status IN ('SUCCESS', 'FAILED', 'CANCELLED')),
-    CONSTRAINT ck_model_usage_tokens  CHECK (prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0)
+    CONSTRAINT ck_model_usage_tokens  CHECK (prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0),
+    -- 脱敏一致性：要么完全未脱敏，要么归属键全为哨兵并打了时间戳
+    CONSTRAINT ck_model_usage_anonymized CHECK (
+        (anonymized_at IS NULL AND tenant_id <> 0 AND user_id <> 0)
+        OR (anonymized_at IS NOT NULL AND tenant_id = 0 AND user_id = 0
+            AND agent_id IS NULL AND conversation_id IS NULL AND message_id IS NULL))
 ) PARTITION BY RANGE (created_at);
 
 DO $$
@@ -239,11 +249,17 @@ CREATE INDEX ix_model_usage_user_time ON model_usage (tenant_id, user_id, create
 CREATE INDEX ix_model_usage_agent ON model_usage (tenant_id, agent_id, created_at DESC)
     WHERE agent_id IS NOT NULL;
 CREATE INDEX ix_model_usage_request ON model_usage (request_id) WHERE request_id IS NOT NULL;
+-- 保留期清理与"这个账号删干净了没"的核验入口：只扫已脱敏行
+CREATE INDEX ix_model_usage_subject ON model_usage (subject_hash, created_at DESC)
+    WHERE subject_hash IS NOT NULL;
 
-COMMENT ON TABLE  model_usage              IS '模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT）';
+COMMENT ON TABLE  model_usage              IS '模型调用用量与计费依据。按 created_at RANGE 月分区（预建 14 个月 + DEFAULT）。账号注销后脱敏保留 3 年（D-041）';
 COMMENT ON COLUMN model_usage.usage_estimated IS '上游未返回 usage 时按字符估算（TBD-01），TRUE 表示估算值';
 COMMENT ON COLUMN model_usage.amount       IS '按 model_definition 单价折算金额，用于对账与报表';
-COMMENT ON COLUMN model_usage.tenant_id    IS '含 tenant_id 是查询与隔离前提；分区键为 created_at，故主键为 (id, created_at)';
+COMMENT ON COLUMN model_usage.tenant_id    IS '含 tenant_id 是查询与隔离前提；分区键为 created_at，故主键为 (id, created_at)。账号注销后置 0（脱敏哨兵，D-041）';
+COMMENT ON COLUMN model_usage.user_id      IS '账号注销后置 0（脱敏哨兵，D-041），归属改由 subject_hash 表达';
+COMMENT ON COLUMN model_usage.subject_hash IS 'salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中';
+COMMENT ON COLUMN model_usage.anonymized_at IS '脱敏时间；NULL 表示该行仍为明文归属（未注销）。保留期清理扫 anonymized_at';
 
 
 -- =============================================================================
@@ -657,11 +673,24 @@ CREATE TABLE quota_transaction (
     ref_id           BIGINT,
     remark           VARCHAR(255),
     operator_id      BIGINT,
+    -- 注销脱敏（D-041）：tenant_id/user_id/account_id 一律置 0（哨兵，IDENTITY 从 1 起，永不产出 0）。
+    -- 不改列的可空性：tenant_id 参与主键 (id, tenant_id) 与唯一索引 (tenant_id, idempotency_key)，
+    -- 放开 NOT NULL 会让主键语义含 NULL，得不偿失。匿名化后 idempotency_key 改写为 'anon:' || id，
+    -- 既避开与原幂等键的唯一冲突，也把"哪笔结算对应哪次调用"这条链路切断。
+    subject_hash     VARCHAR(64),
+    anonymized_at    timestamptz,
     created_at       timestamptz  NOT NULL DEFAULT now(),
     PRIMARY KEY (id, tenant_id),
     CONSTRAINT ck_quota_tx_type CHECK (tx_type IN (
         'GRANT', 'RESERVE', 'SETTLE', 'RELEASE', 'CONSUME', 'REFUND', 'ADJUST', 'EXPIRE')),
-    CONSTRAINT ck_quota_tx_type_quota CHECK (quota_type IN ('TOKEN', 'STORAGE', 'CALL'))
+    CONSTRAINT ck_quota_tx_type_quota CHECK (quota_type IN ('TOKEN', 'STORAGE', 'CALL')),
+    -- 脱敏一致性：要么完全未脱敏，要么三个归属键全为哨兵且所有自由文本/关联键已清空。
+    -- 把 remark / ref_id / operator_id 也纳入约束，是因为实测发现"脱敏后再写回自由文本"
+    -- 不会被归属键检查拦住（2026-12-03 演练 T11），必须在库层兜住。
+    CONSTRAINT ck_quota_tx_anonymized CHECK (
+        (anonymized_at IS NULL AND tenant_id <> 0 AND user_id <> 0)
+        OR (anonymized_at IS NOT NULL AND tenant_id = 0 AND user_id = 0 AND account_id = 0
+            AND remark IS NULL AND ref_id IS NULL AND operator_id IS NULL))
 ) PARTITION BY HASH (tenant_id);
 
 DO $$
@@ -677,10 +706,14 @@ CREATE UNIQUE INDEX ux_quota_tx_idem ON quota_transaction (tenant_id, idempotenc
 CREATE INDEX ix_quota_tx_account ON quota_transaction (tenant_id, account_id, created_at DESC);
 CREATE INDEX ix_quota_tx_user ON quota_transaction (tenant_id, user_id, created_at DESC);
 
-COMMENT ON TABLE  quota_transaction            IS '额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at';
+COMMENT ON TABLE  quota_transaction            IS '额度流水，只追加、不可变（PRD §7 第 4 条），无 updated_at。账号注销后脱敏保留 3 年（D-041）';
 COMMENT ON COLUMN quota_transaction.amount     IS '正数为增加、负数为扣减；balance_after 为该笔后余额快照';
-COMMENT ON COLUMN quota_transaction.idempotency_key IS '业务幂等键，如 settle:{usageId}，同租户内唯一；防重复扣费';
+COMMENT ON COLUMN quota_transaction.idempotency_key IS '业务幂等键，如 settle:{usageId}，同租户内唯一；防重复扣费。脱敏时改写为 anon:{id}';
 COMMENT ON COLUMN quota_transaction.ref_type   IS '关联对象类型，如 MODEL_USAGE / SUBSCRIPTION / ADMIN_ADJUST';
+COMMENT ON COLUMN quota_transaction.tenant_id  IS '租户 id；账号注销脱敏后置哨兵 0（D-041）。注意：本表按 tenant_id HASH 分区，UPDATE 改分区键会触发跨分区行迁移';
+COMMENT ON COLUMN quota_transaction.subject_hash IS 'salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中';
+COMMENT ON COLUMN quota_transaction.anonymized_at IS '脱敏时间；NULL 表示未脱敏。保留期清理按它计算 3 年';
+COMMENT ON COLUMN quota_transaction.ref_id     IS '关联对象 id；脱敏时置 NULL（否则可反查到 message/model_usage）';
 
 
 -- -----------------------------------------------------------------------------

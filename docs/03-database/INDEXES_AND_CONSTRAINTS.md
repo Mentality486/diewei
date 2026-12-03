@@ -14,15 +14,20 @@
 | --- | --- |
 | 逻辑表 | 63 |
 | 主键约束 | 63 |
-| 外键约束 | 134 |
-| CHECK 约束 | 106 |
-| **约束合计** | **303** |
+| 外键约束（逻辑声明） | 102 |
+| 外键约束（含分区展开副本） | 134 |
+| CHECK 约束 | 109 |
+| **约束合计（逻辑口径）** | **274** |
 | 唯一索引（`CREATE UNIQUE INDEX`，非约束形式） | 54 |
-| 普通索引 | 79 |
-| **非约束索引合计** | **133** |
-| 其中 HNSW 向量索引 | 2 |
+| 普通索引（非唯一、非 HNSW） | 79 |
+| HNSW 向量索引 | 2 |
+| **非约束索引合计** | **135** |
 
-> 注：`PRIMARY KEY` 与 `CREATE UNIQUE INDEX` 在 PostgreSQL 中是两种不同对象。本项目把「业务唯一性」统一用**部分唯一索引**表达（带 `WHERE deleted_at IS NULL`），因此唯一性规则里有 54 条以索引形式存在、63 条以约束形式存在（后者全部是主键）。
+> 注 1：`PRIMARY KEY` 与 `CREATE UNIQUE INDEX` 在 PostgreSQL 中是两种不同对象。本项目把「业务唯一性」统一用**部分唯一索引**表达（带 `WHERE deleted_at IS NULL`），因此唯一性规则里有 54 条以索引形式存在、63 条以约束形式存在（后者全部是主键）。
+>
+> 注 2：外键有两个数字。用户声明的是 **102** 条；库里有 134 条 FK 对象，多出的 32 条是 PG 在「父表为分区表」时自动展开的副本（`conparentid <> 0`、`conislocal = false`）。逐表清单里会同时出现，看 `indexdef` 时不必惊讶。
+>
+> 注 3：约束 274 = FK 102 + PK 63 + CHECK 109。若按 `pg_constraint` 原始对象数（含分区子表继承、含 FK 展开副本）则是 601。
 
 ---
 
@@ -798,6 +803,7 @@
 | 名称 | 类型 | 定义 |
 | --- | --- | --- |
 | `model_usage_pkey` | PK | PRIMARY KEY (id, created_at) |
+| `ck_model_usage_anonymized` | CHECK | CHECK ((((anonymized_at IS NULL) AND (tenant_id <> 0) AND (user_id <> 0)) OR ((anonymized_at IS NOT NULL) AND (tenant_id = 0) AND (user_id = 0) AND (… |
 | `ck_model_usage_purpose` | CHECK | CHECK (((purpose)::text = ANY ((ARRAY['CHAT'::character varying, 'EMBEDDING'::character varying, 'SUMMARY'::character varying, 'MEMORY_EXTRACT'::char… |
 | `ck_model_usage_status` | CHECK | CHECK (((status)::text = ANY ((ARRAY['SUCCESS'::character varying, 'FAILED'::character varying, 'CANCELLED'::character varying])::text[]))) |
 | `ck_model_usage_tokens` | CHECK | CHECK (((prompt_tokens >= 0) AND (completion_tokens >= 0) AND (total_tokens >= 0))) |
@@ -808,6 +814,7 @@
 | --- | --- |
 | `ix_model_usage_agent` | CREATE INDEX ix_model_usage_agent ON ONLY public.model_usage USING btree (tenant_id, agent_id, created_at DESC) WHERE (agent_id IS NOT NULL) |
 | `ix_model_usage_request` | CREATE INDEX ix_model_usage_request ON ONLY public.model_usage USING btree (request_id) WHERE (request_id IS NOT NULL) |
+| `ix_model_usage_subject` | CREATE INDEX ix_model_usage_subject ON ONLY public.model_usage USING btree (subject_hash, created_at DESC) WHERE (subject_hash IS NOT NULL) |
 | `ix_model_usage_tenant_time` | CREATE INDEX ix_model_usage_tenant_time ON ONLY public.model_usage USING btree (tenant_id, created_at DESC) |
 | `ix_model_usage_user_time` | CREATE INDEX ix_model_usage_user_time ON ONLY public.model_usage USING btree (tenant_id, user_id, created_at DESC) |
 
@@ -1055,6 +1062,7 @@
 | 名称 | 类型 | 定义 |
 | --- | --- | --- |
 | `quota_transaction_pkey` | PK | PRIMARY KEY (id, tenant_id) |
+| `ck_quota_tx_anonymized` | CHECK | CHECK ((((anonymized_at IS NULL) AND (tenant_id <> 0) AND (user_id <> 0)) OR ((anonymized_at IS NOT NULL) AND (tenant_id = 0) AND (user_id = 0) AND (… |
 | `ck_quota_tx_type` | CHECK | CHECK (((tx_type)::text = ANY ((ARRAY['GRANT'::character varying, 'RESERVE'::character varying, 'SETTLE'::character varying, 'RELEASE'::character var… |
 | `ck_quota_tx_type_quota` | CHECK | CHECK (((quota_type)::text = ANY ((ARRAY['TOKEN'::character varying, 'STORAGE'::character varying, 'CALL'::character varying])::text[]))) |
 
@@ -1186,8 +1194,8 @@
 | `data_deletion_request_pkey` | PK | PRIMARY KEY (id) |
 | `ck_deletion_scope` | CHECK | CHECK (((scope_type)::text = ANY ((ARRAY['FULL_ACCOUNT'::character varying, 'MESSAGE_RANGE'::character varying, 'SINGLE_MEMORY'::character varying]):… |
 | `ck_deletion_status` | CHECK | CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'SCHEDULED'::character varying, 'RUNNING'::character varying, 'SUCCEEDED'::charact… |
-| `data_deletion_request_tenant_id_fkey` | FK | FOREIGN KEY (tenant_id) REFERENCES tenant(id) |
-| `data_deletion_request_user_id_fkey` | FK | FOREIGN KEY (user_id) REFERENCES app_user(id) |
+| `data_deletion_request_tenant_id_fkey` | FK | FOREIGN KEY (tenant_id) REFERENCES tenant(id) ON DELETE SET NULL |
+| `data_deletion_request_user_id_fkey` | FK | FOREIGN KEY (user_id) REFERENCES app_user(id) ON DELETE SET NULL |
 
 **索引**
 
@@ -1241,6 +1249,7 @@
 | --- | --- | --- |
 | `audit_log_pkey` | PK | PRIMARY KEY (id, created_at) |
 | `ck_audit_actor_type` | CHECK | CHECK (((actor_type)::text = ANY ((ARRAY['USER'::character varying, 'ADMIN'::character varying, 'SYSTEM'::character varying])::text[]))) |
+| `ck_audit_anonymized` | CHECK | CHECK (((anonymized_at IS NULL) OR ((tenant_id IS NULL) AND (actor_id IS NULL) AND (actor_name IS NULL) AND (reason IS NULL) AND (detail = '{}'::json… |
 | `ck_audit_result` | CHECK | CHECK (((result)::text = ANY ((ARRAY['SUCCESS'::character varying, 'FAILURE'::character varying, 'DENIED'::character varying])::text[]))) |
 
 **索引**
@@ -1251,5 +1260,6 @@
 | `ix_audit_actor` | CREATE INDEX ix_audit_actor ON ONLY public.audit_log USING btree (actor_type, actor_id, created_at DESC) |
 | `ix_audit_request` | CREATE INDEX ix_audit_request ON ONLY public.audit_log USING btree (request_id) WHERE (request_id IS NOT NULL) |
 | `ix_audit_resource` | CREATE INDEX ix_audit_resource ON ONLY public.audit_log USING btree (resource_type, resource_id, created_at DESC) WHERE (resource_type IS NOT NULL) |
+| `ix_audit_subject` | CREATE INDEX ix_audit_subject ON ONLY public.audit_log USING btree (subject_hash, created_at DESC) WHERE (subject_hash IS NOT NULL) |
 | `ix_audit_tenant_time` | CREATE INDEX ix_audit_tenant_time ON ONLY public.audit_log USING btree (tenant_id, created_at DESC) |
 

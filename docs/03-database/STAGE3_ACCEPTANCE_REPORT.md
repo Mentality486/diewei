@@ -45,28 +45,44 @@
 
 ## 2. 实际完成内容
 
-### 2.1 交付文件清单（11 个文件，7438 行，376 KB）
+### 2.1 交付文件清单（11 个文件 + 验证脚本 22 个）
 
-**迁移脚本 `database/migrations/`（6 份，2589 行）**
+**迁移脚本 `database/migrations/`（6 份，2650 行）**
 
 | 文件 | 行数 | 字节 | 内容 |
 | --- | --- | --- | --- |
 | `V1__extensions_and_identity.sql` | 329 | 18317 | `vector` 扩展、2 个公共函数、用户与认证域 **10 表** |
 | `V2__agent_and_conversation.sql` | 347 | 20008 | Agent 域 **5 表** + 会话语义域 **6 表**（`message` HASH 分区） |
 | `V3__memory_and_knowledge.sql` | 419 | 24552 | 记忆域 **8 表** + 知识域 **4 表** |
-| `V4__model_media_channel_billing.sql` | 752 | 41802 | 模型 **6** + 媒体 **6** + 渠道 **3** + 商业化 **7 表** |
-| `V5__system_and_triggers.sql` | 372 | 18503 | 系统与运维域 **8 表** + 4 类触发器 |
-| `V6__initial_data.sql` | 370 | 27385 | 初始化数据（6 角色 / 21 权限 / 68 映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费 / 4 积分 / 30 配置） |
+| `V4__model_media_channel_billing.sql` | 785 | 45193 | 模型 **6** + 媒体 **6** + 渠道 **3** + 商业化 **7 表**；`model_usage`/`quota_transaction` 脱敏列（D-041） |
+| `V5__system_and_triggers.sql` | 395 | 20604 | 系统与运维域 **8 表** + 4 类触发器；`audit_log` 脱敏列（D-041） |
+| `V6__initial_data.sql` | 375 | 28124 | 初始化数据（6 角色 / 21 权限 / 68 映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费 / 4 积分 / **34 配置**） |
 
-**设计文档 `docs/03-database/`（5 份，4849 行）**
+**设计文档 `docs/03-database/`（5 份，4879 行）**
 
 | 文件 | 行数 | 字节 | 内容 |
 | --- | --- | --- | --- |
-| `ER_DIAGRAM.md` | 1501 | 43170 | **11 张 Mermaid ER 图**（1 全局主干 + 10 分域），脚本生成、真实渲染验证 |
-| `DATA_DICTIONARY.md` | 1435 | 82098 | **847 列全量**字典（类型/可空/默认值/列注释）+ 63 表清单 |
-| `INDEXES_AND_CONSTRAINTS.md` | 1255 | 65555 | **303 约束**（PK 63 / FK 134 / CHECK 106）+ **133 索引**，含完整 `indexdef` |
+| `ER_DIAGRAM.md` | 1502 | 43384 | **11 张 Mermaid ER 图**（1 全局主干 + 10 分域），脚本生成、真实渲染验证 |
+| `DATA_DICTIONARY.md` | 1454 | 84987 | **854 列全量**字典（类型/可空/默认值/列注释）+ 63 表清单 |
+| `INDEXES_AND_CONSTRAINTS.md` | 1265 | 67049 | **274 约束**（PK 63 / FK 102 / CHECK 109）+ **135 索引**，含完整 `indexdef` |
 | `VECTOR_DESIGN.md` | 447 | 23119 | 维度/类型/索引/召回/维护/容量，**全部基于 10 万行实测** |
-| `MIGRATION_PLAN.md` | 211 | 11965 | 迁移清单/约定/非标准处理/复现命令/生产规程/换维度/运维/限制 |
+| `MIGRATION_PLAN.md` | 211 | 12005 | 迁移清单/约定/非标准处理/复现命令/生产规程/换维度/运维/限制 |
+
+**验证脚本 `database/scripts/`（22 个，1330 行，64 KB）**
+
+| 文件 | 行数 | 内容 |
+| --- | --- | --- |
+| `verify_env.sh` | 97 | 一条命令起 `pgvector/pgvector:pg16` 容器 + 建库 + 跑 V1..V6 + 打印元数据 |
+| `drill_d041.sh` | 55 | D-041 全链路演练（7 步）：建环境 → 灌种子 → 注销 → 核对 → 保留期 → 负向测试 |
+| `anonymize_and_purge_account.sql` | 248 | 注销主脚本：脱敏三表 → 删 46 张业务表 → 动态零残留自检 |
+| `retention_sweep.sql` | 189 | 保留期到期清理，按主键分批删，保守不自动 DROP 分区 |
+| `negative_tests_d041.sql` | 134 | 19 项负向测试（追加型保护 / 脱敏一致性 / 防误删 / 幂等） |
+| `seed_d041_drill.sql` / `seed_retention_drill.sql` | 112 / 60 | 演练种子数据 |
+| `check_d041_result.sql` / `check_zero_residue.sql` / `check_retention_result.sql` | 36 / 51 / 34 | 注销后、零残留、保留期后的核对查询 |
+| `test_future_table.sql` | 42 | 证明动态自检能抓到新增租户级表 |
+| `check_purge_coverage.sh` | 31 | 覆盖度核对（库内 50 张带 `tenant_id` 的表 vs 脚本清单） |
+| `dump_meta.sql` / `count_meta.sh` / `count_breakdown.sql` / `count_scopes.sql` / `count_idx.sql` | 68 / 16 / 34 / 20 / 21 | 元数据导出与四档统计口径核对 |
+| `sum_doc_counts.py` / `show_cols.sh` / `show_checks.sh` / `list_tenant_tables.sql` / `diag_fk_clones.sql` / `diag_message_part.sql` / `count_seed_rows.sql` | 17 / 9 / 9 / 12 / 18 / 17 / 9 | 文档求和校验、列名与枚举核对、诊断查询 |
 
 ### 2.2 表覆盖核对
 
@@ -241,12 +257,29 @@ real 0m4.017s
 | 校验 | 方法 | 结果 |
 | --- | --- | --- |
 | 表数 = PRD 63 | `DATA_DICTIONARY.md` 表清单行数 vs PRD §6 | ✅ 63 = 63 |
-| 列数 = 库内 | 847 列 vs `information_schema` 计数 | ✅ 一致 |
-| 约束数 = 库内 | 303（PK 63 + FK 134 + CHECK 106） | ✅ 与 `pg_constraint` 非分区口径一致 |
-| 索引数 = 库内 | 133 非约束索引（唯一 54 + 普通 79 + HNSW 2） | ✅ |
+| 列数 = 库内 | 854 列 vs `information_schema` 计数（排除分区子表） | ✅ 一致 |
+| 约束数 = 库内 | 274（PK 63 + FK 102 + CHECK 109），逻辑口径 | ✅ 与 `pg_constraint` 排除分区子表并合并 FK 展开副本后一致 |
+| 索引数 = 库内 | 135 非约束索引（唯一 54 + 普通 79 + HNSW 2） | ✅ |
 | ER 图实体数 = 63 | 渲染 SVG 实体节点计数 | ✅ 63 |
 | 分区表 4 张 | `pg_class.relkind='p'` | ✅ 4 |
 | 平台级无 tenant_id 表 13 张 | 脚本比对 | ✅ 13 |
+
+### 4.6 注销与保留期（D-041）→ 19 项负向测试全绿
+
+用户 2026-12-03 拍板注销口径后，补做了一组端到端演练，脚本全部在 `database/scripts/`，一条命令可复现。
+
+| 测项 | 方法 | 结果 |
+| --- | --- | --- |
+| 注销全链路 | `bash database/scripts/drill_d041.sh`（7 步） | ✅ 全绿 |
+| 租户业务数据清空 | 注销后逐表 `count(*)` | ✅ 46 张租户级表残留 0；`tenant`/`app_user` 各剩 1（无辜租户完好） |
+| 三张事实表脱敏 | 查 `tenant_id`/自由文本/`subject_hash` | ✅ `tenant_id=0`（哨兵）、`actor_name`/`reason`/`ip_address`/`remark` 等全 NULL、`detail='{}'`、`subject_hash` 已写、`anonymized_at` 已写 |
+| 注销回执留痕 | `data_deletion_request` | ✅ 1 行 `status='SUCCEEDED'`、`tenant_id`/`user_id` 为 NULL、`reason`/`step_status` 清空、留 `subject_hash` |
+| 保留期到期清理 | `retention_sweep.sql` | ✅ 4 年前脱敏行删除、1 年前脱敏行与活跃行保留，残留超期 0/0/0 |
+| **负向测试 19 项** | `negative_tests_d041.sql` | ✅ **19 passed / 0 failed**（追加型表禁改、脱敏一致性拦「只改一半」与「脱敏后回填」、防误删、幂等） |
+| **未来新增表保护** | `test_future_table.sql` 造 `zz_future_tenant_table` | ✅ 自检报 `残留未清理：zz_future_tenant_table 仍有 1 行` 并整事务回滚；删表后重跑成功 |
+| 覆盖度 | `check_purge_coverage.sh` | ✅ 库内 50 张带 `tenant_id` 的表全部覆盖（46 DELETE + 3 脱敏 + 1 改回执） |
+
+演练中发现并修掉 3 个真实缺陷：①脱敏一致性 CHECK 漏了自由文本（脱敏后可写回 `remark`）；②保留期清理按 `ctid` 删会因分区内 ctid 重复而误删活跃行；③注销自检硬编码表名，新增表会静默漏检（改为动态反查 `pg_attribute`）。
 
 ---
 
@@ -283,7 +316,10 @@ real 0m4.017s
 | 4 | `channel_*` 三表 V1 恒空 | 无 | 预留 |
 | 5 | 未在 PG 16 以外版本验证 | 兼容性未知 | 生产锁 PG 16.x |
 | 6 | 未做「迁移中途断电」一致性测试 | 依赖 PG 事务原子性 | 生产用单事务迁移 + 备份 |
-| 7 | `quota_transaction` / `audit_log` 注销后脱敏保留 or 删除 | 影响 `data_deletion_request` 实现 | **待用户拍板**（阶段 2 §9.3 ①，仍未答复） |
+| 7 | ~~`quota_transaction` / `audit_log` 注销后脱敏保留 or 删除~~ | — | **已拍板并落地（D-041）**：脱敏保留 3 年；DDL（三表脱敏列 + 一致性 CHECK）、注销脚本、保留期清理脚本均已真实执行验证（§4.6） |
+| 8 | 注销脚本尚未接入应用层 | 阶段 6 需包成异步任务 | 目前是运维按 `tenant_id`/`user_id` 手工调用的 SQL；服务端「7 天冷静期」「撤销注销」逻辑留阶段 6 |
+| 9 | `subject_hash` 的盐存放位置未定 | 盐泄露则「不可逆」不成立 | 脚本要求调用方传 `-v subject_salt`；KMS / 环境变量 / 配置表三选一留阶段 5 |
+| 10 | 保留期清理未上定时任务 | 需人工按日执行 | 阶段 8 接入调度器（`retention_sweep.sql` 本身幂等可重跑） |
 
 ---
 
@@ -305,7 +341,7 @@ real 0m4.017s
 
 1. **DDL 是真跑的**，不是「看起来对」。6 份迁移从空库执行，4.0 秒全绿，28 项行为断言逐条 PASS。
 2. **两个隐蔽 bug 是跑出来的**：`now()` vs `clock_timestamp()`（断言 24 FAIL 才发现）、`halfvec` 小租户召回退化（10 万行构造才暴露）。这两个如果只靠「设计评审」永远发现不了。
-3. **文档是脚本生成的**：847 列、303 约束、133 索引、11 张 ER 图全部从 `pg_catalog` 导出后用脚本生成，不存在「手抄导致的不一致」。
+3. **文档是脚本生成的**：854 列、274 约束、135 索引、11 张 ER 图全部从 `pg_catalog` 导出后用脚本生成，不存在「手抄导致的不一致」。
 4. **口径差异主动澄清**：FK 数 150/134/102/62 四个数字都对，只是粒度不同，在 ER 图文档里用表格讲清楚，而不是含糊写一个数。
 
 ### 8.2 做得不够的（诚实列出）
@@ -315,6 +351,8 @@ real 0m4.017s
 3. **分区只做了结构，没做压力测试**。3 亿行是估算，实际分区数 16 是否合适（不是 8 也不是 32）没有数据支撑。
 4. **没有做「迁移失败」场景演练**。MIGRATION_PLAN 写了回滚策略，但没真跑过一次「V4 执行到一半失败」。
 5. **ER 图的可视化布局没验证**。渲染成功 = 结构对，但 63 个实体在 4 万像素宽的图里会不会重叠成一团，jsdom 没有布局引擎看不出来。
+6. **注销与保留期只测了「一个租户两个人」的规模**。46 张表、每表几行，没有测过「一个租户 10 万条消息、3 年流水」时的删除耗时与锁竞争。生产上大租户注销可能需要分批或低峰执行，这一点还没量化。
+7. **`subject_hash` 的盐没有管起来**。脚本要求调用方传参，但没有规定盐怎么存、怎么轮换。如果盐写在代码里或明文配置里，「不可逆」就只是修辞。
 
 ---
 
@@ -325,13 +363,13 @@ real 0m4.017s
 | AC-P3-01 | DDL 在空库一次性执行成功 | §4.1 `ALL MIGRATIONS APPLIED OK`，4.0s | ✅ |
 | AC-P3-02 | 63 张表全部建立 | `DATA_DICTIONARY.md` 63 行 + §2.2 | ✅ |
 | AC-P3-03 | ER 图与表一致 | §4.3 渲染 63 实体 / 62 连线，实体名断言全通过 | ✅ |
-| AC-P3-04 | 索引与约束齐全 | §4.5：PK 63 / FK 134 / CHECK 106 / 索引 133 | ✅ |
+| AC-P3-04 | 索引与约束齐全 | §4.5：PK 63 / FK 102 / CHECK 109 = 274 约束；135 非约束索引 | ✅ |
 | AC-P3-05 | 租户隔离有物理保障 | 50 张业务表含 `tenant_id`；断言 20 跨租户查询 0 条 | ✅ |
 | AC-P3-06 | 不可变流水不可篡改 | 5 个 append-only 触发器；断言 08/09/22 | ✅ |
 | AC-P3-07 | 向量检索方案可执行 | §4.4 全绿 + `VECTOR_DESIGN.md` 10 万行实测 | ✅ |
 | AC-P3-08 | 初始化数据可执行且幂等 | V6 `ON CONFLICT DO NOTHING`，重跑无报错 | ✅ |
 | AC-P3-09 | 迁移规程可复现 | `MIGRATION_PLAN.md` §4 命令 + 实测输出 | ✅ |
-| AC-P3-10 | 数据字典覆盖全字段 | 847 列全量，与 `information_schema` 一致 | ✅ |
+| AC-P3-10 | 数据字典覆盖全字段 | 854 列全量，与 `information_schema` 一致 | ✅ |
 | AC-P3-11 | 未验证项已显式标注 | `VECTOR_DESIGN.md` VL-01~VL-05、本报告 §6 | ✅ |
 | **AC-P3-12** | **用户确认阶段 3** | — | **⏳ 待确认** |
 
@@ -346,7 +384,7 @@ real 0m4.017s
 
 | # | 事项 | 我的建议 | 影响 |
 | --- | --- | --- | --- |
-| ① | `quota_transaction` / `audit_log` 在用户注销后「脱敏保留」还是「物理删除」 | **脱敏保留 3 年**（`actor_id` 换 `actor_id_hash`，`ip`/`ua` 清空），因为这两张表是财务与合规凭证，删了无法对账 | 决定 `data_deletion_request` 的实现路径 |
+| ① | `quota_transaction` / `audit_log` 在用户注销后「脱敏保留」还是「物理删除」 | **已由用户拍板（D-041，2026-12-03）**：三张事实表**脱敏保留 3 年**，其余数据物理删除 | 已落地：三表加 `subject_hash`/`anonymized_at` + 脱敏一致性 CHECK；`database/scripts/anonymize_and_purge_account.sql` 与 `retention_sweep.sql` 已真实执行验证 |
 | ② | 平台模型清单与初始额度（`V6` 里的 5 个模型 / FREE 200k tokens / Pro 39 元 5M tokens） | 先用占位值跑通链路，真实数值由你定 | 阻塞阶段 6 计费验收 |
 | **③（新）** | 向量维度是否锁 1536 | **锁 1536**。`text-embedding-3-small`/`text-embedding-3-large(降维)`/多数国产模型都支持，改维度成本极高 | 决定 embedding 模型可选范围 |
 | ④ | 记忆提取触发策略（每条消息 vs 每 N 条 vs 会话结束） | **每条用户消息**（成本可控、时效最好），阶段 6 可调 | 影响模型成本与记忆新鲜度 |
@@ -362,7 +400,7 @@ real 0m4.017s
 | 1 | `docs/04-api/API_SPEC.md` | 30 类接口逐条：Method/URL/功能/认证/权限/参数/响应/错误码/校验/幂等/分页/限流 |
 | 2 | `docs/04-api/OPENAPI.yaml` | **必须被 `swagger-cli` 或 `openapi-generator` 解析无 error**（不能只是「看起来像 YAML」） |
 | 3 | `docs/04-api/ERROR_CODES.md` | 阶段 2 `MODULE_DESIGN.md` 的分段错误码（1xxx 通用 / 11xx 认证 / 12xx Agent / 13xx 会话 / 14xx 记忆 / 15xx 知识 / 16xx 模型 / 17xx 额度 / 18xx 媒体 / 19xx 任务 / 20xx 后台）逐条落成表 |
-| 4 | `docs/04-api/API_EXAMPLES.md` | 每类至少 1 组真实 JSON 请求/响应，字段与 `DATA_DICTIONARY.md` 847 列一一对应 |
+| 4 | `docs/04-api/API_EXAMPLES.md` | 每类至少 1 组真实 JSON 请求/响应，字段与 `DATA_DICTIONARY.md` 854 列一一对应 |
 | 5 | `docs/04-api/STAGE4_ACCEPTANCE_REPORT.md` | 同格式验收报告 |
 
 **验证手段（必须真跑）**：
@@ -374,22 +412,23 @@ real 0m4.017s
 
 ## 附：本阶段实测命令留档
 
+> 2026-12-03 机器重启后 `/tmp/mmd/` 全部丢失，验证脚本一度不可复现。现在**环境与元数据导出的入口已进仓库**（`database/scripts/`），只有一次性的行为断言脚本仍是临时文件。
+
 ```bash
-# 环境
-docker run -d --name diewei-pg-verify -e POSTGRES_PASSWORD=diewei_dev_only \
-  -e POSTGRES_USER=diewei -e POSTGRES_DB=diewei -p 55432:5432 pgvector/pgvector:pg16
+# 环境（一条命令：起容器 + 建库 + 跑 V1..V6 + 打印元数据统计）
+bash database/scripts/verify_env.sh up
 
-# 全量迁移（4.0s，末尾 ALL MIGRATIONS APPLIED OK）
-bash /tmp/mmd/run_migrations.sh
+# 元数据导出与计数（T / C / K / I）
+bash database/scripts/count_meta.sh            # → T=63  C=854  K=306  I=135
+docker cp database/scripts/count_breakdown.sql diewei-pg-verify:/tmp/cb.sql
+docker exec diewei-pg-verify psql -U diewei -d diewei_ddl_test -f /tmp/cb.sql
 
-# 28 项行为断言（28/28 PASS）
-docker cp /tmp/mmd/behavior_test.sql diewei-pg-verify:/tmp/bt.sql
-docker exec -i diewei-pg-verify psql -U diewei -d diewei_ddl_test -q -f /tmp/bt.sql
-
-# ER 图渲染（11/11 RENDERED，2 671 426 字节）
-node /tmp/mmd/render_mmd.cjs /tmp/mmd/erblocks /tmp/mmd/ermanifest.json /tmp/mmd/erout
-python3 /tmp/mmd/check_er.py
-
-# 元数据导出（T=63 C=847 K=552 I=133）
-bash /tmp/mmd/refresh_meta.sh
+# 注销脱敏与保留期清理演练（D-041）
+#   一条命令跑完 7 步：建环境 → 灌种子 → 注销 → 核对 → 保留期清理 → 19 项负向测试
+bash database/scripts/drill_d041.sh
+#   单独跑：anonymize_and_purge_account.sql（注销）/ retention_sweep.sql（保留期到期）
+#   覆盖度核对：bash database/scripts/check_purge_coverage.sh
+#   未来新增表保护：test_future_table.sql（造新表验证自检能抓到并回滚）
 ```
+
+历史上的一次性验证脚本（`/tmp/mmd/*`，已随重启丢失）：28 项行为断言 `behavior_test.sql`、ER 图渲染 `render_mmd.cjs` + `check_er.py`、建表关键字冲突探测 `kw.py`。这些断言对应的结论仍记录在 §4 与 §5。

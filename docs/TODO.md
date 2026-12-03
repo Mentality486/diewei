@@ -45,7 +45,7 @@
 ### 阶段 2 遗留待决（D-034）的当前状态
 
 - [x] ①`agent_draft` 存储介质 → **阶段 3 决定不落库**：草稿只在 App 本地（`user_setting.extra` 不含草稿），服务端不建表。理由：草稿是随输入实时变化的高频小数据，落库成本远高于收益，且跨设备恢复价值低。
-- [ ] ②`quota_transaction` / `audit_log` 注销后处理：脱敏保留 or 删除 — **需用户确认口径**（阶段 3 建议脱敏保留 3 年）
+- [x] ②`quota_transaction` / `audit_log` 注销后处理 → **已拍板（D-041）**：三张事实表脱敏保留 3 年，其余物理删除；DDL + 注销脚本 + 保留期清理已落地并验证
 - [ ] ③记忆提取触发策略：每条消息 or 阈值触发 — 阶段 6 定默认值（建议每条）
 - [ ] ④平台模型清单与初始额度数值 — **需用户输入**（阶段 3 已用占位值 `PENDING_CONFIRM`，见 D-040）
 - [x] ⑤向量维度与是否用 `halfvec` → **已关闭**：1536 维 + `halfvec` + HNSW（TBD-05 关闭，D-036/D-037）
@@ -55,23 +55,27 @@
 
 ## 阶段 3（数据库）— 已完成，待用户确认
 
-- [x] ER_DIAGRAM.md（11 张 Mermaid ER 图，脚本生成 + jsdom 真渲染 11/11）1501 行
-- [x] DATA_DICTIONARY.md（63 表 / 847 列全量，含类型、可空、默认值、列注释）1435 行
-- [x] DDL 脚本 + Flyway 迁移：`V1`~`V5` 共 5 份 2219 行，63 表（含 4 张分区表）
-- [x] INDEXES_AND_CONSTRAINTS.md（PK 63 / FK 134 / CHECK 106 / 索引 133，含完整 `indexdef`）1255 行
-- [x] 初始化数据 `V6__initial_data.sql`（6 角色 / 21 权限 / 68 映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费 / 4 积分 / 30 配置）370 行
+- [x] ER_DIAGRAM.md（11 张 Mermaid ER 图，脚本生成 + jsdom 真渲染 11/11）1502 行
+- [x] DATA_DICTIONARY.md（63 表 / 854 列全量，含类型、可空、默认值、列注释）1454 行
+- [x] DDL 脚本 + Flyway 迁移：`V1`~`V6` 共 6 份 2650 行，63 表（含 4 张分区表）
+- [x] INDEXES_AND_CONSTRAINTS.md（274 约束 = PK 63 / FK 102 / CHECK 109，135 非约束索引，含完整 `indexdef`）1265 行
+- [x] 初始化数据 `V6__initial_data.sql`（6 角色 / 21 权限 / 68 映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费 / 4 积分 / 34 配置）375 行
 - [x] VECTOR_DESIGN.md（halfvec 体积实测、10 万行召回退化、HNSW 参数、容量推算）447 行
 - [x] MIGRATION_PLAN.md（迁移清单 / 生产规程 / 回滚 / 换维度 / 运维）211 行
 - [x] **空库执行验证**：V1–V6 一次通过，**4.0 秒**，末尾 `ALL MIGRATIONS APPLIED OK`
 - [x] **28 项行为断言**：28/28 PASS（含分区路由、幂等、软删兜底、级联、跨租户）
+- [x] **注销与保留期演练（D-041）**：`drill_d041.sh` 7 步全绿 + 19 项负向测试全过 + 未来新增表保护验证
+- [x] **验证脚本仓库化**：`database/scripts/` 22 个脚本，一条 `verify_env.sh up` 可重建环境
 - [x] 阶段 3 验收报告 `docs/03-database/STAGE3_ACCEPTANCE_REPORT.md`
-- [x] DECISION_LOG 追加 D-035~D-040
+- [x] DECISION_LOG 追加 D-035~D-041
 - [ ] **用户确认阶段 3** ← 唯一门禁
 
 ### 阶段 3 遗留待决
 
-- [ ] 向量维度是否锁 1536 — **需用户拍板**（建议锁，改维度需重建全部向量）
 - [ ] 初始化数据的价格与额度数值 — **需用户输入**（当前为占位值，D-040）
+- [ ] `subject_hash` 的盐存放位置（KMS / 环境变量 / 配置表）— 留阶段 5 决定
+- [ ] 注销脚本接入应用层（异步任务 + 7 天冷静期 + 撤销）— 留阶段 6
+- [ ] 保留期清理上定时任务 — 留阶段 8
 
 ---
 
@@ -80,7 +84,7 @@
 - [ ] API_SPEC.md（30 类接口逐条定义）
 - [ ] OPENAPI.yaml（**必须被工具解析无 error**，不是"看起来像 YAML"）
 - [ ] ERROR_CODES.md（1xxx~20xx 逐条落表）
-- [ ] API_EXAMPLES.md（字段与 847 列一一对应）
+- [ ] API_EXAMPLES.md（字段与 854 列一一对应）
 - [ ] STAGE4_ACCEPTANCE_REPORT.md
 
 ---
@@ -113,8 +117,8 @@
 - [ ] 免费额度具体数值（注册赠多少 Token / 每日上限）— 阶段 3 已用占位值 200000/月
 - [ ] Pro 订阅价格与权益边界 — 阶段 3 已用占位值 39 元/月、5M tokens
 - [ ] 模型清单：V1 首发接入哪几家、哪几个模型 — 阶段 3 已用占位 5 个（deepseek-chat / deepseek-reasoner / gpt-4o-mini / text-embedding-3-small / claude-sonnet-4）
-- [ ] 注销后 `quota_transaction` / `audit_log` 保留口径（脱敏保留 or 删除）
-- [ ] 向量维度锁 1536 是否接受
+- [x] 注销后 `quota_transaction` / `audit_log` 保留口径 → **D-041：脱敏保留 3 年**（2026-12-03 用户拍板）
+- [x] 向量维度锁 1536 是否接受 → **已锁 1536 + halfvec**（D-036/D-037）
 - [ ] 记忆待确认阈值是否采用 0.75
 - [ ] 媒体保留期默认天数
 - [ ] 是否需要第一阶段就做数据导出（AC-AUTH-16 工作量不小）

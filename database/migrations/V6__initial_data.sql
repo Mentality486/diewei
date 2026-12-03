@@ -331,7 +331,12 @@ INSERT INTO system_config (config_key, config_value, value_type, group_name, is_
     -- 10.8 功能开关
     ('feature.push_enabled',             'false',    'BOOLEAN', 'feature',  FALSE, TRUE,  '推送开关（无 FCM/APNs 凭据时保持关闭，C3）'),
     ('feature.payment_enabled',          'false',    'BOOLEAN', 'feature',  FALSE, TRUE,  '真实支付开关（V1 未接支付，D-010）'),
-    ('feature.channel_wechat_enabled',   'false',    'BOOLEAN', 'feature',  FALSE, TRUE,  '个人微信接入开关（V8 才做，V1 恒关闭）')
+    ('feature.channel_wechat_enabled',   'false',    'BOOLEAN', 'feature',  FALSE, TRUE,  '个人微信接入开关（V8 才做，V1 恒关闭）'),
+    -- 10.9 数据保留期（D-041：注销后三张事实表脱敏保留，到期由 retention_sweep.sql 物理删除）
+    ('data.retention_audit_days',        '1095',     'NUMBER',  'data',     FALSE, TRUE,  '审计日志脱敏后保留天数（1095 = 3 年）'),
+    ('data.retention_usage_days',        '1095',     'NUMBER',  'data',     FALSE, TRUE,  '模型用量脱敏后保留天数（对账与成本核算依据）'),
+    ('data.retention_quota_tx_days',     '1095',     'NUMBER',  'data',     FALSE, TRUE,  '额度流水脱敏后保留天数（账目事实）'),
+    ('data.retention_batch_size',        '5000',     'NUMBER',  'data',     FALSE, TRUE,  '保留期清理每批删除行数（避免长事务与 WAL 暴涨）')
 ON CONFLICT DO NOTHING;
 
 

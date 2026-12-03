@@ -89,12 +89,25 @@ graph TB
 | 媒体原件 | 对象存储 `media/{tenant}/...` | 高（含 EXIF/声纹） | **30 天**（配置化） | 定时清理 |
 | 媒体派生 | `media_analysis`、`audio_transcript` | 中 | 长期 | 随会话/注销 |
 | 语音合成 | `speech_generation` + 对象 | 中 | 30 天 | 定时清理 |
-| 用量与账本 | `model_usage`、`quota_transaction` | 中 | 财务口径 ≥ 3 年 | **不随注销删除**（脱敏保留） |
-| 审计 | `audit_log` | 高 | ≥ 1 年（合规） | **不可删除**（脱敏保留） |
+| 用量与账本 | `model_usage`、`quota_transaction` | 中 | 脱敏后 3 年 | **脱敏保留**（D-041），到期物理删除 |
+| 审计 | `audit_log` | 高 | 脱敏后 3 年 | **脱敏保留**（D-041），到期物理删除 |
 | 配置 | `system_config` + history | 低 | 永久 | 不删除 |
 | 后台账号 | `admin_account`、角色权限 | 高 | 永久 | 停用不删除 |
 
-**脱敏保留规则**：账号注销时，`model_usage` / `quota_transaction` / `audit_log` 保留行但清除 `actor_email`、`ip`、`user_agent` 等可识别字段，仅留 `actor_id_hash`（SHA-256 加盐）。这样财务与合规可追溯，又不构成个人信息留存（R-SEC-04）。
+**注销处理规则（D-041，用户 2026-12-03 拍板）**：账号注销时，
+- **物理删除**：租户内全部业务数据（Agent、会话、消息、记忆、知识库、媒体、提醒、订阅、API Key、设备、会话令牌、额度账户、异步任务），以及 `app_user` / `tenant` 主体行；
+- **脱敏保留 3 年**：`audit_log` / `model_usage` / `quota_transaction` 三张"事实表"保留行，但清空一切可识别字段，并写入 `subject_hash = salt(SHA-256(user_id))` 与 `anonymized_at`；
+- **到期删除**：满 3 年后由 `database/scripts/retention_sweep.sql` 物理删除，保留天数读 `system_config.data.retention_*_days`。
+
+脱敏的具体列口径（三表不同，因为可空性不同）：
+
+| 表 | 归属键处理 | 清空的自由文本/关联键 | 保留的事实 |
+| --- | --- | --- | --- |
+| `audit_log` | `tenant_id`、`actor_id` 置 NULL（本就可空、无外键） | `actor_name`、`reason`、`detail`→`{}`、`ip_address`、`user_agent` | `action`、`resource_type`、`result`、`request_id`、`created_at` |
+| `model_usage` | `tenant_id`、`user_id` 置 0（哨兵，列 NOT NULL）；`agent_id`/`conversation_id`/`message_id` 置 NULL | 无自由文本列 | `model_id`、tokens、`amount`、`created_at` |
+| `quota_transaction` | `tenant_id`、`user_id`、`account_id` 置 0；`ref_id`、`operator_id` 置 NULL；`idempotency_key` 改写为 `anon:{id}` | `remark` | `tx_type`、`amount`、`balance_after`、`created_at` |
+
+为什么 `model_usage` / `quota_transaction` 用哨兵 0 而不是 NULL：两者归属列均为 `NOT NULL`，且 `quota_transaction` 的 `tenant_id` 参与主键 `(id, tenant_id)` 与唯一索引 `(tenant_id, idempotency_key)`，放开可空会让主键语义含 NULL。哨兵 0 安全，因为 `IDENTITY` 从 1 起、永不产出 0。三张表都加了 CHECK 约束强制"要么完全未脱敏、要么彻底脱敏"，防止半脱敏泄漏（`ck_audit_anonymized` / `ck_model_usage_anonymized` / `ck_quota_tx_anonymized`）。
 
 ---
 
@@ -439,4 +452,4 @@ flowchart LR
 | 3 | 向量表必须有 `tenant_id` 列（即使可通过关联表推导），否则无法建复合索引过滤 |
 | 4 | `model_usage`、`audit_log`、`message` 需分区设计 |
 | 5 | 保存策略字段：`media_asset.expires_at`、`agent_memory.expires_at`、`data_deletion_request.execute_at` 必须有索引（清理任务扫描） |
-| 6 | 脱敏保留（§2）要求 `model_usage` / `audit_log` 的 PII 字段可空且可被清除 |
+| 6 | 脱敏保留（§2）要求 `model_usage` / `audit_log` 的 PII 字段可空且可被清除 —— 已在 V4/V5 落实：`audit_log.tenant_id`/`actor_id` 可空，`model_usage`/`quota_transaction` 用哨兵 0 绕开 NOT NULL，三表均加脱敏一致性 CHECK |

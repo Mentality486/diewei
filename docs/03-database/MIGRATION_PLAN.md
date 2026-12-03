@@ -69,7 +69,7 @@ PostgreSQL 强制：分区表的主键/唯一约束必须包含分区键。实�
 | `audit_log` | `RANGE (created_at)` | **15** | `(id, created_at)` |
 
 - 月分区**预建 14 个月**（实测 `model_usage_202612` … `model_usage_202712`），且各带一个 `*_default` 兜底分区：写入超期数据**不报错**，落到 default（实测断言 21）。
-- 索引会随分区自动继承，所以 `indexes` 计数 521 里有大量同名继承副本；**设计面上非约束索引只有 133 个**。
+- 索引会随分区自动继承，所以 `pg_indexes` 原始计数里有大量同名继承副本；**设计面上非约束索引只有 135 个**（唯一 54 + 普通 79 + HNSW 2）。
 
 ### 3.3 `updated_at` 用 `clock_timestamp()` 而非 `now()`（实测修复）
 
@@ -204,8 +204,8 @@ COMMIT;
 | 文档 | 关系 |
 | --- | --- |
 | [ER_DIAGRAM.md](ER_DIAGRAM.md) | 迁移产出的**结构关系**视图（11 张真实渲染的 Mermaid 图） |
-| [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | 迁移产出的**字段语义**（847 列全量） |
-| [INDEXES_AND_CONSTRAINTS.md](INDEXES_AND_CONSTRAINTS.md) | 迁移产出的**约束与索引**（303 约束 + 133 索引） |
+| [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | 迁移产出的**字段语义**（854 列全量） |
+| [INDEXES_AND_CONSTRAINTS.md](INDEXES_AND_CONSTRAINTS.md) | 迁移产出的**约束与索引**（274 约束 + 135 索引） |
 | [VECTOR_DESIGN.md](VECTOR_DESIGN.md) | 迁移里 2 条 HNSW 索引的**依据与实测** |
 | `docs/02-architecture/DEPLOYMENT_ARCHITECTURE.md` | 迁移运行的**容器与环境** |
 | `docs/04-api/`（阶段 4） | 接口字段必须与数据字典一致 |

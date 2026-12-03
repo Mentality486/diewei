@@ -855,16 +855,19 @@ sequenceDiagram
         WK->>PG: 删 media_analysis/transcript/speech + 收集对象 key
         WK->>S3: 批量删对象
         WK->>PG: 删 agent_persona_version → persona → growth → agent_setting → agent
-        WK->>PG: 删 quota_transaction（或脱敏保留，见阶段 3 决策）→ quota_account
+        WK->>PG: 脱敏 audit_log / model_usage / quota_transaction（D-041）→ 删 quota_account
         WK->>PG: 删 user_profile/setting → device → session → tenant_member
-        WK->>PG: 删 "user"，tenant 置 status='DELETED'
+        WK->>PG: 删 app_user，再删 tenant 行（不置 DELETED，直接物理删除）
     end
-    WK->>PG: UPDATE data_deletion_request SET status='DONE', completed_at=now()
-    WK->>PG: INSERT audit_log (action='ACCOUNT_DELETED', 保留 actor_id 与时间，不保留 PII)
-    note over PG: audit_log **保留**（合规与不可抵赖），但其 actor_email 等 PII 字段脱敏
+    WK->>PG: UPDATE data_deletion_request SET status='SUCCEEDED', finished_at=now()
+    WK->>PG: UPDATE data_deletion_request SET tenant_id=NULL, user_id=NULL, subject_hash=salt(sha256(user_id)), reason=NULL
+    WK->>PG: INSERT audit_log (action='ACCOUNT_DELETED', actor_type='SYSTEM'，不写 PII)
+    note over PG: 三张事实表**脱敏保留 3 年**（D-041），到期由 retention_sweep.sql 物理删除
 ```
 
-**删完必须校验**（AC-SEC-06）：① 用原用户 token 请求任意接口 → 401；② 用原关键词做检索 → 0 条；③ 对象存储原前缀 → 0 个对象；④ 数据库按 `tenant_id` 全表计数 → 0。
+**注销的两类动作（D-041）**：业务数据物理删除；`audit_log` / `model_usage` / `quota_transaction` 脱敏保留。可执行脚本见 `database/scripts/anonymize_and_purge_account.sql`（含零残留自检）与 `database/scripts/retention_sweep.sql`（保留期到期清理）。
+
+**删完必须校验**（AC-SEC-06）：① 用原用户 token 请求任意接口 → 401；② 用原关键词做检索 → 0 条；③ 对象存储原前缀 → 0 个对象；④ 数据库按 `tenant_id` 全表计数 → 0（三张事实表按"无明文归属"校验，见脚本第 3 段）。
 
 ---
 
