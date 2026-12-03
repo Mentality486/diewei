@@ -80,13 +80,18 @@ public enum ErrorCode {
     CONFLICT("1006", CONFLICT),
     // 认证 11xx / Agent 12xx / 会话 13xx / 记忆 14xx / 知识 15xx
     // 模型 16xx / 额度 17xx / 媒体 18xx / 任务 19xx / 后台 20xx
-    MODEL_UPSTREAM_TIMEOUT("1603", BAD_GATEWAY),
+    MODEL_UPSTREAM_TIMEOUT("1603", GATEWAY_TIMEOUT),
     QUOTA_EXHAUSTED("1702", PAYMENT_REQUIRED),
     ...
 }
 ```
 
-**强制**：错误码与 `docs/04-api/ERROR_CODES.md`（阶段 4 产出，当前尚未创建）一一对应；新增错误码必须同时更新该文档（AGENTS 铁律 8）。
+**强制**：错误码以 `docs/04-api/ERROR_CODES.md` 为准（阶段 4 已产出，共 111 个业务码，由 `tools/api/api_errors.py` 单一事实源生成）；新增错误码必须同时更新该源文件并重新生成（AGENTS 铁律 8）。
+
+- 业务码分段：`1xxx` 通用、`11xx` 认证与账号、`12xx` Agent、`13xx` 会话与消息、`14xx` 记忆、`15xx` 知识库、`16xx` 模型与 API Key、`17xx` 额度与订阅、`18xx` 媒体与语音、`19xx` 异步任务与数据删除、`20xx` 管理后台。
+- 业务码与 HTTP 状态码**同时**设置：业务码给客户端判分支，HTTP 码给网关/监控/浏览器。
+- 越权一律 `1004 NOT_FOUND`（不泄露资源存在性）；已认证但缺能力/权限码用 `1003 FORBIDDEN`。
+- 框架级（`1007` `1008` `1009` `1010` `1013`）由全局异常处理器与过滤器链统一产出，不在每个接口逐条声明。
 
 ---
 

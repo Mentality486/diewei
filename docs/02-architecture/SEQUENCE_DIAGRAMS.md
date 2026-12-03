@@ -486,7 +486,7 @@ sequenceDiagram
     else 402/429（欠费/超额）
         API-->>APP: 1602 APIKEY_QUOTA
     else 网络/超时
-        API-->>APP: 1603 APIKEY_UNREACHABLE（**不改变 status**，可重试）
+        API-->>APP: 1603 MODEL_UPSTREAM_TIMEOUT（**不改变 status**，可重试）
     end
 ```
 
@@ -583,7 +583,7 @@ sequenceDiagram
     API->>PG: 校验 asset 归属 tenant + 未过期
     API->>PG: SELECT model_capability WHERE model=? AND supports_image=true
     alt 当前模型不支持视觉
-        API-->>APP: 1604 MODEL_LACKS_VISION（提示切换模型）
+        API-->>APP: 1605 MODEL_LACKS_VISION（提示切换模型）
     end
     API->>S3: 生成签名 GET URL（短期，仅本地网络可达）
     API->>CB: 组装（图片以 URL 形式进入 messages，非 base64）
