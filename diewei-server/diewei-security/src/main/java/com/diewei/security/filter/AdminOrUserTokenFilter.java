@@ -74,8 +74,14 @@ public class AdminOrUserTokenFilter extends OncePerRequestFilter {
                     JwtTokenProvider.AuthPrincipal p = adminPath
                             ? tokenProvider.parseAdminToken(token)
                             : tokenProvider.parseUserToken(token);
-                    TenantContext.set(new TenantPrincipal(
-                            p.tenantId(), p.userId(), null, p.deviceId(), RequestIdHolder.current()));
+                    if (adminPath) {
+                        TenantContext.set(TenantPrincipal.ofAdmin(
+                                p.userId(), p.sessionId(), RequestIdHolder.current()));
+                    } else {
+                        TenantContext.set(TenantPrincipal.ofUser(
+                                p.tenantId(), p.userId(), p.deviceId(), p.sessionId(),
+                                RequestIdHolder.current()));
+                    }
                 } catch (BizException e) {
                     if (!isPublic(path)) {
                         // 受保护路径上无效 token：立即 401，让客户端去刷新/重新登录
