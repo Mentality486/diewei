@@ -1,0 +1,150 @@
+spring:
+  application:
+    name: diewei-server
+  profiles:
+    active: ${DIEWEI_PROFILE:dev}
+
+  # 虚拟线程：MyBatis 是阻塞的，用虚拟线程把阻塞成本降到可接受（TECH_STACK_DECISION §2.4）
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: ${DIEWEI_DB_URL:jdbc:postgresql://localhost:5432/diewei}
+    username: ${DIEWEI_DB_USER:diewei}
+    password: ${DIEWEI_DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      # 连接池上限按「单实例 2 核」估算；虚拟线程不改变数据库的真实并发上限
+      maximum-pool-size: ${DIEWEI_DB_POOL:20}
+      minimum-idle: 5
+      connection-timeout: 10000
+      # 流式对话会长时间占用连接，idle 超时须大于最长 read timeout
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      pool-name: diewei-hikari
+
+  data:
+    redis:
+      host: ${DIEWEI_REDIS_HOST:localhost}
+      port: ${DIEWEI_REDIS_PORT:6379}
+      password: ${DIEWEI_REDIS_PASSWORD:}
+      database: ${DIEWEI_REDIS_DB:0}
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 16
+          min-idle: 2
+
+  flyway:
+    # 迁移脚本放在仓库根 database/migrations，由 docker 镜像与本地开发共用一份
+    enabled: ${DIEWEI_FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    # 禁止在启动时清理既有库（防误删生产数据）
+    clean-disabled: true
+
+  jackson:
+    default-property-inclusion: non_null
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+      fail-on-empty-beans: false
+
+  servlet:
+    multipart:
+      # 与 API 契约的媒体上传上限一致（MEDIA_TOO_LARGE 1803）
+      max-file-size: 50MB
+      max-request-size: 60MB
+
+  mvc:
+    # 让 NoHandlerFoundException 抛出来，交给 GlobalExceptionHandler 统一成 1004
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      add-mappings: false
+
+server:
+  port: ${DIEWEI_PORT:8080}
+  shutdown: graceful
+  # 反向代理在 Nginx，取真实 IP 需要信任转发头
+  forward-headers-strategy: native
+  compression:
+    enabled: true
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+  tomcat:
+    # SSE 长连接：连接数上限与超时
+    max-connections: 8192
+    threads:
+      max: 200
+    connection-timeout: 20s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      # 只暴露总状态，详细健康信息需登录后经后台查看，避免泄露依赖拓扑
+      show-details: when-authorized
+      probes:
+        enabled: true
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+springdoc:
+  api-docs:
+    # 阶段 4 的契约真相源是 docs/04-api/OPENAPI.yaml，运行时文档默认关闭，
+    # 避免出现「两份 OpenAPI 不一致」的第二真相源
+    enabled: ${DIEWEI_OPENAPI_ENABLED:false}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # 禁止输出完整 SQL 到日志（含用户正文），只在 dev 打开
+    log-impl: ${DIEWEI_MYBATIS_LOG:org.apache.ibatis.logging.nologging.NoLoggingImpl}
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: deletedAt
+      logic-delete-value: now()
+      logic-not-delete-value: 'null'
+
+diewei:
+  jwt:
+    issuer: diewei
+    clock-skew: 30s
+    user:
+      # 必须由环境变量提供；JwtTokenProvider 在启动时校验，缺失即启动失败
+      secret: ${DIEWEI_JWT_USER_SECRET:}
+      audience: USER
+      access-ttl: 900s
+      refresh-ttl: 30d
+    admin:
+      secret: ${DIEWEI_JWT_ADMIN_SECRET:}
+      audience: ADMIN
+      access-ttl: 15m
+      refresh-ttl: 7d
+
+logging:
+  level:
+    root: INFO
+    com.diewei: ${DIEWEI_LOG_LEVEL:INFO}
+  pattern:
+    # requestId 贯穿所有日志行，便于按一次请求串联
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{requestId:-}] %logger{36} - %msg%n"

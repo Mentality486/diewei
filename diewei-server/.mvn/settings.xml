@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DIEWEI 项目专用 Maven 配置。
+
+  为什么需要它：本机 ~/.m2/settings.xml 里配了私有 Nexus
+  (http://10.7.0.185:8081) 且 <mirrorOf>*</mirrorOf>，一旦该地址不可达，
+  Maven 的所有依赖解析都会失败（不是回落到中央仓，而是直接报
+  "Cannot access nexus ... and the artifact has not been downloaded from it before"）。
+  2026-12-03 实测该地址 timeout，故项目内自带一份可用配置。
+
+  用法（在 diewei-server/ 目录下）：
+      mvn -s .mvn/settings.xml -q -DskipTests package
+  或直接让 .mvn/maven.config 自动带上（已在同目录提供）。
+
+  不要把本文件当作私有仓库的替代：等 Nexus 恢复后，把它重新加进 <mirrors>
+  即可，本次保留 aliyun 作为公共依赖来源。
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+
+  <localRepository>${user.home}/.m2/repository</localRepository>
+
+  <mirrors>
+    <!-- 公共依赖走阿里云镜像（实测 200，比中央仓快） -->
+    <mirror>
+      <id>aliyun-public</id>
+      <name>Aliyun Public Repository</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+
+  <profiles>
+    <profile>
+      <id>diewei-repos</id>
+      <repositories>
+        <!-- 中央仓仍保留为兜底：aliyun 缺包时能回落到上游 -->
+        <repository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+        <repository>
+          <id>aliyun</id>
+          <url>https://maven.aliyun.com/repository/public</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+        <pluginRepository>
+          <id>aliyun</id>
+          <url>https://maven.aliyun.com/repository/public</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+
+  <activeProfiles>
+    <activeProfile>diewei-repos</activeProfile>
+  </activeProfiles>
+</settings>
