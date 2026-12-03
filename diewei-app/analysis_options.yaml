@@ -1,0 +1,38 @@
+# 静态分析配置。
+#
+# 基线用官方 flutter_lints，另外把几条「AI 容易写错、且错了不会崩但会慢性腐蚀」
+# 的规则开成 error 级：隐式 dynamic、未 await 的 Future、print。
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+  language:
+    # 隐式强转一律报错：`json['id'] as int` 在字段缺失时会抛 TypeError，
+    # 而 `strict-casts` 逼着先判空再转，错误在编译期暴露而不是线上。
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    # 生产代码禁止 print：日志要走 logger，否则 release 包里全是无效输出
+    avoid_print: true
+    # 公开 API 必须写类型：省下的几个字符换来的是 IDE 无法补全
+    always_declare_return_types: true
+    # 未 await 的 Future 是 Flutter 里最常见的静默失败来源
+    unawaited_futures: true
+    # 注意：**没有**启用 avoid_catches_without_on_clauses。
+    # 网络层需要 `catch (e)` 兜住非 Exception 的 Error（如 JSON 结构不符导致的
+    # TypeError），强制 `on Exception` 会把这个兜底逼没，属于为了 lint 写出更差的代码。
+    # 字符串插值里无意义的 ${}
+    unnecessary_string_interpolations: true
+    prefer_const_constructors: true
+    prefer_const_declarations: true
+    prefer_final_locals: true
+    # 中文字案容易复制出错，强制单引号让 diff 干净
+    prefer_single_quotes: true
+    sort_child_properties_last: true
+    use_key_in_widget_constructors: true

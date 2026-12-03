@@ -1,0 +1,38 @@
+name: diewei_app
+description: "DIEWEI 迭未 · 个人 AI Agent App"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Material 组件库。本 SDK（3.50.1）已把 flutter/material.dart 标记为废弃，
+  # 官方迁移目标就是独立的 material_ui 包。跟着 SDK 走，
+  # 否则每次 analyze 都会留 9 条 deprecated 信息，而 analyze 有 info 就返回非 0，
+  # 等于把「零 error」这条出口条件污染掉。
+  material_ui: ^1.1.0
+
+  cupertino_icons: ^1.0.8
+
+  # 网络：官方 http 足够本阶段使用。不引 dio——它带来的拦截器/取消能力
+  # 目前只有「注入 Authorization」和「超时」两个真实需求，http 两者都能做。
+  http: ^1.2.2
+
+  # 令牌存储：access/refresh token 属敏感凭据，必须进 Keychain / Keystore，
+  # 不能用 shared_preferences（明文 plist / XML）。
+  flutter_secure_storage: ^9.2.2
+
+  # 非敏感本地配置（时区、字号、上次登录邮箱等）。
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
