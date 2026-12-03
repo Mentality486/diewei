@@ -1,12 +1,47 @@
+# --- 前端 ---
 node_modules/
-target/
-build/
-.dart_tool/
-.env
 dist/
-*.log
+.vite/
+*.tsbuildinfo
+
+# --- Java / Maven ---
+target/
+*.class
+hs_err_pid*.log
+
+# --- Flutter / Dart ---
+# 注：.metadata 要入库（Flutter 用它做版本迁移判断），此处不忽略
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock.bak
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# --- 本地配置与密钥（绝不可入库）---
+.env
+.env.local
+*.env.local
+docker/.env
+!docker/.env.example
+
+# --- IDE / 编辑器 ---
 .idea/
 .vscode/
 *.iml
-__pycache__/
-*.pyc
+*.swp
+*~
+
+# --- 日志与临时产物 ---
+*.log
+tmp/
+.tmp/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
