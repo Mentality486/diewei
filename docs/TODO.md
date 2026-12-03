@@ -21,13 +21,13 @@
 - [x] 根目录治理文档（AGENTS.md / README.md / PROGRESS / DECISION_LOG / TODO）
 - [x] git 仓库初始化并提交阶段 1 基线（`a6fbbc3`、`f7f6d37`）
 - [x] 阶段 1 验收报告（`docs/01-product/STAGE1_ACCEPTANCE_REPORT.md`）
-- [ ] **用户确认阶段 1** ← 唯一门禁
+- [x] **用户确认阶段 1**（m00209「确认」）
 
 ---
 
 ## 阶段 2（系统架构）— 文档已完成，待校验与确认
 
-- [x] ARCHITECTURE.md（分层、模块、依赖方向、上下文图）394 行
+- [x] ARCHITECTURE.md（分层、模块、依赖方向、上下文图、C1–C14、TBD 挂接、表级归属 63/63）430 行
 - [x] MODULE_DESIGN.md（模块职责与边界、真实签名、错误码分段、ArchUnit 规则）589 行
 - [x] SEQUENCE_DIAGRAMS.md（F-01~F-13 实现级时序 + 后台时序）900 行
 - [x] DATA_FLOW.md（记忆流水线、上下文预算、向量与分区、规模估算）442 行
@@ -36,8 +36,10 @@
 - [x] NON_FUNCTIONAL_DESIGN.md（延迟预算、缓存、幂等、STRIDE、容量、已知缺口）328 行
 - [x] ARCHITECTURE_REVIEW.md（15 项核对 + Q1~Q20 自检 + 10 条自我批评 + 6 个待决项）
 - [x] DECISION_LOG 追加 AD-01~AD-15（D-019~D-033）与 D-034 挂起项
-- [ ] **Mermaid 图渲染校验**（33 个图块，用 @mermaid-js/mermaid-cli 实际渲染）
-- [ ] 阶段 2 验收报告 `docs/02-architecture/STAGE2_ACCEPTANCE_REPORT.md`
+- [x] **Mermaid 图渲染校验**：33 图块，`mermaid.parse()` OK 33/33 + jsdom 真渲染 RENDERED 33/33
+- [x] 一致性校验：FR 分组 19/19、冲突 14/14、TBD 6/6、PRD 表 63/63、表格列数 0 不一致
+- [x] 阶段 2 验收报告 `docs/02-architecture/STAGE2_ACCEPTANCE_REPORT.md`
+- [x] git 提交阶段 2 基线（`dd065ed`）
 - [ ] **用户确认阶段 2** ← 唯一门禁
 
 ### 阶段 2 遗留待决（D-034，不编造）
