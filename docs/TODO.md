@@ -122,16 +122,47 @@
 
 ### 阶段 5 遗留待决
 
-- [ ] `api`/`admin`/`worker` 三模块无真实纵向切片，跑起来只有 `/actuator/health`（阶段 6 第 1 批）
+- [x] ~~`api`/`admin`/`worker` 三模块无真实纵向切片~~ → **阶段 6 第 1 批已补**：`api` 20 个端点（认证 13 + 资料 4 + 设备 3）、68 个新文件；`admin`/`worker` 仍空
 - [ ] ArchUnit AR-01/AR-07 用 `allowEmptyShould(true)`（`knowledge`/`admin` 包为空），域补齐后改回严格
-- [ ] **`app_user` 无 `email_verified` 列 + `ck_app_user_status` 无 `PENDING` + `1105 EMAIL_NOT_VERIFIED` 三方互斥**（见 `PROJECT_PROGRESS.md` §4.6，阶段 6 必须先定夺）
+- [x] ~~**`app_user` 无 `email_verified` 列 + `ck_app_user_status` 无 `PENDING` + `1105 EMAIL_NOT_VERIFIED` 三方互斥**~~ → **D-056 已定夺**：新增独立列 `email_verified`（迁移 V7），`status` 只表达生命周期
 - [ ] 后台 41 页只做 8 页（清单在 `router/index.ts` 注释）
 - [ ] App 只有 3 页（登录/注册/首页空态）
-- [ ] `.gitattributes` 缺失，`core.autocrlf=true` 下每个文件都有 CRLF 警告
-- [ ] V5 迁移内部有显式 `BEGIN`，与 Flyway 事务叠加产生 `WARN 25001`，阶段 6 清理
-- [ ] `UserSetting.extra`(JSONB) 用 `String` 承载，有真实查询需求时再引 TypeHandler
+- [x] ~~`.gitattributes` 缺失~~ → **已补**（`* text=auto eol=lf` + 按类型显式指定 + `linguist-generated`）
+- [ ] V5 迁移内部有显式 `BEGIN`，与 Flyway 事务叠加产生 `WARN 25001`，无害但应在后续版本清理
+- [ ] `UserSetting.extra`(JSONB) 用 `String` 承载 → **已引 `JsonbStringTypeHandler`**，但只有写入路径，尚无读取业务
 - [ ] 后台 948 KB 的 element-plus 整包引入（刻意接受，若需瘦身改按需引入）
 - [ ] **对象存储用 `pgsty/silo` 替代已下架的 `minio/minio`**（D-054），长期维护性登记 R-EXT-07，阶段 7 须实测分片上传/预签名/桶策略
+- [ ] **`docker build` 打通 api/worker 镜像**（AC-P5-09）仍缺，阶段 7 前必须补
+
+---
+
+## 阶段 6（模块开发，11 批）— 第 1 批已完成，待用户审核
+
+### 第 1 批：认证纵向切片（20 个端点）
+
+- [x] **V7 迁移**：`app_user.email_verified` 增列 + `mail_send_log` 建表（91 行，空库 V1–V7 一次通过）
+- [x] **认证 13 个端点**：register / verify-email / resend-verification / login / refresh / logout / forgot-password / reset-password / PUT password / GET sessions / DELETE sessions/{id} / DELETE sessions
+- [x] **资料 4 个端点**：GET /me / PATCH /me/profile / GET /me/settings / PATCH /me/settings
+- [x] **设备 3 个端点**：POST /devices / GET /devices / DELETE /devices/{id}
+- [x] **`AuthService` + `AuthTx`**：失败计数与吊销走 `REQUIRES_NEW`（D-060），六表同事务建账号
+- [x] **`PatchField<T>`**：PATCH 三态（不传 / null / 有值），`getAbsentValue` 必须重写（D-059）
+- [x] **`JsonbStringTypeHandler`**：`Types.OTHER` 写 jsonb，挂 `audit_log.detail` 与 `user_setting.extra`
+- [x] **注册赠送额度读 `credit_rule`**（D-062），不硬编码 500
+- [x] **单测 23 个用例**：`PatchFieldTest` 5 / `PasswordsTest` 12 / `MessageStateMachineTest` 6
+- [x] **冒烟 36 条断言全绿**（`database/scripts/smoke_auth.sh`，真跑 PG + Redis）
+- [x] **五组门禁全绿**（`database/scripts/gate_stage6_batch1.sh` → `ALL_DONE`）
+
+### 阶段 6 第 1 批遗留待决
+
+- [ ] **`API_SPEC.md:150` 措辞与 D-056 冲突**：契约原文写 verify-email「成功后置 `status='ACTIVE'`」，实现按 D-056 只置 `email_verified`。修订需改 `tools/api/api_endpoints.py` 后重跑生成器
+- [ ] **`api`/`admin`/`worker` 中 `admin`/`worker` 仍无纵向切片**
+- [ ] `MeService.byokAllowed()` 恒返回 `true`：真判定要读 `system_config.quota.byok_priority` 与套餐 `features.byok`，本批无 ConfigService
+- [ ] `SubscriptionView.planName` 用 `planCode` 顶替：未引 `subscription_plan` 实体
+- [ ] `SessionView.ipAddress` 恒 null：`user_session` 表无 IP 列，契约标可选
+- [ ] `LoginResponse.agent` 恒 null：默认 Agent 在阶段 6 第 3 批才有
+- [ ] **限流未实现**：`FilterOrder.RATE_LIMIT` 有占位常数，`RATE_POLICIES` 19 项尚未落到过滤器
+- [ ] **`mail_send_log` 只写不读**：无查询接口（后台 A-110 审计页在阶段 6 后台批）
+- [ ] 生产态 `MailSender.isDeliverable()` 返回 false，需在启动时校验并阻断（D-010），尚未接线
 
 ---
 

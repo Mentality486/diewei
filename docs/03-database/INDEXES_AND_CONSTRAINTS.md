@@ -3,31 +3,33 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | DW-DB-IDX-001 |
-| 版本 | v1.0 |
-| 状态 | 阶段 3 交付物 · 待用户审核 |
-| 数据来源 | 由 `diewei_ddl_test` 迁移后从 `pg_catalog` 导出（`pg_constraint` / `pg_indexes`），**非手写** |
+| 版本 | v1.1（阶段 6 第一批随 V7 重导） |
+| 状态 | 阶段 3 交付物 · 待用户审核（v1.1 增量同步 V7） |
+| 数据来源 | 由空库迁移后从 `pg_catalog` 导出（`pg_constraint` / `pg_indexes`），**非手写**；脚本 `database/scripts/dump_meta.sql` |
 | 上游 | [DATA_DICTIONARY.md](DATA_DICTIONARY.md)、[PRD.md](../01-product/PRD.md) §7、[NON_FUNCTIONAL_DESIGN.md](../02-architecture/NON_FUNCTIONAL_DESIGN.md) §2.3 |
 
 ## 0. 规模实测
 
 | 类别 | 数量 |
 | --- | --- |
-| 逻辑表 | 63 |
-| 主键约束 | 63 |
+| 逻辑表 | 64 |
+| 主键约束 | 64 |
 | 外键约束（逻辑声明） | 102 |
 | 外键约束（含分区展开副本） | 134 |
-| CHECK 约束 | 109 |
-| **约束合计（逻辑口径）** | **274** |
+| CHECK 约束 | 112 |
+| **约束合计（逻辑口径）** | **278** |
 | 唯一索引（`CREATE UNIQUE INDEX`，非约束形式） | 54 |
-| 普通索引（非唯一、非 HNSW） | 79 |
+| 普通索引（非唯一、非 HNSW） | 82 |
 | HNSW 向量索引 | 2 |
-| **非约束索引合计** | **135** |
+| **非约束索引合计** | **138** |
 
-> 注 1：`PRIMARY KEY` 与 `CREATE UNIQUE INDEX` 在 PostgreSQL 中是两种不同对象。本项目把「业务唯一性」统一用**部分唯一索引**表达（带 `WHERE deleted_at IS NULL`），因此唯一性规则里有 54 条以索引形式存在、63 条以约束形式存在（后者全部是主键）。
+> 注 1：`PRIMARY KEY` 与 `CREATE UNIQUE INDEX` 在 PostgreSQL 中是两种不同对象。本项目把「业务唯一性」统一用**部分唯一索引**表达（带 `WHERE deleted_at IS NULL`），因此唯一性规则里有 54 条以索引形式存在、64 条以约束形式存在（后者全部是主键）。
 >
-> 注 2：外键有两个数字。用户声明的是 **102** 条；库里有 134 条 FK 对象，多出的 32 条是 PG 在「父表为分区表」时自动展开的副本（`conparentid <> 0`、`conislocal = false`）。逐表清单里会同时出现，看 `indexdef` 时不必惊讶。
+> 注 2：外键有两个数字。用户声明的是 **102** 条；排除分区子表后库里有 134 条 FK 对象，多出的 32 条是 PG 在「父表为分区表」时自动展开的副本（`conparentid <> 0`、`conislocal = false`）。逐表清单里会同时出现，看 `indexdef` 时不必惊讶。
 >
-> 注 3：约束 274 = FK 102 + PK 63 + CHECK 109。若按 `pg_constraint` 原始对象数（含分区子表继承、含 FK 展开副本）则是 601。
+> 注 3：约束 278 = FK 102 + PK 64 + CHECK 112。若按 `pg_constraint` 原始对象数（含分区子表继承、含 FK 展开副本）则是 605。
+>
+> 注 4（v1.1）：V7 新增 1 列 / 1 表 / 4 约束 / 3 索引。非约束索引 135→138 来自 `ix_app_user_unverified` 与 `ix_mail_send_log_{email,status}`；约束 306→310 来自 `mail_send_log` 的 PK + 3 条 CHECK（逻辑口径 274→278）。D-056。
 
 ---
 

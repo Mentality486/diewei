@@ -3,12 +3,12 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | DW-DB-MIG-001 |
-| 版本 | v1.0 |
-| 状态 | 阶段 3 交付物 · 待用户审核 |
+| 版本 | v1.1（阶段 6 第一批随 V7 更新） |
+| 状态 | 阶段 3 交付物 · 待用户审核（v1.1 增量同步 V7） |
 | 上游 | [ER_DIAGRAM.md](ER_DIAGRAM.md)、[DATA_DICTIONARY.md](DATA_DICTIONARY.md)、[INDEXES_AND_CONSTRAINTS.md](INDEXES_AND_CONSTRAINTS.md)、[VECTOR_DESIGN.md](VECTOR_DESIGN.md) |
 | 迁移工具 | **Flyway**（`database/migrations/V*__*.sql`，与前缀命名一致，无需改造） |
 | 实测环境 | PostgreSQL **16.16** + pgvector **0.8.7**（容器 `pgvector/pgvector:pg16`） |
-| 实测结论 | 空库从零执行 V1–V6 **一次通过**，耗时 **4.0 秒**，无错误、无警告阻断（详见 §4） |
+| 实测结论 | 空库从零执行 V1–V7 **一次通过**，无错误、无警告阻断（详见 §4；脚本 `database/scripts/check_migrations.sh`） |
 
 ---
 
@@ -19,12 +19,17 @@
 | `V1__extensions_and_identity.sql` | `vector` 扩展、两个公共函数（`diewei_set_updated_at` / `diewei_forbid_append_only_mutation`）、**用户与认证域 10 表** | 10 | 329 |
 | `V2__agent_and_conversation.sql` | **Agent 域 5 表** + **会话语义域 6 表**（含 HASH 分区表 `message`） | 11 | 347 |
 | `V3__memory_and_knowledge.sql` | **记忆域 8 表** + **知识域 4 表** | 12 | 419 |
-| `V4__model_media_channel_billing.sql` | **模型域 6 表** + **媒体域 6 表** + **渠道预留域 3 表** + **商业化域 7 表**（含 RANGE 分区表 `model_usage`、HASH 分区表 `quota_transaction`） | 22 | 752 |
-| `V5__system_and_triggers.sql` | **系统与运维域 8 表**（含 RANGE 分区表 `audit_log`）+ 4 类触发器 | 8 | 372 |
-| `V6__initial_data.sql` | 初始化数据：6 角色 / 21 权限 / 68 角色权限映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费规则 / 4 积分规则 / 30 系统配置 | — | 370 |
-| **合计** | | **63** | **2589** |
+| `V4__model_media_channel_billing.sql` | **模型域 6 表** + **媒体域 6 表** + **渠道预留域 3 表** + **商业化域 7 表**（含 RANGE 分区表 `model_usage`、HASH 分区表 `quota_transaction`） | 22 | 785 |
+| `V5__system_and_triggers.sql` | **系统与运维域 8 表**（含 RANGE 分区表 `audit_log`）+ 4 类触发器 | 8 | 394 |
+| `V6__initial_data.sql` | 初始化数据：6 角色 / 21 权限 / 68 角色权限映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费规则 / 4 积分规则 / 30 系统配置 | — | 375 |
+| `V7__auth_slice_support.sql` | **阶段 6 第一批所需 DDL 补齐**：`app_user` 增列 `email_verified`（+条件索引）+ 新增 `mail_send_log`（D-056） | 1 | 91 |
+| **合计** | | **64** | **2740** |
+
+> 「行数」列为 2026-12-03 实测（`wc -l`）。阶段 3 时 V4/V5/V6 的旧值分别为 752/372/370，后续 D-041 落地与收尾修正使它们变长；本版统一改为实测值。
 
 **为什么按这个粒度拆**：V1–V5 每份对应架构的分层/域边界（`ARCHITECTURE.md` §14），一个域一个版本，回滚与代码审查时边界清晰；V6 只放数据不放结构，便于反复调整初始值而不触碰 DDL。
+
+**V7 为什么单独一份而不是改 V1**：V1 已于阶段 3 交付并入库，Flyway 的 `validate-on-migrate` 会校验已执行脚本的 checksum——改 V1 会让所有已有环境在下次启动时校验失败。已交付的迁移**只增不改**，这是 MG-09 的直接推论。
 
 ---
 
@@ -41,7 +46,7 @@
 | MG-07 | 软删统一 `deleted_at`；硬删只由删除任务执行 | PRD §7 第 3 条 |
 | MG-08 | 唯一索引一律带 `WHERE deleted_at IS NULL`（54/54 实测） | `INDEXES_AND_CONSTRAINTS.md` IX-02 |
 | MG-09 | 迁移只用 Flyway，**禁止手改线上表** | `AGENTS.md` §6 |
-| MG-10 | 每份迁移幂等可重跑：`CREATE ... IF NOT EXISTS` / `ON CONFLICT DO NOTHING` / `DROP TRIGGER IF EXISTS` | V1–V6 全部遵守 |
+| MG-10 | 每份迁移幂等可重跑：`CREATE ... IF NOT EXISTS` / `ON CONFLICT DO NOTHING` / `DROP TRIGGER IF EXISTS` | V1–V7 全部遵守 |
 
 ---
 
@@ -104,7 +109,7 @@ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 WHERE n.nspname='public';"
 ```
 
-**实测输出**：`ordinary 59 / partitioned 4`，即 **63 张逻辑表**；`tables 125`（含 63 张分区子表）、`indexes 521`、`fkeys 150`、`checks 277`、`triggers 143`、`comments 194`；结束打印 `=== ALL MIGRATIONS APPLIED OK ===`，总耗时 **4.0 秒**。
+**实测输出（V1–V7）**：`ordinary 122 / partitioned 4`，其中 `ordinary` 含 62 张分区子表，故逻辑表为 **60 普通 + 4 分区 = 64 张**；`tables 126`（含 62 张分区子表）、`indexes 557`、`fkeys 150`、`checks 329`、`triggers 143`、`comments 208`。脚本：`database/scripts/check_migrations.sh`（V1–V7 逐个 `OK`）。
 
 ---
 
@@ -196,6 +201,7 @@ COMMIT;
 | MG-L04 | 迁移只测过单机 PG 16.16 | 其他小版本未验证 | 生产锁 PG 16.x |
 | MG-L05 | 没有测试「迁移中途断电」后的一致性 | 依赖 PG 事务原子性 | 生产用备份 + 单事务迁移 |
 | MG-L06 | `V6` 初始数据用 `ON CONFLICT DO NOTHING`，改值不会生效 | 改初始值需手写 `UPDATE` | 线上以管理后台改为准，V6 只负责「从无到有」 |
+| MG-L07 | `V7` 的 `UPDATE app_user SET email_verified = TRUE WHERE status='ACTIVE'` 是**一次性回填** | 若某环境在 V7 执行后手工把某账号改回 `email_verified=FALSE`，再重启不会重跑该回填（Flyway 已记账） | 按期行为；需要单独重置某个账号时手写 `UPDATE` |
 
 ---
 
@@ -204,8 +210,8 @@ COMMIT;
 | 文档 | 关系 |
 | --- | --- |
 | [ER_DIAGRAM.md](ER_DIAGRAM.md) | 迁移产出的**结构关系**视图（11 张真实渲染的 Mermaid 图） |
-| [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | 迁移产出的**字段语义**（854 列全量） |
-| [INDEXES_AND_CONSTRAINTS.md](INDEXES_AND_CONSTRAINTS.md) | 迁移产出的**约束与索引**（274 约束 + 135 索引） |
+| [DATA_DICTIONARY.md](DATA_DICTIONARY.md) | 迁移产出的**字段语义**（867 列全量） |
+| [INDEXES_AND_CONSTRAINTS.md](INDEXES_AND_CONSTRAINTS.md) | 迁移产出的**约束与索引**（310 约束 + 138 索引） |
 | [VECTOR_DESIGN.md](VECTOR_DESIGN.md) | 迁移里 2 条 HNSW 索引的**依据与实测** |
 | `docs/02-architecture/DEPLOYMENT_ARCHITECTURE.md` | 迁移运行的**容器与环境** |
 | `docs/04-api/`（阶段 4） | 接口字段必须与数据字典一致 |

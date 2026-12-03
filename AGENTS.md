@@ -153,18 +153,20 @@ diewei/
 
 ## 10. 当前状态速查
 
-- 当前阶段：**阶段 5 完成，等待用户审核**
-- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份、`docs/04-api/` 5 份、`docs/05-engineering/` 4 份、`database/migrations/` 6 份、`tools/api/` + `tools/codegen/` 生成器、根目录 5 份治理文档
-- 已落地三端工程：`diewei-server/`（9 Maven 模块 / 45 文件）、`diewei-admin-web/`（Vue3，8 页）、`diewei-app/`（Flutter，3 页）、`docker/`（compose + Dockerfile）
-- 七道门禁全绿：`mvn clean package`(jar 62MB) / `mvn test`(8 ArchUnit 用例) / `pnpm build`(1.6MB) / `flutter analyze`(零 issue) / `flutter test`(2/2) / 两个 `--check` 生成器一致性
-- 未开始：阶段 6 模块开发（11 批）
-- 阻塞项：无（用户确认是唯一门禁）；**AC-P5-09「api/worker 镜像构建」未完成**，阶段 7 前必须补
+- 当前阶段：**阶段 6 第 1 批（认证纵向切片）完成，等待用户审核**
+- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份（v1.1，随 V7 重导：64 表 / 867 字段 / 310 约束 / 138 索引）、`docs/04-api/` 5 份、`docs/05-engineering/` 5 份、`database/migrations/` **7 份**、`tools/api/` + `tools/codegen/` 生成器、根目录 5 份治理文档
+- 已落地三端工程：`diewei-server/`（9 Maven 模块 / main 111 文件 8184 行 / test 4 文件 487 行）、`diewei-admin-web/`（Vue3，8 页）、`diewei-app/`（Flutter，3 页）、`docker/`（compose + Dockerfile）
+- **阶段 6 第 1 批已实现 20 个端点**：认证 13（register / verify-email / resend-verification / login / refresh / logout / forgot-password / reset-password / PUT password / GET sessions / DELETE sessions/{id} / DELETE sessions）+ 资料 4（GET /me、PATCH /me/profile、GET /me/settings、PATCH /me/settings）+ 设备 3（POST /devices、GET /devices、DELETE /devices/{id}）
+- 阶段 6 第 1 批门禁（`bash database/scripts/gate_stage6_batch1.sh`）：`mvn test`（31 用例）/ `mvn clean package`（jar 61.6MB）/ 两份生成器 `--check` / `pnpm build` / `flutter analyze`+`test` 全绿；真实链路冒烟 `bash database/scripts/smoke_auth.sh` **36/36 断言通过**
+- 未开始：阶段 6 第 2~11 批（第 2 批＝限流过滤器 + 会话安全加固）
+- 阻塞项：无（用户确认是唯一门禁）；**AC-P5-09「api/worker 镜像构建」仍未完成**，阶段 7 前必须补
 - 环境缺口：Android SDK 未装（仅打包 APK 需要，analyze/test 不需要）；无 sudo 权限
 - **接口契约真相源**：`docs/04-api/` 四份文档由 `tools/api/gen_openapi.py` 生成，**禁止手工编辑**；改接口必须改源数据后重跑，并用 `--check` 验证
 - **错误码真相源**：`tools/api/api_errors.py`（111 业务码）→ `tools/codegen/gen_java_errorcode.py` 生成 `diewei-common/.../ErrorCode.java`，**禁止手工编辑生成文件**，提交前跑 `--check`
-- **DDL 真相源**：`database/migrations/`（Flyway 唯一入口），构建期单向拷贝进 `diewei-boot` 的 `target/classes/db/migration`，**不得在 `diewei-server` 内另存一份**
+- **DDL 真相源**：`database/migrations/`（Flyway 唯一入口），构建期单向拷贝进 `diewei-boot` 的 `target/classes/db/migration`，**不得在 `diewei-server` 内另存一份**。**已交付的迁移只增不改**（改 V1 会让所有已有环境 `validate-on-migrate` 校验失败）——需要补 DDL 就新建 Vn
 - **架构门禁**：`diewei-boot/src/test/.../ArchitectureTest.java`（AR-01~AR-08），改分层前先跑 `mvn test`；**必须同时验 `mvn test` 与 `mvn clean package` 两个阶段**（两者的依赖形态不同，规则可见性会变）
+- **ORM 两个必踩坑**（阶段 6 第 1 批实测）：①`Boolean` 字段不能手写 `isXxx()`，会与 Lombok 的 `getXxx()` 冲突导致 MyBatis `Illegal overloaded getter method`，整个实体映射失效——用 `hasXxx()`；②JSONB 列必须挂 `@TableField(typeHandler = JsonbStringTypeHandler.class)` 且实体加 `@TableName(autoResultMap = true)`，否则 PG 报 `is of type jsonb but expression is of type character varying`
 - **开发态一键起服务**：`cd docker && cp .env.example .env && docker compose up -d postgres redis minio`（redis 宿主端口 6380，因 6379 被 Windows 侧占用）
-- **七道门禁一键复现**：`bash database/scripts/gate_stage5.sh`
+- **门禁一键复现**：阶段 5 `bash database/scripts/gate_stage5.sh`；阶段 6 第 1 批 `bash database/scripts/gate_stage6_batch1.sh`；冒烟 `bash database/scripts/smoke_auth.sh`
 
 详见 `docs/PROJECT_PROGRESS.md`。

@@ -3,24 +3,26 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | DW-DB-DICT-001 |
-| 版本 | v1.0 |
-| 状态 | 阶段 3 交付物 · 待用户审核 |
-| 数据来源 | **由 `diewei_ddl_test` 空库真实迁移后从 `pg_catalog` 导出**，非手写 |
-| 导出脚本 | `/tmp/mmd/dump_meta.sql`（随阶段 3 报告归档为附录 D） |
+| 版本 | v1.1（阶段 6 第一批随 V7 重导，D-056） |
+| 状态 | 阶段 3 交付物 · 待用户审核（v1.1 增量同步 V7） |
+| 数据来源 | **由空库真实迁移后从 `pg_catalog` 导出**，非手写 |
+| 导出脚本 | [`database/scripts/dump_meta.sql`](../../database/scripts/dump_meta.sql)（可复现，见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4） |
 | 上游 | [PRD.md](../01-product/PRD.md) §7、[ARCHITECTURE.md](../02-architecture/ARCHITECTURE.md) §14、[DATA_FLOW.md](../02-architecture/DATA_FLOW.md) §11 |
 | 下游 | 阶段 4 API 字段定义、阶段 6 实体类与 Mapper |
 
-> **本文件的数字不是估算。** 全部 63 张表 / 854 个字段 / 306 个约束 / 135 个非约束索引，均由 `database/migrations/V1`~`V6` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
+> **本文件的数字不是估算。** 全部 64 张表 / 867 个字段 / 310 个约束 / 138 个非约束索引，均由 `database/migrations/V1`~`V7` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
 >
 > 计数口径（三档，都真实，只是粒度不同）：
 >
 > | 口径 | 约束数 | 说明 |
 > | --- | --- | --- |
-> | `pg_constraint` 全部对象 | **601** | 含分区子表各自继承的一份 |
-> | **排除分区子表**（`relispartition = false`） | **306** | 本文件采用这一档 |
-> | 再合并分区展开产生的 FK 副本 | **274** | = FK 102（用户声明）+ PK 63 + CHECK 109 |
+> | `pg_constraint` 全部对象 | **605** | 含分区子表各自继承的一份 |
+> | **排除分区子表**（`relispartition = false`） | **310** | 本文件采用这一档 |
+> | 再合并分区展开产生的 FK 副本（`conislocal = true`） | **278** | = FK 102（用户声明）+ PK 64 + CHECK 112 |
 >
 > 第三档最小的原因：PG 在父表是分区表时，会把子表上的外键**展开**成指向每个分区的一份副本。例如 `message_part` 只声明了 1 个 `fk_message_part_message`，但库里多了 16 个 `message_part_message_id_tenant_id_fkey*`（`conparentid = 17492`、`conislocal = false`），分别指向 `message_p0`…`p15`。全库这样的内部副本共 48 个。**写 DDL 时只需声明逻辑外键，副本由 PG 自动维护，不要手写。**
+>
+> **v1.1 增量（V7）**：`app_user` 增列 `email_verified`（+1 列 / +1 索引）；新增表 `mail_send_log`（+1 表 / +12 列 / +4 约束 / +2 索引）。表数 63→64、字段 854→867、约束 306→310、索引 135→138。V7 的动机与取舍见 [DECISION_LOG](../DECISION_LOG.md) D-056。
 
 ---
 
@@ -66,7 +68,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | # | 逻辑表名 | 物理表名 | 域 | 类型 | 列数 | 约束数 | 索引数 | 表说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `tenant` | tenant | 用户与认证域 | 普通表 | 9 | 3 | 2 | 租户。第一阶段 1 用户 1 个人租户（PERSONAL），结构预留组织租户 |
-| 2 | `user` | `app_user` | 用户与认证域 | 普通表 | 16 | 6 | 4 | 用户。端用户（END_USER）与管理员（ADMIN）共表，用 user_type 区分；物理名 app_user 因… |
+| 2 | `user` | `app_user` | 用户与认证域 | 普通表 | 17 | 6 | 5 | 用户。端用户（END_USER）与管理员（ADMIN）共表，用 user_type 区分；物理名 app_user 因…；`email_verified` 为 V7 新增（D-056） |
 | 3 | `user_profile` | user_profile | 用户与认证域 | 普通表 | 13 | 3 | 1 | 用户资料，1:1 于 app_user；资料是 Agent 认知用户的来源之一 |
 | 4 | `user_setting` | user_setting | 用户与认证域 | 普通表 | 17 | 7 | 1 | 用户设置，1:1 于 app_user |
 | 5 | `user_device` | user_device | 用户与认证域 | 普通表 | 14 | 4 | 2 | 用户设备。多端设计，V1 只启用 ANDROID/IOS |
@@ -128,10 +130,11 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 61 | `reminder` | reminder | 系统与运维域 | 普通表 | 15 | 5 | 2 | 提醒。V1 只做一次性时间提醒的最小闭环（架构 §14 说明） |
 | 62 | `reminder_execution_log` | reminder_execution_log | 系统与运维域 | 普通表 | 12 | 4 | 2 | 提醒每次触发一条。V1 通知走 App 前台本地通知（C3 推送降级） |
 | 63 | `audit_log` | audit_log | 系统与运维域 | 分区表 | 17 | 4 | 6 | 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区。账号注销后脱敏保留 3 年（D-041） |
+| 64 | `mail_send_log` | mail_send_log | 系统与运维域 | 普通表 | 12 | 4 | 2 | 出站邮件记录（V7 新增，D-056）。不含验证码/重置链接明文；provider=LOG 时 send_status 只能是 SKIPPED |
 
-**合计：63 张表（其中分区表 4 张）、854 个字段、306 个约束、135 个非约束索引。**
+**合计：64 张表（其中分区表 4 张）、867 个字段、310 个约束、138 个非约束索引。**
 
-> 上表「约束」列按"设计语义"计：分区子表继承的约束副本不计入，同一子表指向同一父表的多份外键（如 `message_part` 对 16 个 `message_p*` 分区各有一份 `message_part_message_id_tenant_id_fkey*`）也只算一条。若按 `pg_constraint` 原始对象数，则是 601。
+> 上表「约束」列按"设计语义"计：分区子表继承的约束副本不计入，同一子表指向同一父表的多份外键（如 `message_part` 对 16 个 `message_p*` 分区各有一份 `message_part_message_id_tenant_id_fkey*`）也只算一条。若按 `pg_constraint` 原始对象数，则是 605。
 
 ---
 
@@ -174,6 +177,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `locked_until` | `timestamp with time zone` | 是 | — |  |
 | `last_login_at` | `timestamp with time zone` | 是 | — |  |
 | `registered_channel` | `character varying(32)` | 否 | `'APP'::character varying` |  |
+| `email_verified` | `boolean` | 否 | `false` | 邮箱是否已验证。注册写 FALSE，verify-email 成功后置 TRUE；未验证时登录返回 1105（D-056 / V7） |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `deleted_at` | `timestamp with time zone` | 是 | — |  |
@@ -1282,7 +1286,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `deleted_at` | `timestamp with time zone` | 是 | — |  |
 
-### 系统与运维域（8 张表）
+### 系统与运维域（9 张表）
 
 #### `system_config`
 
@@ -1444,11 +1448,34 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `resource_id` | `bigint` | 是 | — |  |
 | `result` | `character varying(16)` | 否 | `'SUCCESS'::character varying` |  |
 | `reason` | `character varying(512)` | 是 | — | 敏感操作强制填写的原因（后台危险操作二次确认） |
-| `detail` | `jsonb` | 否 | `'{}'::jsonb` | 业务相关结构化细节；禁止写入聊天正文、记忆正文、密钥明文 |
+| `detail` | `jsonb` | 否 | `'{}'::jsonb` | 业务相关结构化细节；禁止写入聊天正文、记忆正文、密钥明文。**写 String 必须走 `JsonbStringTypeHandler`（`Types.OTHER`），否则 PG 报 `column "detail" is of type jsonb but expression is of type character varying`** |
 | `ip_address` | `inet` | 是 | — |  |
 | `user_agent` | `character varying(512)` | 是 | — |  |
 | `request_id` | `character varying(64)` | 是 | — |  |
 | `subject_hash` | `character varying(64)` | 是 | — | salt(SHA-256(user_id))，注销时写入；无 salt 不可反推，salt 只在应用配置中 |
 | `anonymized_at` | `timestamp with time zone` | 是 | — | 脱敏时间；NULL 表示未脱敏。保留期清理按它计算 3 年 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
+
+#### `mail_send_log`
+
+> 出站邮件记录（V7 新增，D-056）。不含验证码/重置链接明文，避免接管账号的凭证被客服与运维看到
+
+| 列 | 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | — |  |
+| `tenant_id` | `bigint` | 是 | — |  |
+| `user_id` | `bigint` | 是 | — |  |
+| `to_email` | `character varying(255)` | 否 | — |  |
+| `mail_type` | `character varying(32)` | 否 | — | VERIFY_EMAIL / RESEND_VERIFICATION / RESET_PASSWORD / ACCOUNT_DELETION / OTHER |
+| `subject` | `character varying(255)` | 否 | — |  |
+| `provider` | `character varying(32)` | 否 | `'LOG'::character varying` | LOG=开发态仅打日志 / SMTP=真实投递；LOG 的记录只能是 SKIPPED |
+| `message_id` | `character varying(255)` | 是 | — |  |
+| `send_status` | `character varying(16)` | 否 | `'SENT'::character varying` |  |
+| `fail_reason` | `character varying(512)` | 是 | — |  |
+| `request_id` | `character varying(64)` | 是 | — |  |
+| `created_at` | `timestamp with time zone` | 否 | `now()` |  |
+
+**约束**：`mail_send_log_pkey`（PK id）、`ck_mail_type`、`ck_mail_send_status`、`ck_mail_log_provider`（`provider <> 'LOG' OR send_status = 'SKIPPED'`，理由：LOG 表示「开发态只打日志、没有真实投递」，混进 SENT 会让「用户没收到邮件」的排查从第一秒就错）。
+
+**索引**：`ix_mail_send_log_email (to_email, created_at DESC)`、`ix_mail_send_log_status (send_status, created_at DESC) WHERE send_status <> 'SENT'`（部分索引：绝大多数记录是 SENT，全量索引没有价值）。
 

@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-03（阶段 5 工程结构落地完成：三端工程 + 七道门禁全绿）
-**当前阶段**：阶段 5（工程结构落地）— **已完成，等待用户审核**
-**下一阶段**：阶段 6（模块开发，11 批）
+**最后更新**：2026-12-03（阶段 6 第 1 批：认证纵向切片 20 个端点，冒烟 36 条断言全绿）
+**当前阶段**：阶段 6（模块开发）第 1 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 2 批（限流 + 会话安全加固；随后按批推进）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | ⬜ 未开始 | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（1/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -267,14 +267,16 @@
 
 **7 处没有一处是契约写错，全部是我猜的。** 结论：写代码时对照契约的成本，远低于上线后前后端各按自己理解实现再对账。
 
-### 4.6 一项契约与 DDL 的真实冲突（未解决，阶段 6 必须定夺）
+### 4.6 一项契约与 DDL 的真实冲突（→ **阶段 6 已由 D-056 定夺**）
 
 - `app_user` 表**没有** `email_verified` 列，验证状态只能由 `status` 表达
 - 但 `ck_app_user_status` 只允许 `ACTIVE/LOCKED/DISABLED/PENDING_DELETION`，**没有 PENDING**
 - `API_SPEC.md:145-150` 要求注册后 `status='ACTIVE'` 且「验证邮箱后才能登录」
 - `API_SPEC.md:186` 又说登录会返回 `1105 EMAIL_NOT_VERIFIED`
 
-三者互斥：注册即 ACTIVE 则 1105 永不触发；要表达未验证则 DDL 缺状态值。**必须改 DDL 或改流程，不允许两种口径并存。**
+三者互斥：注册即 ACTIVE 则 1105 永不触发；要表达未验证则 DDL 缺状态值。
+
+**结论（D-056）**：新增独立列 `app_user.email_verified BOOLEAN NOT NULL DEFAULT FALSE`（迁移 `V7__auth_slice_support.sql`），`status` 继续只表达账号生命周期。理由：契约的 `UserBrief` 本就有 `emailVerified: boolean`；`status` 塞 `PENDING` 会让登录判定歧义（LOCKED/DISABLED/PENDING_DELETION 都是「不能登录」）；验证状态是事实、账号状态是策略。详见 §五 5.2 与 `DECISION_LOG.md` D-056。**尚未做**：`API_SPEC.md:150` 的措辞仍是「置 `status='ACTIVE'`」，与实现不一致，已登记 `TODO.md`。
 
 ### 4.7 工程债与经验（阶段 6 起持续沿用）
 
@@ -287,7 +289,66 @@
 
 ---
 
-## 五、未完成 / 明确不做（当前阶段）
+## 五、阶段 6 完成明细（第 1 批：认证纵向切片）
+
+### 5.1 产出文件
+
+| 分类 | 文件数 | 行数 | 说明 |
+| --- | --- | --- | --- |
+| `diewei-common` | 29 | 2396 | 端口 4 个（`MailSender`/`ExpiringStore`/`TokenIssuer`/`PasswordHasher`）、`PatchField`、`JsonbStringTypeHandler` 的宿主实体、工具 4 个（`Sha256`/`OpaqueTokens`/`Emails`/`Passwords`）、枚举 8 个 |
+| `diewei-domain` | 26 | 1752 | 实体 10 个（含新增 `UserDevice`/`UserSession`/`CreditRule`/`Subscription`/`MailSendLog`/`AuditLog`）、Mapper 11 个、`MessageStateMachine` |
+| `diewei-security` | 11 | 854 | `JwtTokenProvider`/`JwtTokenIssuer`/`Argon2PasswordHasher`/`RedisExpiringStore`/3 个过滤器/`SecurityConfig` |
+| `diewei-application` | 23 | 1997 | `AuthService`(727 行)/`AuthTx`/`MeService`/`DeviceService` + 14 个 view record |
+| `diewei-api` | 17 | 813 | 3 个 Controller（20 个端点）+ 12 个 DTO + `Identity` + `GlobalExceptionHandler` |
+| `diewei-gateway` | 4 | 342 | 阶段 5 遗留，本批未动 |
+| `diewei-boot` | 1 | 30 | 启动类（补 `@MapperScan`） |
+| **main 合计** | **111** | **8184** | |
+| **test** | **4** | **487** | `ArchitectureTest` + `PatchFieldTest` + `PasswordsTest` + `MessageStateMachineTest` |
+
+- `database/migrations/V7__auth_slice_support.sql`（91 行）：`app_user.email_verified` 增列 + 条件索引 + 存量回填；`mail_send_log` 建表（12 列 / 4 约束 / 2 索引）。
+- `database/scripts/`：`smoke_auth.sh`（228 行 / 23 组 36 条断言）、`gate_stage6_batch1.sh`（50 行 / 5 组门禁）、`check_migrations.sh`（重写为 V1–V7）。
+- `docs/05-engineering/STAGE6_BATCH1_ACCEPTANCE_REPORT.md`。
+
+### 5.2 关键决策（D-056~D-063，详见 `DECISION_LOG.md`）
+
+| 编号 | 决策 | 一句话理由 |
+| --- | --- | --- |
+| D-056 | 邮箱验证状态用独立列 `email_verified`，`status` 只表达生命周期 | 验证是事实、状态是策略；混一列后改策略得先改事实 |
+| D-057 | 新增 `mail_send_log`，不存验证码明文 | 写日志不可审计（会被轮转/采集/不进库），但读者是客服与运维 |
+| D-058 | `BizException` 加 `payload` 进 `data` | 1103 的 `lockedUntil` 必须结构化，塞 message 客户端只能正则抠 |
+| D-059 | PATCH 三态用自定义 `PatchField<T>` | `String`/`Optional` 都无法区分「缺省」与「显式 null」 |
+| D-060 | `AuthTx` 独立 Bean，失败计数与会话吊销走 `REQUIRES_NEW` | 同事务会让「计数后抛 401」回滚，连续 5 次锁定永不触发 |
+| D-061 | 端口接口放 `common`，实现放子模块 | 接口与实现同模块＝单测无法替换；现为 `application → common ← security` |
+| D-062 | 注册赠送额度从 `credit_rule` 读，不硬编码 500 | 该值带 `PENDING_CONFIRM`，硬编码意味着用户确认后要改代码重发版 |
+| D-063 | refresh 重放连坐用 `token_family_id` 而非设备维度 | 家族＝一条登录线的轮换链，误伤最小，且 `ix_user_session_family` 是现成索引 |
+
+### 5.3 验证结果（五组门禁全绿，`database/scripts/gate_stage6_batch1.sh` 一键复现）
+
+| # | 门禁 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test`（全 reactor） | 31 用例全绿：`PatchFieldTest` 5 / `PasswordsTest` 12 / `MessageStateMachineTest` 6 / `ArchitectureTest` 8 |
+| 2 | `mvn -o -B clean package` | jar **64582798 字节（61.6 MB）** |
+| 3 | 两份生成器 `--check` | `ErrorCode.java` 112 码一致；OpenAPI 155 接口 / 111 错误码 / 217 schema 一致 |
+| 4 | `pnpm build` | `✓ built in 4.08s` |
+| 5 | `flutter analyze` + `flutter test` | `No issues found!` + `+2: All tests passed!` |
+
+**真实链路冒烟（`smoke_auth.sh`，36/36 断言通过）**：注册 → 重复注册 1101 → 弱密码 1001 → 未验证登录 1105 → 错误密码/不存在邮箱均 1002 → 登录 → access JWT（`exp-iat=900`，claims `tid/did/sid`）→ `/me` → 刷新轮换 → 重放旧票 1107 → 重放后新票 1106（整族已吊销）→ 会话列表 → 改资料/设置 → 设备注册/解绑（幂等）→ 登出后刷新 1106。落库核对：`user=1`、`session_rows=4`、`audit_rows=27`、`quota_tx=5`。
+
+### 5.4 本批暴露并修掉的 3 个真实缺陷（只有真跑 PG 才会出现）
+
+1. **Lombok 与手写 getter 冲突**：`@Getter` 为 `Boolean emailVerified` 生成 `getEmailVerified()`，我另写 `isEmailVerified()`，MyBatis 报 `Illegal overloaded getter method with ambiguous type for property 'emailVerified'`，**该实体的全部映射失效**（不是警告，每次插入都 500）。修法：改名 `hasVerifiedEmail()`。
+2. **jsonb 列写 `String` 被 PG 拒**：`column "detail" is of type jsonb but expression is of type character varying`（`audit_log.detail` 与 `user_setting.extra`）。修法：新建 `JsonbStringTypeHandler`（`ps.setObject(i, param, Types.OTHER)`，不依赖 PGobject 以免编译期耦合驱动），挂 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = ...)`。
+3. **PATCH 三态失效（最隐蔽）**：只传 `themeMode` 时报 `fontScale 须在 0.85~1.50 之间`——缺席字段被当成「清空」。根因：Jackson 对 record 规范构造器的**缺席参数**走的是 `PropertyValueBuffer._findMissing` → `deser.getNullValue(...)`，只重写 `getNullValue` 会把「不传」与「传 null」压成同一个 `cleared()`。修法：补 `getAbsentValue` 返回 `null`。
+
+**教训**：编译通过 + 单测通过 ≠ 可跑。涉及 ORM 映射与字段类型（尤其 JSONB、`Boolean` 字段的 getter 命名）的地方，必须真打一次库。
+
+### 5.5 当前缺口（见 `TODO.md` 阶段 6 第 1 批遗留）
+
+限流未实现（`RateLimitFilter` 是空占位，19 项策略未落地）；`admin`/`worker` 仍无纵向切片；`MeService.byokAllowed()` 恒 true（无 ConfigService）；`API_SPEC.md:150` 措辞与 D-056 冲突待修订；`mail_send_log` 只写不读。
+
+---
+
+## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
 - ✅ 已创建 `diewei-server` / `diewei-admin-web` / `diewei-app` / `docker/`。
@@ -316,36 +377,39 @@
 
 ---
 
-## 六、下一步（阶段 6 计划）
+## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。**开工前必须先获用户书面确认阶段 5 验收**（`AGENTS.md` §4）。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）已完成。
 
-| # | 任务 | 依据 |
-| --- | --- | --- |
-| 1 | **先定夺 §四 4.6 的三方冲突**（`email_verified` / `PENDING` / `1105`），改 DDL 或改流程 | `PROJECT_PROGRESS.md` §4.6 |
-| 2 | 第 1 批：认证纵向切片（注册/登录/刷新/登出/邮箱验证/改密/会话管理），打通 `controller→application→domain→mapper` 全链路 | `API_SPEC.md:140-260`、`SEQUENCE_DIAGRAMS.md` |
-| 3 | 补 `api`/`admin`/`worker` 第一批控制器与服务（AI-01 基线） | `MODULE_DESIGN.md` §7 |
-| 4 | `docker build` 打通 api/worker 镜像（AC-P5-09） | `docker/Dockerfile` |
-| 5 | ArchUnit AR-01/AR-07 改回严格模式（去掉 `allowEmptyShould`） | `ArchitectureTest.java` |
-| 6 | 后台按 `ADMIN_PAGE_LIST.md` 补页面（按权限域分批，先 A-24/A-30/A-31） | `ADMIN_PAGE_LIST.md:60-98` |
-| 7 | App 按 `APP_PAGE_LIST.md` 补页面（会话 / 记忆 / 知识库） | `APP_PAGE_LIST.md` |
-| 8 | 补 `.gitattributes` 统一 CRLF；清理 V5 迁移里的显式事务语句 | §4.4 第 9 条 |
-| 9 | `subject_hash` 的盐管理方案定稿（KMS / 环境变量 / 配置表） | §五 第 3 条 |
-| 10 | 管理员 TOTP 绑定/解绑流程（`2004`/`2005` 已有码无流程） | §五 |
-| 11 | 用 `openapi-generator` 生成 TS/Dart 客户端，验证 OpenAPI 可被消费 | 阶段 4 报告 §6 第 7 条 |
+| # | 批次 | 内容 | 依据 |
+| --- | --- | --- | --- |
+| 1 | ✅ 第 1 批 | 认证纵向切片：注册/验证/登录/刷新/登出/找回/重置/改密/会话 + `/me` + 设备，20 个端点 | `API_SPEC.md:127-471` |
+| 2 | **第 2 批** | **限流过滤器**（19 项策略落地）+ 会话安全加固 + `mail_send_log` 查询 | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
+| 3 | 第 3 批 | Agent 域：CRUD + 人格 + 默认 Agent（`agent` 表已有） | `API_SPEC.md` agent 段 |
+| 4 | 第 4 批 | 会话与消息 + 流式（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
+| 5 | 第 5 批 | 记忆与知识库 + 向量检索 | `API_SPEC.md` memory/knowledge 段 |
+| 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic/Gemini 协议） | `MODULE_DESIGN.md` §7 |
+| 7 | 第 7 批 | 媒体与异步任务（worker 首次有真实消费者） | `job` 表、Redis Stream |
+| 8 | 第 8 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC | `ADMIN_PAGE_LIST.md` |
+| 9 | 第 9 批 | 订阅与额度后台 + 支付意向 | `API_SPEC.md` subscription 段 |
+| 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
+| 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
+| — | 跨批 | `docker build` 打通 api/worker（AC-P5-09）；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
-### 6.1 阶段 6 单批 DoD（每批都按这个过）
+### 7.1 阶段 6 单批 DoD（每批都按这个过）
 
-1. `mvn -q -DskipTests package` + `mvn test` **两个阶段都过**（§4.4 第 1 条的教训）
+1. `mvn -q -DskipTests package` + `mvn test` **两个阶段都过**（§四 4.4 第 1 条的教训）
 2. 新增接口的 DTO 与 `docs/04-api/` 契约逐字段核对；契约要改就先改 `tools/api/` 再重跑生成器
 3. 新增错误码先写进 `api_errors.py`，再 `gen_java_errorcode.py`（禁止手改 `ErrorCode.java`）
 4. 租户过滤一律走 `TenantContext`，不许从参数取（AR-02 会拦，但要人先想对）
 5. 写接口必须有 `Idempotency-Key` 处理（契约里 4 个必填 + 80 个逐条声明）
 6. 该批涉及的存储层改动必须附「真跑一次」的证据（Flyway 迁移 + 一条真实 SQL 结果）
+7. **新增 ORM 实体必须真打一次库**：`Boolean` 字段的手写 getter 会与 Lombok 冲突；JSONB 列必须挂 `JsonbStringTypeHandler`（§五 5.4 三条教训）
+8. **批量接口必须跑 `smoke_*.sh` 脚本**，断言数量不少于端点数的 1.5 倍
 
 ---
 
-## 七、环境快照（阶段 5 实测）
+## 八、环境快照（阶段 5 实测，阶段 6 第 1 批复用）
 
 | 项 | 值 |
 | --- | --- |

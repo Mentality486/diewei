@@ -542,6 +542,131 @@
 
 ---
 
+## D-056 邮箱验证状态用独立列 `app_user.email_verified` 表达，`status` 只表达账号生命周期
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：数据模型 / 契约澄清
+- 背景：阶段 5 发现的**三方互斥**（`PROJECT_PROGRESS.md` 阶段 5 §4.6 登记为「未解决」）：
+  1. `app_user` 表没有 `email_verified` 列；
+  2. `ck_app_user_status` 只允许 `ACTIVE / LOCKED / DISABLED / PENDING_DELETION`，**没有 `PENDING`**；
+  3. `API_SPEC.md:132` 说注册即 `status='ACTIVE'`，`:150` 却要求 verify-email「成功后置 `status='ACTIVE'`」，而 `:186` 又要求登录在未验证时返回 `1105 EMAIL_NOT_VERIFIED`。
+  三者无法同时成立：若注册即 ACTIVE，1105 永不触发；若用 status 表达未验证，又没有合法状态值可写。
+- 决策：**新增独立布尔列 `app_user.email_verified BOOLEAN NOT NULL DEFAULT FALSE`**（迁移 `V7__auth_slice_support.sql`）。`status` 继续只表达账号生命周期（可登录 / 锁定 / 禁用 / 待注销），**不再承担验证状态**。verify-email 成功只置 `email_verified = TRUE`，不动 `status`。
+- 理由：
+  1. 契约的 `UserBrief` 本来就有 `emailVerified: boolean` 字段（`tools/api/api_schemas.py:291`），独立列是它的自然落点；
+  2. `status` 若塞进 `PENDING`，登录判定就要猜「PENDING 是等验证、还是等审核」，而 `LOCKED / DISABLED / PENDING_DELETION` 三者都是「不能登录」，语义会被污染；
+  3. 验证状态是**事实**，账号状态是**策略**；混在一列后想改策略得先改事实。
+- 升级兼容：迁移内置 `UPDATE app_user SET email_verified = TRUE WHERE status='ACTIVE' AND deleted_at IS NULL`，避免升级把存量用户锁在门外；新注册由应用显式写 `FALSE`。
+- 影响：
+  - 登录判定改为 `if (!user.hasVerifiedEmail()) throw EMAIL_NOT_VERIFIED`（`AuthService.login`）。
+  - `AppUser.isEmailVerified()` 改名 `hasVerifiedEmail()`：Lombok 的 `getEmailVerified()` 与手写 `isEmailVerified()` 构成同属性两个返回类型不同的 getter，MyBatis 会拒绝该实体**全部**映射（`Illegal overloaded getter method with ambiguous type`）。这个错误只在真跑插入时暴露。
+  - `DATA_DICTIONARY.md` / `INDEXES_AND_CONSTRAINTS.md` / `MIGRATION_PLAN.md` 已随 V7 同步（64 表 / 867 字段 / 310 约束 / 138 索引）。
+  - `API_SPEC.md:150` 的措辞「成功后置 `status='ACTIVE'`」与实现不符，已在 `TODO.md` 登记为待修订（接口契约真相源是 `tools/api/`，改文字需走生成器）。
+- 状态：生效
+
+---
+
+## D-057 新增 `mail_send_log` 表：邮件通道未接入时的可审计落点
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：数据模型 / 安全
+- 决策：新增 `mail_send_log`（12 列 / 4 约束 / 2 索引，`V7`）。存 `to_email / mail_type / subject / provider / message_id / send_status / fail_reason / request_id`，**刻意不存验证码与重置链接明文**。
+- 理由：
+  - `RISK_REGISTER` 的 R-EXT-05 与 D-010 都要求「生产态未接入 SMTP 则阻断上线」，但开发态允许把验证码写进日志。问题在于**写日志不可审计**：日志会被轮转、被采集、也不进库。
+  - 本表同时承担两件事：可审计（谁在什么时候收到了什么类型的邮件）+ 可排查（`send_status=FAILED` 是「用户说没收到」的第一现场）。
+  - 不存明文是因为这张表的读者是客服与运维，不该拿到能接管账号的凭证。
+- 关键约束 `ck_mail_log_provider`：`provider <> 'LOG' OR send_status = 'SKIPPED'`。开发态 `LoggingMailSender` 只打日志、没有真实投递，这类记录必然是 SKIPPED；若混进 `SENT`，「用户没收到邮件」的排查从第一秒就会错。
+- 影响：`MailSender` 端口（`com.diewei.common.port.MailSender`）的 `SendResult` 直接映射到本表列；`AuthTx.logMail` 用 `REQUIRES_NEW` + 吞异常写入。
+- 状态：生效
+
+---
+
+## D-058 `BizException` 增加 `payload`，进响应的 `data`
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：接口契约 / 错误处理
+- 决策：`BizException` 增加第三字段 `Object payload`，`GlobalExceptionHandler.handleBiz` 把它写进 `ApiResponse.data`。既有构造器（1 参 / 2 参）保持不变。
+- 理由：`1103 ACCOUNT_LOCKED` 必须把 `lockedUntil` 结构化告诉客户端做倒计时（`ERROR_CODES.md:62` 原文「响应 `data.lockedUntil` 给出解锁时间（UTC）」）。塞进 `message` 字符串里，客户端只能正则抠时间，换个语言/时区就要重写。
+- 三类信息分工（写进 javadoc）：`errorCode` 进 `code`（客户端分支依据）、`detail` 进 `message`（面向用户）、`payload` 进 `data`（结构化附加）。
+- 影响：`AuthService.login` 在锁定分支传 `Map.of("lockedUntil", lockedUntil.toString())`；`handleBiz` 返回类型由 `ApiResponse<Void>` 放宽为 `ApiResponse<Object>`。
+- 状态：生效
+
+---
+
+## D-059 PATCH 的三态语义用自定义 `PatchField<T>` 实现，而 `null`／`Optional`／`JsonNullable` 都不行
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：接口契约 / 序列化
+- 背景：契约对 `PATCH /me/profile` 与 `PATCH /me/settings` 的要求是「只传要改的字段；`null` 表示清空，不传表示不改」（`API_SPEC.md:363-379`、`:399-415`）。这在 Java 里没有现成表达：
+  - `String` 字段：Jackson 把「缺省」和「显式 null」都映射成 `null`，两者无法区分；
+  - `Optional<String>`：Jackson 对缺省参数同样给 `Optional.empty()`，且 record 的规范构造器不接受 null 直接落 `Optional`。
+- 决策：在 `diewei-common` 新建 `PatchField<T>`（`@JsonDeserialize(using = PatchField.Deserializer.class)`），提供 `cleared() / of(T) / value() / isCleared() / orElse(T)` 三态。业务侧判定一律写 `if (patch.x() != null)`。
+- 关键实现细节（踩过才知）：
+  - 内嵌 `Deserializer` 必须 `public`：Jackson 反射实例化，包私有的会在**运行期**抛 `IllegalAccessException`，编译期完全发现不了。
+  - 必须重写 `getNullValue`（否则显式 `null` 不进 `deserialize`）。
+  - **还必须重写 `getAbsentValue` 返回 `null`**：Jackson 对 record 规范构造器的「参数缺席」走的是 `PropertyValueBuffer._findMissing` → `deser.getNullValue(...)`，只重写 `getNullValue` 会让「不传」与「传 null」压成同一个 `cleared()`。实测表现是「只传 `themeMode` 时 `fontScale` 被当成清空并触发越界校验」。
+- 影响：`ProfilePatch` / `SettingPatch`（`application.me`）全部字段用 `PatchField<T>` 包装；`MeService.updateProfile/updateSettings` 逐字段判 `!= null`；`MeController` 直接收这两个 record，不另造 DTO（复制一份就要连带复制反序列化器，两份不同步的表现是「某字段传 null 被静默忽略」）。
+- 状态：生效
+
+---
+
+## D-060 `AuthTx` 独立成 Bean，失败计数与会话吊销走 `REQUIRES_NEW`
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：事务边界
+- 决策：`AuthService` **不加** `@Transactional`；所有写操作集中到独立的 `AuthTx` Bean。其中 `recordLoginFailure / recordLoginSuccess / revokeFamily / revokeSession / revokeAllOfUser / updatePasswordHash / markEmailVerified / logAudit / logMail` 用 `@Transactional(propagation = REQUIRES_NEW)`；`createAccount / createSession / rotateSession` 用普通 `@Transactional`。
+- 理由：
+  1. **登录失败必须独立提交**：`login` 的流程是「累加失败计数 → 抛 401」。若与抛异常同事务，回滚会把刚刚加的计数一起撤销，**连续 5 次锁定永不触发**。
+  2. **重放检测同理**：`refresh` 检测到重放后要「吊销整族 + 抛 1107」。同事务的话吊销被回滚，攻击者可以拿同一张旧票无限刷新。
+  3. **`@Transactional` 靠代理生效**：同类内部自调用不走代理，所以这些方法必须放在另一个 Bean 里，否则注解是装饰。
+  4. **审计与邮件日志必须吞异常**：安全红线要求敏感操作进 `audit_log`，而这些动作通常以业务异常收场；同事务会让审计随回滚消失——「最该被审计的失败尝试恰好一条都记不下来」。吞异常的理由是审计写失败不该把登录失败变成 500。
+  5. **但账号创建要整体回滚**：`tenant + app_user + user_profile + user_setting + quota_account + quota_transaction` 六张表必须同生同死，否则会出现「有用户没有租户」这种无法修复的半成品。
+  6. **轮换要原子**：`rotateSession` 把「吊销旧会话」与「插入新会话」放进一个事务。分两次调用时「吊销旧成功、插入新失败」会让用户在刷新途中被静默登出。
+- 影响：`AuthTx.createAccount` 逐步校验 `tenant.getId()` / `user.getId()` / `quotaAccount.getId()` 回填非空，为空即抛 `IllegalStateException`（附带排查提示），因为后续所有插入都依赖这些 id。
+- 状态：生效
+
+---
+
+## D-061 端口接口放 `diewei-common`，实现放各子模块
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：分层
+- 决策：`MailSender` / `ExpiringStore` / `TokenIssuer` / `PasswordHasher` 四个接口放 `com.diewei.common.port`，实现在 `diewei-security`（`JwtTokenIssuer` / `RedisExpiringStore` / `Argon2PasswordHasher`）与 `diewei-application`（`LoggingMailSender`）。
+- 理由：最初把接口写在 `diewei-application`（因为主调用方在那里），结果是「接口与主要实现同模块」，单测无法用别的模块的实现替换，且方向变成 application 自引用。放 `common` 后依赖方向是 `application → common ← security（实现）`，与已有的 `ModelGateway`（gateway 模块）一致。
+- 影响：`PasswordHasher` 刻意只暴露 `encode` / `matches` 两个动作、不暴露算法参数——Argon2 参数错了是安全事故，不该由业务代码决定；`matches` 在入参为 null 或哈希无法识别时**返回 false 而非抛异常**（历史哈希迁移后应表现为「登录失败」而不是 500）。
+- 状态：生效
+
+---
+
+## D-062 注册赠送额度从 `credit_rule` 表读，不硬编码
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：配置 / 商业化
+- 决策：`register` 时调 `creditRuleMapper.findActiveByEvent('SIGNUP')`，取 `amount` 作为赠送量；查不到或 `!isEffective(now)` 时 `log.warn` 并**赠送 0**，注册本身仍然成功。
+- 理由：
+  - `V6__initial_data.sql:281` 的 `cr:signup` 是 500，但该值带 `PENDING_CONFIRM` 标记（`TODO.md` 与 `STAGE3_ACCEPTANCE_REPORT.md:388` 都登记为待确认）。把 500 写进代码，用户确认后改数值就得改代码重发版。
+  - `V6:288-291` 的 `system_config` 注释明确要求「代码中不得硬编码下列阈值」（D-015 同源）。
+- 影响：
+  - 额度账户缺失时 `MeService.quotaSummary` 返回 `null` 而非抛错——新用户没额度是合法状态，不该让整个 `/me` 500 把 App 卡在启动页。
+  - `quota_account.available_amount` 一律不手算：触发器 `trg_quota_account_guard`（`V5:383-393`）在每次 INSERT/UPDATE 强制重算。
+  - `quota_transaction.idempotency_key = "grant:signup:" + tenantId`，配合 `ux_quota_tx_idem` 保证同一租户不会重复赠送。
+- 状态：生效
+
+---
+
+## D-063 refresh 重放连坐用 `token_family_id` 而非设备维度
+- 日期：2026-12-03
+- 阶段：阶段 6（第一批）
+- 类型：安全
+- 决策：检测到「已轮换的 refresh token 被再次使用」时，调 `revokeFamily(tokenFamilyId, 'REUSE_DETECTED')`，吊销该令牌家族的全部会话。
+- 理由：契约原文写的是「吊销该 device 全部会话」（`API_SPEC.md:213`）。两种维度都能止血，但：
+  - **家族 = 一条登录线的轮换链**，误伤最小。同一台设备上用户可能重新登录过多次，那些旧家族与服务端问题无关，吊销它们是过度反应。
+  - `ix_user_session_family ON (token_family_id)` 是现成索引（`V1:246`），不需要额外扫描。
+- 影响：`user_session.revoke_reason` 新增 `REUSE_DETECTED` 常量（`UserSession` 类）；审计记 `auth.refresh_reuse` 且 `result=DENIED`。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
