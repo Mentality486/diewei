@@ -357,6 +357,92 @@
 
 ---
 
+## D-042 API 契约采用「单一事实源 + 生成器」，禁止手写四份文档
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：工程 / 契约治理
+- 决策：`docs/04-api/` 的四份产物（`API_SPEC.md` / `OPENAPI.yaml` / `ERROR_CODES.md` / `API_EXAMPLES.md`）**全部由 `tools/api/gen_openapi.py` 从三份 Python 源数据渲染**，产物文件头写明「请勿手工编辑」。源数据分工：`api_errors.py`（错误码）、`api_schemas.py`（DTO 与枚举）、`api_endpoints.py`（端点、限流、幂等语义）。
+- 理由：
+  - **手写必然漂移**：四份文档描述同一套契约。改一个端点的错误码，另外三份不会同步；`$ref` 悬空、组件孤儿这类问题人眼几乎看不出来。
+  - **漂移可以变成布尔判断**：`gen_openapi.py --check` 比对磁盘产物与重新生成的内容是否逐字节一致，CI 跑它就能拦住「改了源数据忘了重新生成」。
+  - **一致性可断言**：生成器内置四条硬检查——路径占位符与声明的 path 参数集合一致、每个 `$ref` 可解析、接口声明的错误码必须已定义、已定义的错误码必须被至少一个接口登记。
+  - 代价是 4211 行源数据也要维护，但远好于维护 25754 行互相矛盾的手写文档。
+- 影响：阶段 5 生成 Java `ErrorCode` 枚举时必须**从 `api_errors.py` 导出**，不得在 Java 侧另写一份；否则两份错误码会各自演化。`AGENTS.md` §8「接口变更必须同 PR 更新 `docs/04-api/`」的具体做法随之变为「改源数据 + 重跑生成器」。
+- 状态：生效
+
+---
+
+## D-043 错误码双向校验，豁免项必须逐条说明理由
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：工程质量
+- 决策：`validate()` 同时查两个方向——①接口声明的每个码必须在 `BY_CODE` 中（防笔误）；②`BY_CODE` 中每个码必须被至少一个接口登记，否则进 `EXEMPT_CODES` 并**在源码里写明豁免理由**。当前 3 类豁免：框架级（`1007`/`1008`/`1009`/`1010`/`1013`，由全局异常处理器与过滤器链产出）、任务结果码（`1508`，写在 `async_job.result`、不走 HTTP）、防御性（`2013`，ArchUnit 保证后台 DTO 不含正文，运行时不触发）。
+- 理由：只查「用的码是否存在」会漏掉另一半问题——定义了 `1703 QUOTA_RESERVE_FAILED` 却没有任何接口用它，说明要么码写错、要么漏了接口。单向校验对这种错误完全无感。
+- 影响：`EXEMPT_CODES` 不是垃圾桶；新增豁免必须在源码注释里给出「为什么不能逐接口登记」。
+- 状态：生效
+
+---
+
+## D-044 用户端分页不返回 total；后台服务端分页返回 total
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：性能 / 契约
+- 决策：端用户接口一律游标分页（`cursor` + `limit`，返回 `items`/`nextCursor`/`hasMore`，**不返回 total**）；后台接口一律服务端分页（`page` + `size`，返回 `items`/`total`/`page`/`size`）。两者 `limit`/`size` 上限均为 100。
+- 理由：
+  - `conversation` 与 `message` 是未来最大的两张表（`message` 已按 `tenant_id` HASH 分区，预估 3 亿量级）。深分页时 `COUNT(*)` 要扫全部分区，而客户端真正需要的只是「有没有下一页」。
+  - 后台列表反过来：管理员要「共 N 条」来定位翻页，且查询通常带强过滤（`userId`/`status`/时间范围），表更小，`COUNT(*)` 可接受。
+- 影响：分页参数由生成器在 `_e()` 内集中注入，28 个分页接口无一遗漏；14 个分页响应包装按元素类型自动合成 `CursorPageOf<X>` / `OffsetPageOf<X>`（`items` 强类型，不是 `any`）。**上限 100 是经验值，未在 3 亿量级压测**（已登记为缺口）。
+- 状态：生效
+
+---
+
+## D-045 `Idempotency-Key` 仅 4 个接口必填，其余写接口逐条声明幂等归属
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：契约 / 一致性
+- 决策：`Idempotency-Key` **必填**的只有 4 个：`POST /conversations/{id}/messages`（24h）、`POST /messages/{id}/regenerate`（24h）、`POST /subscription/change`（1h）、`POST /admin/users/{id}/quota/adjust`（1h）。其余 80 个写接口在「幂等要求」列**逐条写明三类归属**：①靠数据库唯一索引兜底（注册的邮箱唯一索引、`async_job.dedup_key`、`document_id + etag`）；②靠一次性消费（refresh token 轮换）；③**故意非幂等**并说明后果（`POST /conversations` 重试会建两个会话、`POST /admin/models/{id}/test` 每次都真实调用上游并消耗额度）。
+- 理由：全站强制 `Idempotency-Key` 会让 80 个天然幂等（`DELETE`、`archive`、`logout`）或天然不需要（`GET`）的接口无谓增加客户端负担；反过来留空则客户端无法判断能否安全重试。逐条声明是唯一能让「能重试 / 不能重试」变成契约的写法。
+- 影响：`_probe4.py` 断言 84 个写接口 `idem` 全部非空（修复前 39 个为空）。这些字段是 `async_job.dedup_key` / `document_id + etag` / `token_family_id + refresh_token_hash` / 「重复取消返回当前状态（幂等）」等真实机制，不是泛泛而谈。**注意**：80 个写接口的幂等描述所依赖的数据库唯一索引，在 `03-database/INDEXES_AND_CONSTRAINTS.md` 中已逐条存在；但「Redis SETNX + 唯一索引」双保险中的 Redis 部分尚未在任何文档定义过期键与失败降级策略，留阶段 6。
+- 状态：生效
+
+---
+
+## D-046 `agent_draft` 不落库，人格生成改为无状态的 `POST /personas/generate`（SSE）
+- 日期：2026-12-03
+- 阶段：阶段 4（承接阶段 3 的「`agent_draft` 表不建」）
+- 类型：产品范围 / 架构
+- 决策：总控提示词第七章提到的「创建 Agent 草稿」四个端点（`POST /agents/drafts` 等）在 API 层**不实现**。改为 `POST /personas/generate`：SSE 流式返回人格草案，**纯计算、不依赖任何 Agent、不写库、不扣用户额度**。草稿态完全在 App 本地持有。
+- 理由：
+  - 阶段 3 已定 `agent_draft` 表不建（草稿只在 App 本地），若 API 层再开草稿端点，就必须有服务端存储承接，与阶段 3 的结论冲突。
+  - 人格生成与 Agent 创建解耦后，用户可以先玩人格再决定建不建 Agent；`agent` 表不会留半成品记录，直接满足 AC-AGENT-02「创建中放弃 → `agent` 表无残留」。
+  - 预览接口 `POST /agents/{id}/persona/preview` 仍需 Agent 存在（要读人格），额度不足时降级返回模板文案且创建仍可完成（AC-AGENT-03）。
+- 影响：`docs/02-architecture/SEQUENCE_DIAGRAMS.md` 的「创建 Agent」时序若含草稿步骤，阶段 6 实现时以本决策为准。
+- 状态：生效
+
+---
+
+## D-047 越权统一 `1004 NOT_FOUND`，`1003 FORBIDDEN` 只用于缺权限码
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：安全 / 契约
+- 决策：访问他人（或他租户）的 `agent_id`/`conversation_id`/`memory_id`/`document_id` 等资源，一律返回 `1004 NOT_FOUND`（HTTP 404），**不区分「不存在」与「存在但不属于你」**。`1003 FORBIDDEN` 仅用于「身份已确认、但缺少所需权限码或作用域」的情形（典型：端用户 token 访问 `/api/v1/admin/**`）。
+- 理由：若越权返回 403，攻击者可用「403 vs 404」的差异枚举出「哪些 ID 真实存在」，即存在性泄露（SQ-04）。404 让两种情况的响应完全一致。
+- 影响：`API_SPEC.md` §0 通用约定写明；后台 RBAC 的 403 与资源越权的 404 必须由不同拦截层产出（`AuthorizationFilter` 出 403，资源归属校验出 404），不能混在同一个分支里。
+- 状态：生效
+
+---
+
+## D-048 上游不可达/超时统一 `1603`（504），上游返回错误是 `1606`（502）
+- 日期：2026-12-03
+- 阶段：阶段 4
+- 类型：契约一致性
+- 决策：`docs/02-architecture/SEQUENCE_DIAGRAMS.md` 里的 `1603 APIKEY_UNREACHABLE` 与 `MODULE_DESIGN.md` §2.3 里的 `MODEL_UPSTREAM_TIMEOUT("1603", BAD_GATEWAY)` 合并为 **`1603 MODEL_UPSTREAM_TIMEOUT`，HTTP 504**。上游返回了错误响应（4xx/5xx 且能解析）才是 `1606 MODEL_UPSTREAM_ERROR`，HTTP 502。同时修正 `SEQUENCE_DIAGRAMS.md` 把「模型缺视觉能力」误写成 `1604` 的问题（`1604` 是 `MODEL_NOT_AVAILABLE`，缺视觉能力是 `1605`）。
+- 理由：`APIKEY_UNREACHABLE` 与 `MODEL_UPSTREAM_TIMEOUT` 语义本质相同（都是上游不可达/超时），保留两个码只会让客户端写两个分支做同一件事。HTTP 状态也需分清：超时是 504，上游返回错误是 502；原 `MODEL_DESIGN` 把超时写成 502 不准确。
+- 影响：`check_error_codes.py` 跨文档核对时抓到这两处不一致（名字不匹配 0 处是修正后的结果）。阶段 6 实现模型网关时，超时与上游错误必须是两条独立的异常路径。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

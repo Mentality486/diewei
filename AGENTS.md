@@ -153,10 +153,11 @@ diewei/
 
 ## 10. 当前状态速查
 
-- 当前阶段：**阶段 3 完成，等待用户确认**
-- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份、`database/migrations/` 6 份、根目录 5 份治理文档
-- 未开始：阶段 4 API 设计
+- 当前阶段：**阶段 4 完成，等待用户审核**
+- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份、`docs/04-api/` 5 份、`database/migrations/` 6 份、`tools/api/` 生成器、根目录 5 份治理文档
+- 未开始：阶段 5 工程结构落地
 - 阻塞项：无（用户确认是唯一门禁）
-- 环境缺口：Flutter、pnpm、redis-cli 未安装（阶段 5 前解决）；psql 已由 Docker 容器替代
+- 环境缺口：Flutter、pnpm、pip 未安装（阶段 5 前解决）；psql 已由 Docker 容器替代
+- **接口契约真相源**：`docs/04-api/` 四份文档由 `tools/api/gen_openapi.py` 生成，**禁止手工编辑**；改接口必须改源数据后重跑，并用 `--check` 验证
 
 详见 `docs/PROJECT_PROGRESS.md`。

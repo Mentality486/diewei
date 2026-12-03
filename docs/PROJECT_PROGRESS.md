@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-03（D-041 注销口径落地 + 验证脚本仓库化）
-**当前阶段**：阶段 3（数据库设计）— **已完成，等待用户确认**
-**下一阶段**：阶段 4（API 设计）
+**最后更新**：2026-12-03（阶段 4 API 设计交付：155 接口 / 111 错误码 / OpenAPI 双工具零 error）
+**当前阶段**：阶段 4（API 设计）— **已完成，等待用户审核**
+**下一阶段**：阶段 5（工程结构落地）
 
 ---
 
@@ -16,7 +16,7 @@
 | 1 | 需求分析 + PRD | ✅ 完成 | docs/01-product 齐备 | ✅ 用户已确认（m00209） |
 | 2 | 系统架构设计 | ✅ 完成 | Mermaid 图 + 选型理由 | ✅ 用户已确认（m00552） |
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
-| 4 | API 设计 | ⬜ 未开始 | OpenAPI 可解析 | — |
+| 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ⬜ 未开始 | 编译/构建/compose 通过 | — |
 | 6 | 模块开发（11 批） | ⬜ 未开始 | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
@@ -122,11 +122,72 @@
 
 ---
 
-## 三、未完成 / 明确不做（当前阶段）
+## 三、阶段 4 完成明细
+
+### 3.1 交付文件（`docs/04-api/` 4 份 25754 行 / 776 KB + 工具链 5 份 4211 行 / 234 KB）
+
+| 文件 | 行数 | 字节 | 内容 |
+| --- | --- | --- | --- |
+| `OPENAPI.yaml` | 15809 | 453636 | OpenAPI 3.0.3；125 路径 / 155 操作 / 222 schema / 3 公共参数 / 14 错误响应 / 2 安全方案 |
+| `API_SPEC.md` | 5588 | 201169 | §0 通用约定（限流 19 条 / 幂等 7 类 / SSE 5 事件）+ §1 总览 + §2~§31 三十类逐条 14 项 + §32 数据模型 |
+| `ERROR_CODES.md` | 398 | 36932 | 111 个业务码（11 区段）+ 框架级/任务结果/防御性三类豁免 + 按接口索引 |
+| `API_EXAMPLES.md` | 3960 | 84377 | 155 个接口的 curl / 请求体 / 成功响应 / 常见错误 |
+| `STAGE4_ACCEPTANCE_REPORT.md` | 444 | 35390 | 10 项验收结构、8 条真实缺陷、AC-P4-01~10 自查 |
+
+| 工具（`tools/api/`） | 行数 | 作用 |
+| --- | --- | --- |
+| `api_errors.py` | 247 | 111 个错误码单一事实源 + `EXEMPT_CODES` |
+| `api_schemas.py` | 1600 | 217 个 schema（42 枚举 + 175 对象），10 个 `doc_only` |
+| `api_endpoints.py` | 1303 | 155 个端点 + 19 条限流策略 + 幂等语义补全表 |
+| `gen_openapi.py` | 1011 | 一次渲染四份产物；内置四条一致性断言 + `--check` |
+| `check_error_codes.py` | 50 | 跨文档错误码双向核对 |
+
+### 3.2 关键设计决定（写进报告 §3，后续阶段须遵守）
+
+1. **单一事实源 + 生成器**，不手写四份文档——手写必然漂移，`--check` 可机械判定。
+2. **错误码双向校验**：接口用了的码必须已定义，定义的码必须被至少一个接口登记（豁免项逐条说明理由）。
+3. **用户端游标分页不返回 total**（会话/消息是 3 亿量级，`COUNT(*)` 是纯浪费）；后台服务端分页返 `total`。
+4. **`agent_draft` 不落库**（承接阶段 3），`/agents/drafts/**` 不实现，改为 `POST /personas/generate`（SSE，不扣额度）。
+5. **`Idempotency-Key` 必填仅 4 个**：发消息、重生成、变更订阅、后台调额度；其余写接口逐条写明「靠唯一索引」或「故意非幂等」。
+6. **越权统一 `1004 NOT_FOUND`**，`1003` 只用于缺权限码。
+7. **`1603` 统一承接上游不可达/超时**（504），`1606` 是上游返回错误（502）。
+
+### 3.3 验证结果
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 生成 | `python3 tools/api/gen_openapi.py` | 155 接口 / 111 错误码 / 217 schema |
+| 一致性 | `python3 tools/api/gen_openapi.py --check` | 四份产物与源数据逐字节一致 |
+| 严格 lint | `npx @redocly/cli@latest lint` | **0 error 0 warning** |
+| 交叉验证 | `npx @apidevtools/swagger-cli@4 validate` | valid |
+| 错误码核对 | `python3 tools/api/check_error_codes.py` | 名字不匹配 0 处、未使用 0 个 |
+| 契约完整性 | `_probe4.py` / `_probe5.py` | 84 个写接口幂等语义 0 空、28 个分页接口参数 28/28 齐全 |
+
+### 3.4 本阶段修掉的 8 个真实缺陷
+
+1. 28 个分页接口没有一个声明 `cursor`/`limit` 或 `page`/`size` → `_e()` 集中注入。
+2. 39 个写接口的幂等语义为空 → 84 个写接口逐条声明，`assert` 保证无遗漏。
+3. 通用 `CursorPage` 的 `items` 是 `any` → 按元素类型合成 14 个强类型包装。
+4. 8 个已定义 DTO 无端点引用 → 逐个补 `body=`。
+5. 注册接口描述引用不存在的 `tenant_member` 表 → 改为实测落库清单。
+6. `AgentStatus`/`ConversationStatus` 取值撞车导致孤儿组件 → `F` 支持显式 `ref=`。
+7. `SEQUENCE_DIAGRAMS.md` 两处错误码写错（`1603`/`1604`）→ 与生成器对齐。
+8. `API_SPEC.md` 章节撞号（§1 总览 vs §1 认证）→ §1 总览 + §2~§31 + §32 数据模型。
+
+### 3.5 工具链经验（阶段 5 复用）
+
+- **四份文档不要手写**：改一处就要同步四处，且 `$ref` 悬空、组件孤儿这类问题人眼看不出来。
+- **`@redocly/cli` 默认规则集是必要的**：自研 `validate()` 只能查「我想到的」，`nullable-type-sibling`、`spec-ref-siblings`、`no-unused-components` 都是引入严格 linter 后才暴露的。
+- **OpenAPI 3.0 不允许 `allOf` 与 `nullable` 并存**：可空引用要么裸 `$ref`（接受丢弃兄弟属性），要么把 `nullable` 放进被引用的 schema 里。
+- **无 data 的成功响应也要写 `type`**：`{"nullable": true}` 单独存在会被判 `nullable-type-sibling`。
+- 环境缺 `pip`，Python 侧校验器装不上 → 用 `npx` 走 Node 生态；`pip` 的缺失已记入 §五。
+
+---
+
+## 四、未完成 / 明确不做（当前阶段）
 
 - 未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。
 - 未创建 `diewei-server` / `diewei-app` / `diewei-admin-web`（阶段 5 起）。
-- 未写 OpenAPI（阶段 4）。
 - **初始化数据的价格与额度是占位值**（D-040），不可当既定商业策略。
 - **所有向量都是构造数据**，无一条来自真实 embedding 模型；检索质量留阶段 7。
 - 预建月分区只有 14 个月，之后依赖 `*_default`（MG-L01）。
@@ -135,24 +196,36 @@
 - **注销脚本未接入应用层**：`anonymize_and_purge_account.sql` 目前是「由运维按 `tenant_id`/`user_id` 手工调用」的脚本，阶段 6 需包成 `DELETE /v1/account` 的异步任务，并补「7 天冷静期」与「撤销注销」的服务端逻辑。
 - **`subject_hash` 的盐管理未定**：脚本要求调用方传 `-v subject_salt=...`，盐的存放位置（KMS / 环境变量 / 配置表）留阶段 5 决定；盐若泄露，「不可逆」就不成立。
 - **保留期清理未上定时任务**：`retention_sweep.sql` 需由运维或调度器按日执行，阶段 8 接入。
+- **WebSocket 推送未设计**：V1 用轮询 + App 本地通知，服务端主动推（`reminder_execution_log.notify_channel='PUSH'`）留阶段 8。
+- **管理员 TOTP 只有错误码没有流程**：`2004`/`2005` 已定义，绑定/解绑/备用码与「哪些角色强制开」留阶段 6。
+- **SSE 续传只有机制没有窗口**：Redis 保留 1 小时，超过 1 小时只能回落 `GET /messages/{id}` 取终态。
+- **分页上限 100 未压测**：`limit`/`size` ≤ 100 是经验值，未在 3 亿量级验证深分页耗时。
+- **`/subscription/change` 支付流程未接**：V1 只记意向、后台人工处理，真实支付回调与对账待定。
+- **未生成客户端 SDK**：OpenAPI 可被 `openapi-generator` 消费，Dart/TS SDK 留阶段 5。
+- **`API_EXAMPLES.md` 的响应是构造值**：字段与 854 列核对过，数值无业务含义，阶段 6 服务跑起来后应换成真实响应。
 
 ---
 
-## 四、下一步（阶段 4 计划）
+## 五、下一步（阶段 5 计划）
 
-进入阶段 4 后产出 `docs/04-api/`：
+阶段 5 是「工程结构落地」，出口条件见 `ACCEPTANCE_CRITERIA.md` §1：`mvn -q package` 成功、`flutter analyze` 无 error、`pnpm build` 成功、compose 起得来。
 
-1. `API_SPEC.md` — 30 类接口逐条（Method/URL/功能/认证/权限/参数/响应/错误码/校验/幂等/分页/限流）
-2. `OPENAPI.yaml` — **必须被 `@redocly/cli lint` 或 `swagger-parser` 解析零 error**
-3. `ERROR_CODES.md` — 1xxx 通用 / 11xx 认证 / 12xx Agent / 13xx 会话 / 14xx 记忆 / 15xx 知识 / 16xx 模型 / 17xx 额度 / 18xx 媒体 / 19xx 任务 / 20xx 后台
-4. `API_EXAMPLES.md` — 字段与 854 列一一对应
-5. `STAGE4_ACCEPTANCE_REPORT.md`
+| # | 任务 | 依据 |
+| --- | --- | --- |
+| 1 | 后端 Maven 多模块骨架（`diewei-server`，四层 `controller→application→domain→infrastructure`，根包 `com.diewei`） | `MODULE_DESIGN.md` §7.1 |
+| 2 | 统一底座：`ApiResponse<T>`、`ErrorCode`（从 `tools/api/api_errors.py` 生成 Java 枚举，**避免两处各写**）、`BizException`、`GlobalExceptionHandler`、`ResponseWrapperAdvice` | `MODULE_DESIGN.md` §2.3 / §7.2 |
+| 3 | 过滤器链骨架（`RequestIdFilter → CorsFilter → AdminOrUserTokenFilter → TenantContextFilter → RateLimitFilter → AuthorizationFilter`） | `MODULE_DESIGN.md` §4.1 |
+| 4 | 后台 Vue3 工程（Vite + TS + Pinia + Element Plus），`pnpm build` 通过 | `TECH_STACK_DECISION.md` |
+| 5 | Flutter 工程骨架，`flutter analyze` 无 error | 同上；**需先装 Flutter SDK（R-ENV-01）** |
+| 6 | `docker-compose`（PG / Redis / MinIO / 后端 / Nginx）+ 健康检查 | `DEPLOYMENT_ARCHITECTURE.md` |
+| 7 | 用 `openapi-generator` 生成 TS/Dart 客户端骨架，验证 OpenAPI 可被消费 | 阶段 4 报告 §6 第 7 条 |
+| 8 | 工程规范文档（`docs/05-engineering/`） | `TODO.md` 阶段 5 |
 
-**出口**：OpenAPI 可解析无 error；错误码双向全覆盖（规范里出现的 code 都有定义，定义的 code 都被用到）；用户确认后才进阶段 5。
+**环境前置**：Flutter SDK、pnpm、pip 未安装（见 §六「缺失」），第 4/5 项开工前必须解决。
 
 ---
 
-## 五、环境快照（阶段 3 实测）
+## 六、环境快照（阶段 4 实测）
 
 | 项 | 值 |
 | --- | --- |
@@ -166,11 +239,15 @@
 | **验证用 PG 容器** | `diewei-pg-verify` = `pgvector/pgvector:pg16`，端口 `55432:5432`，用户 `diewei` / 库 `diewei` + `diewei_ddl_test` |
 | **PostgreSQL 实测版本** | **16.16** (Debian 16.16-1.pgdg12+1)，**pgvector 0.8.7** |
 | Git | 2.43.0，user.name=WangChong，user.email=17638357663@163.com |
-| **缺失** | flutter、pnpm、redis-cli、`unzip`；无 macOS/Xcode |
+| Python | 3.12.3 + **PyYAML 6.0.1**（生成器唯一依赖） |
+| **缺失** | flutter、pnpm、redis-cli、`unzip`、**pip/pipx/uv**；无 macOS/Xcode |
 
-### 5.1 环境与工具链经验（后续复用）
+### 6.1 环境与工具链经验（后续复用）
 
 - **psql 不再需要装在宿主**：用 Docker Desktop 起 `pgvector/pgvector:pg16`，`docker cp` + `psql -f` 即可跑全部 DDL 与断言。这是用户 m00552 的直接指示。
 - `mmdc`（mermaid-cli）不可用（puppeteer Chromium 下载超时、缓存 zip 损坏、系统无 `unzip`）；替代方案 `jsdom + mermaid`，需给 `getBBox` / `getComputedTextLength` / `getScreenCTM` / `CSSStyleSheet` / `CSS.escape` 打垫片。
-- PowerShell 调 WSL 时 `$`、反引号、`|`、中文、嵌套引号都会被 pwsh 抢先解析 → **复杂脚本一律用 write 工具落盘到 `/tmp/mmd/`，再 `bash -lc "python3 /tmp/x.py"`**。`sed -i` 只对纯 ASCII 简单替换可靠。
+- PowerShell 调 WSL 时 `$`、反引号、`|`、中文、嵌套引号都会被 pwsh 抢先解析 → **复杂脚本一律用 write 工具落盘再执行**（`wsl.exe -d Ubuntu-24.04 -- python3 /path/x.py`），或直接用 `read`/`grep` 工具走 UNC 路径。`head`/`tail`/`sed` 在 pwsh 里不是 cmdlet，必须包在 `bash -c` 内。
 - psql 脚本里不要写 `NOTICE xxx` 伪语句（会报语法错），用 `SELECT 'marker' AS m;` 或 `DO $$ ... RAISE NOTICE ... $$`。
+- **无 pip 时 Python 生态基本不可用**：装不了 `openapi_spec_validator` 等库，只能走 `npx` 的 Node 工具（`@redocly/cli`、`@apidevtools/swagger-cli`）。阶段 5 的 Java 工具链不受影响，但若要用 Python 做数据校验，需先解决 pip。
+- **`npx --yes` 首次运行会拉包**，`@redocly/cli` 约 30 秒；CI 里应预装或缓存，不要每次现拉。
+- 生成器类脚本的价值在 `--check` 模式：它让「产物与源数据是否一致」变成一条布尔判断，而不是靠人读四份文档比对。

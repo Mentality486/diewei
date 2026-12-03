@@ -79,13 +79,28 @@
 
 ---
 
-## 阶段 4（API）— 未开始
+## 阶段 4（API）— 已完成，待用户审核
 
-- [ ] API_SPEC.md（30 类接口逐条定义）
-- [ ] OPENAPI.yaml（**必须被工具解析无 error**，不是"看起来像 YAML"）
-- [ ] ERROR_CODES.md（1xxx~20xx 逐条落表）
-- [ ] API_EXAMPLES.md（字段与 854 列一一对应）
-- [ ] STAGE4_ACCEPTANCE_REPORT.md
+- [x] `API_SPEC.md`（30 类接口逐条 14 项，5588 行）
+- [x] `OPENAPI.yaml`（**redocly 严格规则集 0 error 0 warning** + swagger-cli 独立验证 valid，15809 行）
+- [x] `ERROR_CODES.md`（111 个业务码 / 11 区段 / 三类豁免，398 行）
+- [x] `API_EXAMPLES.md`（155 个接口的 curl 与响应，3960 行）
+- [x] `STAGE4_ACCEPTANCE_REPORT.md`（444 行，AC-P4-01~10 自查）
+- [x] **单一事实源 + 生成器**：`tools/api/` 三份源数据（4211 行）→ 一次渲染四份产物，`--check` 可机械判定漂移
+- [x] **错误码双向校验**：接口声明的码必须已定义、定义的码必须被登记；跨文档核对名字不匹配 0 处
+- [x] **84 个写接口幂等语义逐条声明**（4 个 `Idempotency-Key` 必填）
+- [x] **28 个分页接口参数齐全**（用户端游标 10 / 后台服务端 18）
+- [ ] **用户确认阶段 4** ← 唯一门禁
+
+### 阶段 4 遗留待决
+
+- [ ] WebSocket 推送设计（V1 轮询 + App 本地通知，服务端推留阶段 8）
+- [ ] 管理员 TOTP 流程（`2004`/`2005` 已定义，绑定/解绑/备用码留阶段 6）
+- [ ] SSE 续传窗口（Redis 1 小时，超时后如何恢复未定义）
+- [ ] 分页上限 100 的压测（未在 3 亿量级验证深分页）
+- [ ] `/subscription/change` 支付流程（V1 只记意向）
+- [ ] 客户端 SDK 生成（Dart/TS，留阶段 5）
+- [ ] `API_EXAMPLES.md` 的构造值替换为真实响应（阶段 6）
 
 ---
 
