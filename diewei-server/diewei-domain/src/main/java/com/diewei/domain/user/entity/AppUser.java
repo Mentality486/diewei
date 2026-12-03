@@ -47,6 +47,15 @@ public class AppUser {
     /** ACTIVE / LOCKED / DISABLED / PENDING_DELETION。 */
     private String status;
 
+    /**
+     * 邮箱是否已验证（{@code V7__auth_slice_support.sql}，D-056）。
+     *
+     * <p>独立于 {@code status}：验证是「事实」，状态是「策略」。两者合一会出现
+     * 「PENDING 到底是在等验证还是在等审核」的歧义，而 LOCKED/DISABLED/PENDING_DELETION
+     * 三者都表示不能登录，语义会被污染。
+     */
+    private Boolean emailVerified;
+
     /** 连续登录失败次数，达 5 次锁定 15 分钟（FR-AUTH-12）。 */
     private Integer failedLoginCount;
 
@@ -70,8 +79,20 @@ public class AppUser {
         return "ACTIVE".equals(status);
     }
 
-    /** 邮箱是否已通过验证——V1 用 status 表达：注册即 PENDING，验证后 ACTIVE（见 VerifyEmail 用例）。 */
-    public boolean isEmailVerified() {
-        return "ACTIVE".equals(status);
+    /**
+     * 邮箱是否已通过验证。
+     *
+     * <p>注意它<b>不再</b>等价于 {@code status == ACTIVE}：V7 之前用 status 表达验证状态，
+     * 导致「注册即 ACTIVE 但邮箱没验证」时 1105 永不触发（阶段 5 发现的三方冲突）。
+     * 现在两者独立：{@code status} 管能不能登录，{@code emailVerified} 管要不要先验证。
+     *
+     * <p><b>方法名刻意不叫 {@code isEmailVerified()}</b>：Lombok 已为字段生成
+     * {@code Boolean getEmailVerified()}，再叠一个返回 {@code boolean} 的
+     * {@code isEmailVerified()} 会让 MyBatis 报
+     * 「Illegal overloaded getter method with ambiguous type for property 'emailVerified'」
+     * 并直接拒绝对该实体的所有映射——不是警告，是每次插入都 500。
+     */
+    public boolean hasVerifiedEmail() {
+        return Boolean.TRUE.equals(emailVerified);
     }
 }
