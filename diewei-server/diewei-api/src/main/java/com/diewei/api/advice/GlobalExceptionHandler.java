@@ -44,15 +44,21 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    /** 业务异常。 */
+    /**
+     * 业务异常。
+     *
+     * <p>{@link BizException#payload()} 会原样放进响应体 {@code data}：
+     * 有些错误码必须带结构化附加信息（如 {@code 1103} 的 {@code lockedUntil}），
+     * 塞进 {@code message} 会让客户端只能正则抠字符串。
+     */
     @ExceptionHandler(BizException.class)
-    public ResponseEntity<ApiResponse<Void>> handleBiz(BizException e) {
+    public ResponseEntity<ApiResponse<Object>> handleBiz(BizException e) {
         // 业务异常是预期路径（如"额度不足"），用 warn 且不打堆栈，否则日志被淹没
         if (isServerSide(e.errorCode())) {
             log.warn("业务异常 code={} msg={} requestId={}",
                     e.errorCode().code(), e.displayMessage(), RequestIdHolder.current());
         }
-        return build(e.errorCode(), e.displayMessage(), null);
+        return build(e.errorCode(), e.displayMessage(), e.payload());
     }
 
     /** 参数校验失败（@RequestBody + @Valid）。 */
