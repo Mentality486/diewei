@@ -279,6 +279,54 @@
 - 影响：`docs/02-architecture/ARCHITECTURE_REVIEW.md §5` 与 `docs/TODO.md` 同步登记。
 - 状态：生效
 
+## D-035 逻辑表名 `user` 保留，物理表名改 `app_user`
+- 日期：阶段 3
+- 类型：数据库设计
+- 决策：全部文档（PRD、故事、流程、页面清单、架构图）继续使用逻辑名 `user`；**物理表名一律 `app_user`**，外键写作 `REFERENCES app_user (id)`。
+- 理由：`user` 是 SQL 标准保留字，实测 `CREATE TABLE user (id BIGINT)` 报 `syntax error at or near "user"`（63 张表名批量探针：62 成功、1 失败）。若改用加引号的 `"user"`，此后所有手写 SQL、所有 MyBatis 映射、所有 `psql` 手工排查都必须带双引号，是长期维护负担。
+- 影响：`V1__extensions_and_identity.sql` 建 `app_user`；`DATA_DICTIONARY.md` §0.1 与 `ER_DIAGRAM.md` §0 显式声明映射；阶段 5 起实体类 `AppUser` + `@TableName("app_user")`。其余 62 张表经实测可直接裸用（含 `role`、`permission`、`message`、`conversation`）。
+- 状态：生效
+
+## D-036 记忆向量内嵌 `agent_memory.embedding`，知识库向量独立建表
+- 日期：阶段 3
+- 类型：数据库设计
+- 决策：`agent_memory` 直接带 `embedding halfvec(1536)` 列并建 HNSW；知识库用独立表 `knowledge_embedding`（带 `chunk_id` + `embedding`）也建 HNSW。**不**为记忆单独建 `memory_embedding` 表。
+- 理由：①PRD §6 的 63 表清单里没有 `memory_embedding`，加表会破坏「63 表」口径；②记忆规模（单用户数百条、平台首年约 2000 万行）与知识库 chunk（文档切片，量级更大且生命周期随文档独立）差异明显，知识库需要「先切块、后异步嵌入」的中间态，记忆则是「提取即有内容、嵌入可延迟」，两者生命周期不同，硬塞一张表会让「未嵌入」状态与「未提取」状态混淆。
+- 影响：删除记忆必须同步清 `memory_version`/`memory_source`/`memory_conflict`/`memory_confirmation`/`memory_retrieval_log`；删除文档必须级联 `knowledge_chunk` → `knowledge_embedding`（实测断言 28 通过）。记忆的 `embedding` 允许 NULL（外部 HTTP 抖动不能导致记忆丢失），知识库 `embedding` NOT NULL。
+- 状态：生效
+
+## D-037 `hnsw.iterative_scan='relaxed_order'` + `hnsw.ef_search=64` 数据库级固化
+- 日期：阶段 3
+- 类型：数据库设计 / 性能
+- 决策：在数据库级别设置 `ALTER DATABASE diewei SET hnsw.iterative_scan='relaxed_order'` 与 `hnsw.ef_search=64`，而不是在每个查询里 `SET LOCAL`。
+- 理由：实测构造 100100 行（大租户 100000 + 小租户 100），小租户 `LIMIT 6` 检索在默认 `iterative_scan=off` 下，`ef_search` 取 **10/40/100/200 全部只召回 1 条**；改为 `relaxed_order` 或 `strict_order` 后 4 档 `ef_search` **全部召回 6 条**。根因是 HNSW 先取候选再过滤，小租户在候选集里几乎不出现，加大 `ef_search` 无效。这条在真实业务里的现象是「新用户上传知识库成功，但 Agent 完全不用它」，且小数据量环境复现不出来。
+- 影响：选 `relaxed_order` 而非 `strict_order`，因为后者会为严格排序付出额外开销而业务只需「召回够、顺序大致对」。`MIGRATION_PLAN.md` §7 与 `VECTOR_DESIGN.md` §6.4 已记录；阶段 7 必须加 E2E 用例「小租户知识库召回」。
+- 状态：生效
+
+## D-038 `updated_at` 触发器统一用 `clock_timestamp()`
+- 日期：阶段 3
+- 类型：数据库设计
+- 决策：`diewei_set_updated_at()` 内使用 `clock_timestamp()`，**禁止** `now()`/`CURRENT_TIMESTAMP`。
+- 理由：`now()` 返回**事务开始时间**，同一事务内连续两次 UPDATE 得到相同时间戳，导致「改了但 updated_at 没变」。该 bug 由行为断言 24 实测 FAIL 发现（单测若用两个独立事务永远测不出来）。
+- 影响：58 张表共用该函数（`V5` 批量挂载）。若后续改用应用层维护 `updated_at`，必须同步撤掉触发器，避免双重来源。
+- 状态：生效
+
+## D-039 分区策略：消息与额度按 HASH(tenant_id)，用量与审计按 RANGE(created_at)
+- 日期：阶段 3
+- 类型：数据库设计
+- 决策：`message`、`quota_transaction` 用 `HASH (tenant_id)` 16 分区；`model_usage`、`audit_log` 用 `RANGE (created_at)` 按月（预建 14 个月 + `default` 兜底）。
+- 理由：消息与额度流水的访问模式**永远带 `conversation_id` / `account_id`，不按时间裁剪**；按月分反而让单会话消息散落多表，且「删一个用户的数据」要扫全部时间分区。反之用量与审计是**按时间统计与归档**的（月报、账单、合规留存），时间分区天然支持按月 `DETACH` 归档。`default` 兜底保证「漏建新分区也不丢数据」，是「宁可慢不可挂」的选择。
+- 影响：分区表主键必须含分区键 → `(id, tenant_id)` / `(id, created_at)`；索引随分区继承，`indexes` 计数 521 含大量副本，**设计面非约束索引只有 133 个**。运维需每月补建分区（`MIGRATION_PLAN.md` §7，MG-L01 登记为已知限制）。
+- 状态：生效
+
+## D-040 初始化数据的价格与额度为占位值，标记 PENDING_CONFIRM
+- 日期：阶段 3
+- 类型：流程 / 商务
+- 决策：`V6__initial_data.sql` 里的模型价格、FREE/Pro 套餐额度与资费属于**占位默认值**，文件头显式标注 `PENDING_CONFIRM`，禁止对外当作既定商业策略。
+- 理由：仓库现有文档只规定「额度/价格配置化、Pro ≠ 无限 Token」，**从未给出具体数字**。按 AGENTS 铁律 10，不确定的必须标注而不是编造。
+- 影响：阶段 6 计费模块若直接跑，算出的账单无商业意义；必须在计费验收前由用户给出真实数值。`STAGE3_ACCEPTANCE_REPORT.md` §9.2 ② 与 `docs/TODO.md` 同步登记。
+- 状态：生效（待用户确认数值后更新为「已定稿」）
+
 ---
 
 ## 变更记录

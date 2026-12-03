@@ -40,35 +40,48 @@
 - [x] 一致性校验：FR 分组 19/19、冲突 14/14、TBD 6/6、PRD 表 63/63、表格列数 0 不一致
 - [x] 阶段 2 验收报告 `docs/02-architecture/STAGE2_ACCEPTANCE_REPORT.md`
 - [x] git 提交阶段 2 基线（`dd065ed`）
-- [ ] **用户确认阶段 2** ← 唯一门禁
+- [x] **用户确认阶段 2**（m00552「确认」）
 
-### 阶段 2 遗留待决（D-034，不编造）
+### 阶段 2 遗留待决（D-034）的当前状态
 
-- [ ] ①`agent_draft` 存储介质：独立表 or Redis(TTL 24h) — 阶段 3 定
-- [ ] ②`quota_transaction` / `audit_log` 注销后处理：脱敏保留 or 删除 — **需用户确认口径**
-- [ ] ③记忆提取触发策略：每条消息 or 阈值触发 — 阶段 6 定默认值
-- [ ] ④平台模型清单与初始额度数值 — **需用户输入**
-- [ ] ⑤向量维度与是否用 `halfvec` — 阶段 3（TBD-05）
+- [x] ①`agent_draft` 存储介质 → **阶段 3 决定不落库**：草稿只在 App 本地（`user_setting.extra` 不含草稿），服务端不建表。理由：草稿是随输入实时变化的高频小数据，落库成本远高于收益，且跨设备恢复价值低。
+- [ ] ②`quota_transaction` / `audit_log` 注销后处理：脱敏保留 or 删除 — **需用户确认口径**（阶段 3 建议脱敏保留 3 年）
+- [ ] ③记忆提取触发策略：每条消息 or 阈值触发 — 阶段 6 定默认值（建议每条）
+- [ ] ④平台模型清单与初始额度数值 — **需用户输入**（阶段 3 已用占位值 `PENDING_CONFIRM`，见 D-040）
+- [x] ⑤向量维度与是否用 `halfvec` → **已关闭**：1536 维 + `halfvec` + HNSW（TBD-05 关闭，D-036/D-037）
 - [ ] ⑥ASR/TTS 供应商 — TBD-02
 
 ---
 
-## 阶段 3（数据库）
+## 阶段 3（数据库）— 已完成，待用户确认
 
-- [ ] ER 图（Mermaid）
-- [ ] 数据字典（全表字段/类型/约束/索引）
-- [ ] DDL 脚本 + Flyway 迁移
-- [ ] 初始化数据（角色、权限、模型、配置、计费规则）
-- [ ] 空库执行验证（**需先装 psql 或用 docker exec psql**）
+- [x] ER_DIAGRAM.md（11 张 Mermaid ER 图，脚本生成 + jsdom 真渲染 11/11）1501 行
+- [x] DATA_DICTIONARY.md（63 表 / 847 列全量，含类型、可空、默认值、列注释）1435 行
+- [x] DDL 脚本 + Flyway 迁移：`V1`~`V5` 共 5 份 2219 行，63 表（含 4 张分区表）
+- [x] INDEXES_AND_CONSTRAINTS.md（PK 63 / FK 134 / CHECK 106 / 索引 133，含完整 `indexdef`）1255 行
+- [x] 初始化数据 `V6__initial_data.sql`（6 角色 / 21 权限 / 68 映射 / 3 Provider / 5 模型 / 18 能力 / 2 套餐 / 11 计费 / 4 积分 / 30 配置）370 行
+- [x] VECTOR_DESIGN.md（halfvec 体积实测、10 万行召回退化、HNSW 参数、容量推算）447 行
+- [x] MIGRATION_PLAN.md（迁移清单 / 生产规程 / 回滚 / 换维度 / 运维）211 行
+- [x] **空库执行验证**：V1–V6 一次通过，**4.0 秒**，末尾 `ALL MIGRATIONS APPLIED OK`
+- [x] **28 项行为断言**：28/28 PASS（含分区路由、幂等、软删兜底、级联、跨租户）
+- [x] 阶段 3 验收报告 `docs/03-database/STAGE3_ACCEPTANCE_REPORT.md`
+- [x] DECISION_LOG 追加 D-035~D-040
+- [ ] **用户确认阶段 3** ← 唯一门禁
+
+### 阶段 3 遗留待决
+
+- [ ] 向量维度是否锁 1536 — **需用户拍板**（建议锁，改维度需重建全部向量）
+- [ ] 初始化数据的价格与额度数值 — **需用户输入**（当前为占位值，D-040）
 
 ---
 
-## 阶段 4（API）
+## 阶段 4（API）— 未开始
 
-- [ ] API_SPEC.md（30 类接口）
-- [ ] OPENAPI.yaml（可被 Swagger Editor 解析）
-- [ ] ERROR_CODES.md
-- [ ] API_EXAMPLES.md
+- [ ] API_SPEC.md（30 类接口逐条定义）
+- [ ] OPENAPI.yaml（**必须被工具解析无 error**，不是"看起来像 YAML"）
+- [ ] ERROR_CODES.md（1xxx~20xx 逐条落表）
+- [ ] API_EXAMPLES.md（字段与 847 列一一对应）
+- [ ] STAGE4_ACCEPTANCE_REPORT.md
 
 ---
 
@@ -86,7 +99,8 @@
 
 - [!] 安装 Flutter SDK — 阻塞阶段 5 的 App 构建与 analyze（R-ENV-01）
 - [!] 安装 pnpm（`corepack enable pnpm`）— 阻塞阶段 5 后台构建（R-ENV-03）
-- [!] 安装 postgresql-client（psql）或改用 `docker exec` — 阻塞阶段 3 的 DDL 验证（R-ENV-03）
+- [x] ~~安装 psql / 用 docker exec~~ → **已解决**：改用 Docker Desktop 起 `pgvector/pgvector:pg16` 容器（`diewei-pg-verify`，端口 55432）执行全部 DDL 与断言，宿主无需装 psql
+- [x] ~~pgvector 扩展可用性~~ → **已实测**：0.8.7，`halfvec` + HNSW 全支持
 - [ ] 安装 redis-cli（可选，仅排障用）
 - [ ] 确认可用的模型 Provider Key（至少 1 家真实 Key 供端到端验证）
 - [ ] 确认 ASR/TTS 供应商（TBD-02）
@@ -96,9 +110,11 @@
 
 ## 产品侧待用户决策
 
-- [ ] 免费额度具体数值（注册赠多少 Token / 每日上限）
-- [ ] Pro 订阅价格与权益边界
-- [ ] 模型清单：V1 首发接入哪几家、哪几个模型
+- [ ] 免费额度具体数值（注册赠多少 Token / 每日上限）— 阶段 3 已用占位值 200000/月
+- [ ] Pro 订阅价格与权益边界 — 阶段 3 已用占位值 39 元/月、5M tokens
+- [ ] 模型清单：V1 首发接入哪几家、哪几个模型 — 阶段 3 已用占位 5 个（deepseek-chat / deepseek-reasoner / gpt-4o-mini / text-embedding-3-small / claude-sonnet-4）
+- [ ] 注销后 `quota_transaction` / `audit_log` 保留口径（脱敏保留 or 删除）
+- [ ] 向量维度锁 1536 是否接受
 - [ ] 记忆待确认阈值是否采用 0.75
 - [ ] 媒体保留期默认天数
 - [ ] 是否需要第一阶段就做数据导出（AC-AUTH-16 工作量不小）

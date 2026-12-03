@@ -436,7 +436,7 @@ DIEWEI（迭未）是一个面向个人消费者的 AI Agent SaaS 平台：每�
 | TBD-02 | ASR/TTS 供应商选型（国内可用性、时长限制、并发） | 未选型 | 阶段 6 第八批，需用户确认预算 |
 | TBD-03 | FCM / APNs 推送 | 无凭据 | V1.1，需用户提供账号 |
 | TBD-04 | 支付渠道（微信/支付宝/Stripe） | 未接入 | V1.1，需商户资质 |
-| TBD-05 | Embedding 模型维度与 pgvector 索引参数（HNSW vs IVFFlat） | 未压测 | 阶段 3/6 |
+| TBD-05 | Embedding 模型维度与 pgvector 索引参数（HNSW vs IVFFlat） | **已关闭**（阶段 3 实测）：pgvector 0.8.7，维度锁 1536，`halfvec(1536)` + HNSW `m=16, ef_construction=64`；**未选 IVFFlat**（需预聚类、对增量写入不友好）。索引参数已落 `V4`，依据见 `docs/03-database/VECTOR_DESIGN.md`；**剩余未验证项**：真实 Embedding 模型下的检索质量（阶段 7） | 阶段 3 完成；质量验阶段 7 |
 | TBD-06 | 邮件发送通道（SMTP/第三方） | 未选型 | 阶段 5，需用户提供 SMTP 或允许使用开发期 MailHog |
 
 ---

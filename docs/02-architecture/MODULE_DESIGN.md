@@ -86,7 +86,7 @@ public enum ErrorCode {
 }
 ```
 
-**强制**：错误码与 [../04-api/ERROR_CODES.md](../04-api/ERROR_CODES.md) 一一对应；新增错误码必须同时更新该文档（AGENTS 铁律 8）。
+**强制**：错误码与 `docs/04-api/ERROR_CODES.md`（阶段 4 产出，当前尚未创建）一一对应；新增错误码必须同时更新该文档（AGENTS 铁律 8）。
 
 ---
 

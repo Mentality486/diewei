@@ -153,10 +153,10 @@ diewei/
 
 ## 10. 当前状态速查
 
-- 当前阶段：**阶段 2 完成，等待用户确认**
-- 已完成：`docs/01-product/` 9 份文档、`docs/02-architecture/` 9 份文档、根目录 5 份治理文档
-- 未开始：阶段 3 数据库设计
+- 当前阶段：**阶段 3 完成，等待用户确认**
+- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份、`database/migrations/` 6 份、根目录 5 份治理文档
+- 未开始：阶段 4 API 设计
 - 阻塞项：无（用户确认是唯一门禁）
-- 环境缺口：Flutter、pnpm、psql、redis-cli 未安装（阶段 3/5 前解决）
+- 环境缺口：Flutter、pnpm、redis-cli 未安装（阶段 5 前解决）；psql 已由 Docker 容器替代
 
 详见 `docs/PROJECT_PROGRESS.md`。

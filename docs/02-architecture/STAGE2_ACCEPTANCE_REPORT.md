@@ -108,10 +108,10 @@
 | V-10 | TBD-01~06 覆盖 | 逐个检查 | **6/6**，无遗漏（修正前缺 TBD-03/TBD-04，已补） |
 | V-11 | **PRD 表清单 63 张是否都被架构引用** | 63 个表名逐一检查 | 修正前 **53/63**，缺 10 张（`billing_rule`、`credit_rule`、`subscription_plan`、`knowledge_space`、`role_permission`、`user_role`、`reminder`、`reminder_execution_log`、`system_config_history`、`channel_capability`）；**补 `ARCHITECTURE §14` 表级归属索引后 63/63** |
 | V-12 | 表归属张数自洽 | 10+5+6+8+4+6+6+3+7+8 | **= 63**，与 PRD §6 逐条对齐 |
-| V-13 | Markdown 表格列数一致性 | 脚本解析 206 张表的 `|` 计数 | 修正 `docs/PROJECT_PROGRESS.md:41` 后 **0 个不一致** |
-| V-14 | 表格行合并检测 | 逐行检查 `||` | 修正 `docs/01-product/MVP_SCOPE.md` 后 **0 个** |
+| V-13 | Markdown 表格列数一致性 | 脚本解析 206 张表的 `\|` 计数 | 修正 `docs/PROJECT_PROGRESS.md:41` 后 **0 个不一致** |
+| V-14 | 表格行合并检测 | 逐行检查 `\|\|` | 修正 `docs/01-product/MVP_SCOPE.md` 后 **0 个** |
 | V-15 | 代码围栏闭合 | 逐文件检查 | **全部闭合**，无未闭合 |
-| V-16 | AD 决策条数 | 统计 `| AD-` 行 | ARCHITECTURE **10 行**（AD-01~AD-10）+ REVIEW **15 行**（AD-01~AD-15 清单）= 一致（REVIEW 含 AD-11~AD-15 的补充项） |
+| V-16 | AD 决策条数 | 统计 `\| AD-` 行 | ARCHITECTURE **10 行**（AD-01~AD-10）+ REVIEW **15 行**（AD-01~AD-15 清单）= 一致（REVIEW 含 AD-11~AD-15 的补充项） |
 | V-17 | ArchUnit 规则编号 | 抽取 `R-0x` / `AR-0x` | R-01~R-08、AR-01~AR-08，**各 8 条** |
 | V-18 | 不变量编号 | 抽取 `CB-0x` / `I-x` / `SQ-0x` | CB-01~CB-07、I-1~I-5、SQ-01~SQ-07 |
 | V-19 | 已知缺口编号 | 抽取 `NF-0x` / `L-0x` | NF-01~NF-08、L-01~L-06 |
