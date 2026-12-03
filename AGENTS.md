@@ -1,0 +1,162 @@
+# AGENTS.md — DIEWEI 迭未 · 研发协作约定
+
+> 本文件是本仓库的**最高约定**。任何 Agent（人或 AI）在修改本仓库前必须完整阅读本文件、`docs/PROJECT_PROGRESS.md`、`docs/DECISION_LOG.md`、`docs/TODO.md`、`docs/RISK_REGISTER.md`。
+> 每次对话开始的第一件事：读上述五份文件 + 当前阶段目录下的文档，**不得从零开始**。
+
+---
+
+## 1. 项目身份
+
+| 项 | 值 |
+| --- | --- |
+| 中文名 | 迭未 |
+| 英文名 | DIEWEI |
+| Slogan | 让智能，持续进化。 |
+| 一句话定义 | 个人 AI Agent SaaS 平台：每个用户拥有一个有独立身份、人格、行为规则、长期记忆、用户认知、专属知识库与成长档案的 Agent，随长期交互持续进化。 |
+| 核心不是 | 聊天机器人；大模型 API 转发工具；Prompt 套壳；模型聚合器 |
+
+**品牌红线**：不做娱乐化人格、不做多 Agent 角色扮演平台、不做游戏化拟人（不引入等级/亲密度/虚拟形象/恋爱设定）；文案不卖焦虑、不使用"最强大脑""碾压 GPT"之类对比夸张。
+
+---
+
+## 2. 技术栈（不得擅自替换）
+
+| 层 | 选型 |
+| --- | --- |
+| 后端 | Java 21 + Spring Boot 3.x + Spring Security + Spring Validation + MyBatis Plus + Maven |
+| 主库 | PostgreSQL 16 + pgvector |
+| 缓存/队列 | Redis（Redis Stream 作异步队列） |
+| 对象存储 | S3 兼容（MinIO 开发态） |
+| App | Flutter / Dart（Android 优先，iOS 同一套代码） |
+| 管理后台 | Vue 3 + TypeScript + Vite + Pinia + Vue Router + Axios + Element Plus |
+| 部署 | Ubuntu 24.04 + Docker + Docker Compose + Nginx + HTTPS |
+| 架构形态 | Modular Monolith（第一阶段不拆微服务） |
+
+工程标识：后端 `diewei-server`、App `diewei-app`、后台 `diewei-admin-web`；Java 根包 `com.diewei`；库名 `diewei`；API 前缀 `/api/v1`。
+
+**注意 C10**：选用 Java 21（环境已具备 JDK 21），不得退回到 Java 17 语法。
+
+---
+
+## 3. 目录结构约定
+
+```
+diewei/
+├── AGENTS.md                  # 本文件，最高约定
+├── README.md                  # 项目说明与本地启动
+├── docs/
+│   ├── PROJECT_PROGRESS.md    # 进度真相源（每轮必须更新）
+│   ├── DECISION_LOG.md        # 所有决策与变更，只追加
+│   ├── TODO.md                # 待办与阻塞
+│   ├── RISK_REGISTER.md       # 风险索引（明细在 01-product）
+│   ├── 01-product/            # 阶段 1：PRD、故事、流程、页面清单、MVP、验收、风险
+│   ├── 02-architecture/       # 阶段 2：架构、模块、时序、部署、技术选型
+│   ├── 03-database/           # 阶段 3：ER、数据字典、DDL、迁移、初始化数据
+│   ├── 04-api/                # 阶段 4：API_SPEC / OPENAPI.yaml / ERROR_CODES / API_EXAMPLES
+│   ├── 05-engineering/        # 阶段 5：工程规范、目录说明、构建报告
+│   ├── 07-testing/            # 阶段 7：测试计划、用例、报告、E2E 证据
+│   └── 08-deployment/         # 阶段 8：部署、运维、备份恢复、交付
+├── database/migrations/       # Flyway 迁移脚本（阶段 3 起）
+├── diewei-server/             # 后端（阶段 5 起）
+├── diewei-app/                # Flutter App（阶段 5 起）
+├── diewei-admin-web/          # 管理后台（阶段 5 起）
+└── docker/                    # compose、nginx、env 模板
+```
+
+---
+
+## 4. 研发阶段与关卡（禁止跳阶段）
+
+| 阶段 | 内容 | 出口条件 |
+| --- | --- | --- |
+| 1 | 需求分析 + 正式 PRD | docs/01-product 齐备 + 用户确认 |
+| 2 | 系统架构设计 | Mermaid 图 + 选型理由 + 用户确认 |
+| 3 | 数据库设计 | 空库一次性执行成功 |
+| 4 | API 设计 | OpenAPI 可解析无 error |
+| 5 | 工程结构落地 | mvn 编译通过 / flutter analyze 无 error / pnpm build 通过 / compose 起得来 |
+| 6 | 模块开发（11 批） | 每批 DoD 通过 |
+| 7 | 集成测试 + 业务闭环 | E2E-01~E2E-13 全绿 |
+| 8 | 部署上线 + 交付验收 | 生产构建 + 备份恢复演练 |
+
+**未获用户书面确认，不得进入下一阶段。**
+
+---
+
+## 5. 质量禁令（违反即视为未完成）
+
+1. 不建空目录 / 空类 / 空文件冒充完成。
+2. 不用假数据冒充真实数据（前端可以空态，不可以假态）。
+3. 不用 Mock 冒充真实模型调用（测试桩必须在测试代码内，且标记 `@TestConfiguration`）。
+4. 不构建就声称完成。
+5. 不测试就声称通过。
+6. 不硬编码任何 API Key、密码、密钥（一律环境变量或加密表）。
+7. 不跳过权限校验；不信任前端传入的 `tenant_id` / `user_id` / 角色。
+8. 不忽略异常、不吞异常、不做无退避的无限重试。
+9. 不未经确认修改产品边界（见 DECISION_LOG）。
+10. 不确定的第三方能力必须标注"待验证 + 待验证项编号"，**禁止编造**。
+
+---
+
+## 6. 编码约定
+
+### 后端
+- 分层：`controller` → `application`（服务编排）→ `domain`（实体/领域服务）→ `infrastructure`（Mapper/外部适配器）。
+- DTO 与 Entity 严格分离；Entity 不出 controller 层。请求 DTO 使用 `@Valid` + 字段级校验注解。
+- 统一响应体 `ApiResponse<T>`；统一异常处理 `@RestControllerAdvice`；业务异常用错误码枚举，禁止裸 `RuntimeException`。
+- 所有对外接口须带 `request_id`（MDC），并贯穿日志、`model_usage`、`audit_log`。
+- 租户过滤一律来自 `SecurityContext`，禁止从参数取。
+- SQL 一律参数化（MyBatis `#{}`），禁止字符串拼接。
+- 时间统一 UTC，落库 `timestamptz`。
+- 迁移只用 Flyway，禁止手改线上表。
+
+### Flutter
+- 分层：`app`（初始化/路由/主题）→ `core`（网络/存储/错误/工具）→ `domain`（模型/仓库接口）→ `data`（仓库实现/远程/本地）→ `features/<模块>/{view,widget,controller}`。
+- 每个页面必须实现 6 态：加载、空、错误、无网络、无权限、正常。
+- 文本不可硬编码在 widget 内，走集中文案表。
+- 流式消息使用增量追加，不做整条重绘。
+
+### 管理后台
+- 权限码驱动：路由守卫 + 按钮级 `v-permission`。
+- 任何页面不得渲染聊天正文、记忆正文、文档正文；密钥只展示后 4 位。
+- 表单校验与后端一致；危险操作二次确认并必填原因。
+
+---
+
+## 7. 提交约定
+
+- 分支：`main` 为稳定；开发走 `feat/<模块>`、`fix/<问题>`。
+- 提交信息：`<type>(<scope>): <说明>`，type ∈ feat/fix/docs/refactor/test/chore/build。
+- 一次提交只做一件事；文档变更单独提交，便于追溯。
+- 提交前必须：后端 `mvn -q -DskipTests package` 通过；前端 `pnpm build` 通过；Flutter `flutter analyze` 无 error（该项在环境具备后强制）。
+
+---
+
+## 8. 文档纪律
+
+- **代码可以改，文档必须同步改**。接口变更必须同 PR 更新 `docs/04-api/`。
+- `docs/PROJECT_PROGRESS.md` 是进度唯一真相源，每轮结束必须更新（做了什么 / 没做什么 / 下一步）。
+- `docs/DECISION_LOG.md` 只追加，不删除；已推翻的决策标记"已废弃"，写明被哪条取代。
+- 所有"待验证第三方能力"集中登记在 PRD §10（TBD-01~TBD-06），验证完成后回写结论。
+
+---
+
+## 9. 安全红线（不可协商）
+
+1. Agent 默认**无**工具执行权限：无 Shell、无 Python、无 SSH、无 Docker Socket、无主机文件系统、无未授权 MCP。模型只能"提出"调用请求，执行权归后端。
+2. 租户数据严格隔离；跨租户访问一律 404（不泄露存在性）。
+3. 管理后台 RBAC 到按钮级；管理员默认不可读用户私人聊天内容；break-glass 推迟 V1.1。
+4. 用户可导出数据、可申请删除；三种删除粒度（单条记忆 / 一段聊天 / 全账号）必须各自级联到摘要、向量、媒体、缓存。
+5. 媒体有生命周期，超期清理必须留审计。
+6. 敏感操作全部进 `audit_log`（登录、封禁、额度调整、配置变更、模型启停、角色变更、导出）。
+
+---
+
+## 10. 当前状态速查
+
+- 当前阶段：**阶段 1 完成，等待用户确认**
+- 已完成：`docs/01-product/` 8 份文档 + 根目录 5 份治理文档
+- 未开始：阶段 2 架构设计
+- 阻塞项：无（用户确认是唯一门禁）
+- 环境缺口：Flutter、pnpm、psql、redis-cli 未安装（阶段 3/5 前解决）
+
+详见 `docs/PROJECT_PROGRESS.md`。

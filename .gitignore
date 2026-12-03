@@ -1,0 +1,10 @@
+node_modules/
+target/
+build/
+.dart_tool/
+.env
+dist/
+*.log
+.idea/
+.vscode/
+*.iml
