@@ -38,6 +38,7 @@
 | `docs/01-product/MVP_SCOPE.md` | 136 行 | 必须做 / 允许降级 10 项 / 明确不做 13 项 / 11 批判据 / M1–M8 / 成功判据 |
 | `docs/01-product/ACCEPTANCE_CRITERIA.md` | 306 行 | 通用规则 G-01~G-07、阶段关卡、**126 条 AC**（AUTH 16 / AGENT 10 / CONV 11 / MEM 15 / CTX 6 / MODEL 10 / KB 8 / MM 8 / BILL 10 / ADM 10 / ENG 13 / SEC 9）、E2E-01~13、阶段 1 自身验收、§16 需求覆盖映射 |
 | `docs/01-product/RISK_REGISTER.md` | 115 行 | **35 条风险**（P0 9 / P1 19 / P2 7），含概率/影响/应对/负责人/触发信号 |
+| `docs/01-product/STAGE1_ACCEPTANCE_REPORT.md` | 阶段 1 验收报告：15 项任务核对、16 份文件清单、23 项真实验证、判定结论 |
 | `AGENTS.md` | 8.6 KB | 最高约定：身份、技术栈、目录、阶段关卡、10 条质量禁令、编码约定、提交约定、文档纪律、6 条安全红线 |
 | `README.md` | 4.6 KB | 项目说明、当前状态、能力清单、文档索引、本地开发命令 |
 | `docs/DECISION_LOG.md` | 6 KB | D-001~D-018，含理由与影响 |
@@ -65,7 +66,9 @@
 | 属主修复 | `wsl.exe -d Ubuntu-24.04 -u root -- chown -R wangchong:wangchong /home/wangchong/projects/diewei` | 输出 CHOWN_OK |
 | 工具链探测 | `java -version` / `mvn -v` / `node -v` / `docker compose version` | JDK 21.0.13.1、Maven 3.9.9、Node v22.22.0、Compose v5.7.0 均可用 |
 | 缺失项探测 | `which flutter` / `which pnpm` / `which psql` / `which redis-cli` | 四项均缺失，已登记 R-ENV-01/03 |
-| 文件落盘核对 | `Get-ChildItem -Recurse -File` | 9 个文件，总计约 145 KB，无 0 字节文件 |
+| 文件落盘核对 | `Get-ChildItem -Recurse -File` | 16 个文件，总计约 200 KB，无 0 字节文件 |
+| 文档自洽核对 | `grep`/`wc` 统计 FR/冲突/页面/故事/AC/风险 | 127 FR、14 冲突、55/39 页面、80 故事、13 流程、126 AC、13 E2E、35 风险，均与正文一致 |
+| git 基线 | `git log --oneline` | `a6fbbc3`（产品文档）、`f7f6d37`（治理文档+验收报告），工作区干净 |
 
 ---
 

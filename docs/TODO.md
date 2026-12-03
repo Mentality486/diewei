@@ -19,7 +19,8 @@
 - [x] 验收标准（ACCEPTANCE_CRITERIA.md）
 - [x] 风险清单（RISK_REGISTER.md）
 - [x] 根目录治理文档（AGENTS.md / README.md / PROGRESS / DECISION_LOG / TODO）
-- [ ] git 仓库初始化并提交阶段 1 基线
+- [x] git 仓库初始化并提交阶段 1 基线（`a6fbbc3`、`f7f6d37`）
+- [x] 阶段 1 验收报告（`docs/01-product/STAGE1_ACCEPTANCE_REPORT.md`）
 - [ ] **用户确认阶段 1** ← 唯一门禁
 
 ---
