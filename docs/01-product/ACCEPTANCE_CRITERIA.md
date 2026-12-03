@@ -300,7 +300,7 @@
 | 2.9 多模态 | FR-MEDIA-01 ~ FR-MEDIA-08 | TTS 异步、生命周期 |
 | 2.10 多端与设备 | FR-SYNC-01 ~ FR-SYNC-06、FR-AUTH-07 | 推送降级（C3） |
 | 2.11 商业化 | FR-BILL-01 ~ FR-BILL-08 | 额度、BYOK、Pro、流水 |
-| 3.2 App 页面 | APP_PAGE_LIST P-01~P-98 | 6 态齐备 |
+| 3.2 App 页面 | APP_PAGE_LIST 共 55 个页面/组件（P-01~P-98 分段编号） | 6 态齐备 |
 | 4.2 后台功能 | FR-ADMIN-01 ~ FR-ADMIN-12、ADMIN_PAGE_LIST | 6 角色矩阵 |
 | 6 数据库要求 | 阶段 3 交付；本阶段锁定约束见 PRD §7 | 表清单已在下阶段承接 |
 | 7 API 要求 | 阶段 4 交付；页面映射见两份页面清单 | — |

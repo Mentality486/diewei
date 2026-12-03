@@ -30,14 +30,14 @@
 
 | 文件 | 规模 | 内容要点 |
 | --- | --- | --- |
-| `docs/01-product/PRD.md` | 35 KB | 产品定义与边界、价值主张、用户画像 C1/C2/C3/O1、场景 S1–S8、角色权限矩阵（6 角色）、15 组功能需求（FR-AUTH/AGENT/CONV/MEM/KB/MODEL/CTX/MEDIA/SYNC/BILL/ADMIN/SYS）、13 条流程索引、数据与状态约束、NFR、**§9 需求冲突裁决 C1–C14**、§10 待验证项 TBD-01~06 |
-| `docs/01-product/USER_STORIES.md` | 14 KB | 10 组约 70 条故事，带优先级与 FR 关联，P2 备档 |
-| `docs/01-product/USER_FLOWS.md` | 15 KB | F-01~F-13 全流程（Mermaid 图 + 状态表）+ §15 跨流程约束 |
-| `docs/01-product/APP_PAGE_LIST.md` | 21 KB | P-01~P-98，含 lib 分层、6 态规范、页面-接口映射、页面 DoD |
-| `docs/01-product/ADMIN_PAGE_LIST.md` | 18 KB | A-01~A-111，含权限码、数据四条红线、页面-接口映射、后台 DoD |
-| `docs/01-product/MVP_SCOPE.md` | 8.4 KB | 必须做 / 允许降级 10 项 / 明确不做 13 项 / 11 批判据 / M1–M8 / 成功判据 |
-| `docs/01-product/ACCEPTANCE_CRITERIA.md` | 23 KB | 通用规则 G-01~G-07、阶段关卡、12 组 AC、E2E-01~13、阶段 1 自身验收、§16 需求覆盖映射 |
-| `docs/01-product/RISK_REGISTER.md` | 12 KB | 35 条风险（9 条 P0），含概率/影响/应对/负责人/触发信号 |
+| `docs/01-product/PRD.md` | 465 行 | 产品定义与边界、价值主张、用户画像 C1/C2/C3/O1、场景 S1–S8、角色权限矩阵（6 角色）、**127 条 FR**（AUTH 12 / AGENT 8 / CONV 12 / MEM 14 / KB 9 / MODEL 9 / CTX 5 / MEDIA 8 / SYNC 6 / BILL 8 / ADMIN 12 / SYS 8 / SEC 6 / PERF 3 / OBS 2 / AVAIL 2 / COMPAT 1 / COST 1 / MAINT 1）、13 条流程索引、数据与状态约束、NFR、**§9 需求冲突裁决 C1–C14**、§10 待验证项 TBD-01~06 |
+| `docs/01-product/USER_STORIES.md` | 156 行 | **80 条故事**，10 组（US-AUTH/AGENT/CONV/MEM/KB/MODEL/MM/BILL/ADM/SYS），带优先级与 FR 关联，P2 备档 |
+| `docs/01-product/USER_FLOWS.md` | 420 行 | **F-01~F-13 共 13 条流程**（Mermaid 图 + 状态表）+ §15 跨流程约束 |
+| `docs/01-product/APP_PAGE_LIST.md` | 421 行 | **55 个页面/组件**（P-01~P-98 分段编号，P0 52 + P1 3），含 lib 分层、6 态规范、页面-接口映射、页面 DoD |
+| `docs/01-product/ADMIN_PAGE_LIST.md` | 359 行 | **39 个页面**（A-01~A-111 分段编号，P0 31 + P1 8），含权限码、数据四条红线、页面-接口映射、后台 DoD |
+| `docs/01-product/MVP_SCOPE.md` | 136 行 | 必须做 / 允许降级 10 项 / 明确不做 13 项 / 11 批判据 / M1–M8 / 成功判据 |
+| `docs/01-product/ACCEPTANCE_CRITERIA.md` | 306 行 | 通用规则 G-01~G-07、阶段关卡、**126 条 AC**（AUTH 16 / AGENT 10 / CONV 11 / MEM 15 / CTX 6 / MODEL 10 / KB 8 / MM 8 / BILL 10 / ADM 10 / ENG 13 / SEC 9）、E2E-01~13、阶段 1 自身验收、§16 需求覆盖映射 |
+| `docs/01-product/RISK_REGISTER.md` | 115 行 | **35 条风险**（P0 9 / P1 19 / P2 7），含概率/影响/应对/负责人/触发信号 |
 | `AGENTS.md` | 8.6 KB | 最高约定：身份、技术栈、目录、阶段关卡、10 条质量禁令、编码约定、提交约定、文档纪律、6 条安全红线 |
 | `README.md` | 4.6 KB | 项目说明、当前状态、能力清单、文档索引、本地开发命令 |
 | `docs/DECISION_LOG.md` | 6 KB | D-001~D-018，含理由与影响 |

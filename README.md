@@ -56,8 +56,8 @@ DIEWEI 是一个**个人 AI Agent SaaS 平台**：每个用户拥有一个有独
 | [`docs/01-product/PRD.md`](docs/01-product/PRD.md) | 正式 PRD：角色、功能需求、冲突裁决、NFR |
 | [`docs/01-product/USER_STORIES.md`](docs/01-product/USER_STORIES.md) | 约 70 条用户故事 |
 | [`docs/01-product/USER_FLOWS.md`](docs/01-product/USER_FLOWS.md) | 13 条核心流程（Mermaid） |
-| [`docs/01-product/APP_PAGE_LIST.md`](docs/01-product/APP_PAGE_LIST.md) | App 页面清单 P-01~P-98 |
-| [`docs/01-product/ADMIN_PAGE_LIST.md`](docs/01-product/ADMIN_PAGE_LIST.md) | 后台页面清单 A-01~A-111 |
+| [`docs/01-product/APP_PAGE_LIST.md`](docs/01-product/APP_PAGE_LIST.md) | App 页面清单（55 个页面/组件，P-01~P-98 分段编号） |
+| [`docs/01-product/ADMIN_PAGE_LIST.md`](docs/01-product/ADMIN_PAGE_LIST.md) | 后台页面清单（39 个页面，A-01~A-111 分段编号） |
 | [`docs/01-product/MVP_SCOPE.md`](docs/01-product/MVP_SCOPE.md) | MVP 范围、降级项、里程碑 |
 | [`docs/01-product/ACCEPTANCE_CRITERIA.md`](docs/01-product/ACCEPTANCE_CRITERIA.md) | 验收标准（含 E2E 13 条闭环） |
 | [`docs/01-product/RISK_REGISTER.md`](docs/01-product/RISK_REGISTER.md) | 风险登记册 |
