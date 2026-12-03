@@ -1,0 +1,174 @@
+# ---------------------------------------------------------------------------
+# DIEWEI 迭未 · 开发态编排
+#
+# 用法：
+#   cp .env.example .env      # 填入密钥（.env 不入 git）
+#   docker compose up -d postgres redis minio
+#   docker compose up -d api   # 后端依赖前三个 healthy
+#
+# 与 docs/02-architecture/DEPLOYMENT_ARCHITECTURE.md §4 的结构示意保持一致，
+# 差异只在「开发态不挂 HTTPS、不挂 admin 静态站」——这两项属阶段 8 上线内容。
+#
+# 为什么 api 与 worker 分两个 service 而同一镜像：
+# 两者代码相同、profile 不同（api / worker）。分开部署才能让 worker 的
+# CPU 占用不影响接口响应，也能单独重启（DEPLOYMENT_ARCHITECTURE §3）。
+# ---------------------------------------------------------------------------
+name: diewei
+
+networks:
+  diewei-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: diewei-postgres
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      # 时区统一 UTC（AGENTS §6「时间统一 UTC」）；容器内 psql 看到的时间才与落库一致
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      # 开发态暴露到本机，方便 psql / IDE 连；部署时删掉这一行
+      - "127.0.0.1:${DIEWEI_DB_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # 带 -U/-d：pg_isready 不带参数时连的是默认库 postgres，库还没建好也会返回 0，
+      # 那样 api 会在 DB 未就绪时启动并因 Flyway 失败而崩溃循环。
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    networks: [diewei-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: diewei-redis
+    # appendonly yes：Redis Stream 是异步队列（AGENTS §2），掉电丢消息等于丢记忆抽取任务
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD}
+    ports:
+      # 默认 6380 而不是 6379：本机（Windows 侧）已有一个 redis-server 占用 6379，
+      # Docker Desktop 的端口转发会与之冲突（`/forwards/expose returned 500`）。
+      # 想用 6379 就设 DIEWEI_REDIS_HOST_PORT=6379 并先停掉本机 redis。
+      - "127.0.0.1:${DIEWEI_REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    restart: unless-stopped
+    networks: [diewei-net]
+
+  minio:
+    # MinIO 的社区版镜像于 2025-10 起停止发布，`minio/minio` 已从 Docker Hub 下架
+    # （拉取报 `repository does not exist`；quay.io 的副本需登录）。
+    # 改用其社区维护分支 Silo（pgsty/silo，AGPL）：S3 API、MINIO_* 环境变量、
+    # `server /data --console-address` 启动参数全部兼容，迁移成本为零。
+    # 仅把命令首词从 minio 换成 silo——该镜像的 entrypoint 是 docker-entrypoint.sh，
+    # 它按第一个参数决定启动 server / mc。
+    image: pgsty/silo:latest
+    container_name: diewei-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      # Silo/MinIO 自带 `mc ready local` 子命令；不依赖外网也不依赖 curl
+      test: ["CMD-SHELL", "mc ready local || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    networks: [diewei-net]
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: diewei-server:latest
+    container_name: diewei-api
+    command: ["--spring.profiles.active=api"]
+    env_file: .env
+    environment:
+      # 覆盖 .env 里的 localhost 地址：容器内要连 compose 服务名。
+      # 变量名与 application.yml 的占位符一一对应——不在这里改名，否则
+      # 会出现「.env 改了但应用读的是另一套键」这种最难查的配置错位。
+      DIEWEI_DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      DIEWEI_DB_USER: ${DB_USER}
+      DIEWEI_DB_PASSWORD: ${DB_PASSWORD}
+      DIEWEI_REDIS_HOST: redis
+      DIEWEI_REDIS_PORT: "6379"
+      DIEWEI_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DIEWEI_JWT_USER_SECRET: ${JWT_USER_SECRET}
+      DIEWEI_JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [diewei-net]
+
+  worker:
+    image: diewei-server:latest
+    container_name: diewei-worker
+    command: ["--spring.profiles.active=worker"]
+    env_file: .env
+    environment:
+      DIEWEI_DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      DIEWEI_DB_USER: ${DB_USER}
+      DIEWEI_DB_PASSWORD: ${DB_PASSWORD}
+      DIEWEI_REDIS_HOST: redis
+      DIEWEI_REDIS_PORT: "6379"
+      DIEWEI_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DIEWEI_JWT_USER_SECRET: ${JWT_USER_SECRET}
+      DIEWEI_JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      # worker 不跑 Flyway：迁移只由 api 那一侧执行一次，两个实例并发迁移会撞 Flyway 锁
+      DIEWEI_FLYWAY_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [diewei-net]
