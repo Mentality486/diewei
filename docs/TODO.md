@@ -25,15 +25,29 @@
 
 ---
 
-## 阶段 2（系统架构）
+## 阶段 2（系统架构）— 文档已完成，待校验与确认
 
-- [ ] ARCHITECTURE.md（分层、模块、依赖方向、上下文图）
-- [ ] MODULE_DESIGN.md（模块职责与边界）
-- [ ] SEQUENCE_DIAGRAMS.md（5 条关键时序）
-- [ ] DATA_FLOW.md
-- [ ] DEPLOYMENT_ARCHITECTURE.md
-- [ ] TECH_STACK_DECISION.md（含被否方案）
-- [ ] NON_FUNCTIONAL_DESIGN.md
+- [x] ARCHITECTURE.md（分层、模块、依赖方向、上下文图）394 行
+- [x] MODULE_DESIGN.md（模块职责与边界、真实签名、错误码分段、ArchUnit 规则）589 行
+- [x] SEQUENCE_DIAGRAMS.md（F-01~F-13 实现级时序 + 后台时序）900 行
+- [x] DATA_FLOW.md（记忆流水线、上下文预算、向量与分区、规模估算）442 行
+- [x] DEPLOYMENT_ARCHITECTURE.md（单机 Compose、15G 内存配比、备份恢复、监控阈值）381 行
+- [x] TECH_STACK_DECISION.md（含被否方案与被否理由）210 行
+- [x] NON_FUNCTIONAL_DESIGN.md（延迟预算、缓存、幂等、STRIDE、容量、已知缺口）328 行
+- [x] ARCHITECTURE_REVIEW.md（15 项核对 + Q1~Q20 自检 + 10 条自我批评 + 6 个待决项）
+- [x] DECISION_LOG 追加 AD-01~AD-15（D-019~D-033）与 D-034 挂起项
+- [ ] **Mermaid 图渲染校验**（33 个图块，用 @mermaid-js/mermaid-cli 实际渲染）
+- [ ] 阶段 2 验收报告 `docs/02-architecture/STAGE2_ACCEPTANCE_REPORT.md`
+- [ ] **用户确认阶段 2** ← 唯一门禁
+
+### 阶段 2 遗留待决（D-034，不编造）
+
+- [ ] ①`agent_draft` 存储介质：独立表 or Redis(TTL 24h) — 阶段 3 定
+- [ ] ②`quota_transaction` / `audit_log` 注销后处理：脱敏保留 or 删除 — **需用户确认口径**
+- [ ] ③记忆提取触发策略：每条消息 or 阈值触发 — 阶段 6 定默认值
+- [ ] ④平台模型清单与初始额度数值 — **需用户输入**
+- [ ] ⑤向量维度与是否用 `halfvec` — 阶段 3（TBD-05）
+- [ ] ⑥ASR/TTS 供应商 — TBD-02
 
 ---
 
@@ -73,7 +87,7 @@
 - [!] 安装 postgresql-client（psql）或改用 `docker exec` — 阻塞阶段 3 的 DDL 验证（R-ENV-03）
 - [ ] 安装 redis-cli（可选，仅排障用）
 - [ ] 确认可用的模型 Provider Key（至少 1 家真实 Key 供端到端验证）
-- [ ] 确认 ASR/TTS 供应商（TBD-03/TBD-04）
+- [ ] 确认 ASR/TTS 供应商（TBD-02）
 - [ ] 确认支付与邮件方案（V1 降级，需产品确认）
 
 ---

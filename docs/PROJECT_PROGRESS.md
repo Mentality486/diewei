@@ -38,7 +38,7 @@
 | `docs/01-product/MVP_SCOPE.md` | 136 行 | 必须做 / 允许降级 10 项 / 明确不做 13 项 / 11 批判据 / M1–M8 / 成功判据 |
 | `docs/01-product/ACCEPTANCE_CRITERIA.md` | 306 行 | 通用规则 G-01~G-07、阶段关卡、**126 条 AC**（AUTH 16 / AGENT 10 / CONV 11 / MEM 15 / CTX 6 / MODEL 10 / KB 8 / MM 8 / BILL 10 / ADM 10 / ENG 13 / SEC 9）、E2E-01~13、阶段 1 自身验收、§16 需求覆盖映射 |
 | `docs/01-product/RISK_REGISTER.md` | 115 行 | **35 条风险**（P0 9 / P1 19 / P2 7），含概率/影响/应对/负责人/触发信号 |
-| `docs/01-product/STAGE1_ACCEPTANCE_REPORT.md` | 阶段 1 验收报告：15 项任务核对、16 份文件清单、23 项真实验证、判定结论 |
+| `docs/01-product/STAGE1_ACCEPTANCE_REPORT.md` | — | 阶段 1 验收报告：15 项任务核对、16 份文件清单、23 项真实验证、判定结论 |
 | `AGENTS.md` | 8.6 KB | 最高约定：身份、技术栈、目录、阶段关卡、10 条质量禁令、编码约定、提交约定、文档纪律、6 条安全红线 |
 | `README.md` | 4.6 KB | 项目说明、当前状态、能力清单、文档索引、本地开发命令 |
 | `docs/DECISION_LOG.md` | 6 KB | D-001~D-018，含理由与影响 |

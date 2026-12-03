@@ -151,6 +151,134 @@
 - 影响：阶段 5/8 验收报告必须显式列出"iOS 未验证项"。
 - 状态：生效
 
+## D-019 单体 + 双 profile（AD-01）
+- 日期：阶段 2
+- 类型：架构
+- 决策：Modular Monolith，`diewei-api` 与 `diewei-worker` 用**同一镜像**不同 Spring profile 启动（`APP_ROLE=api|worker`）。
+- 理由：单人可维护；避免服务发现、分布式事务、跨服务排障；worker 与 api 共享领域代码但独立资源配额。
+- 影响：Docker Compose 中两个服务复用同一 image tag；worker 不监听 HTTP 端口（仅 actuator，绑 127.0.0.1）。
+- 状态：生效
+
+## D-020 TenantContext 放 diewei-common（AD-02）
+- 日期：阶段 2
+- 类型：架构
+- 决策：`TenantContext`（TransmittableThreadLocal）位于 `diewei-common`，不在 `diewei-security`。
+- 理由：`security` 需要读 `domain`（用户/角色表），若 `TenantContext` 放 `security`，`domain` 又需要它来拼 SQL → `domain ↔ security` 循环依赖。放 `common` 后依赖单向。
+- 影响：ArchUnit R-01~R-07 强制；`TenantContextFilter` 在 security 模块，读写 common 的上下文。
+- 状态：生效
+
+## D-021 模型调用单出口（AD-03）
+- 日期：阶段 2
+- 类型：架构
+- 决策：所有上游模型 HTTP 调用只允许出现在 `diewei-gateway`，业务侧只依赖 `ModelGateway` 接口。
+- 理由：重试/熔断/计量/脱敏/降级只能有一处实现；否则计量口径必然分叉，账单不可信。
+- 影响：ArchUnit AR-08 禁止 `gateway` 之外出现 `ProcessBuilder`/`Runtime.exec`/`java.net.http.HttpClient`。
+- 状态：生效
+
+## D-022 上下文构建单入口（AD-04）
+- 日期：阶段 2
+- 类型：架构
+- 决策：只有 `ContextBuilder` 允许拼装 system prompt；其他类只提供区块数据。
+- 理由：注入顺序、Token 预算、14 区块裁剪必须集中，否则换模型后行为漂移。
+- 影响：ArchUnit R-06；`DATA_FLOW §5` 的 CB-01~CB-07 不变量在单测中断言。
+- 状态：生效
+
+## D-023 异步统一 Redis Stream + async_job（AD-05）
+- 日期：阶段 2
+- 类型：架构
+- 决策：所有异步走 Redis Stream 消费组，且每个任务在 `async_job` 表留痕；域名事件用 `@TransactionalEventListener(AFTER_COMMIT)` 落 `async_job`，**不直接在事务内发消息**。
+- 理由：至少一次投递 + 可重试 + 可在后台看到积压；事务回滚时不会发出"幽灵消息"。
+- 影响：`async_job (type, dedup_key)` 唯一索引实现幂等；XAUTOCLAIM 重领 >5min 未 ACK 的消息；最多 3 次重试后进死信。
+- 状态：生效
+
+## D-024 消息先落库再调模型（AD-06）
+- 日期：阶段 2
+- 类型：架构
+- 决策：用户消息在一个短事务内落库（state=PENDING，分配 seq）并预扣额度，提交后才调用上游。
+- 理由：保证上游超时/失败时用户输入不丢（G5）。
+- 影响：失败消息状态置 FAILED，可原样重试（幂等键复用）；SSE 阶段不持数据库事务。
+- 状态：生效
+
+## D-025 SSE 而非 WebSocket（AD-07）
+- 日期：阶段 2
+- 类型：架构
+- 决策：流式输出用 SSE（`text/event-stream`），断线用 `Last-Event-ID` 或 chunk 游标续传。
+- 理由：单向流足够；穿透 Nginx/代理简单；后台刷新可见；无需心跳协议。
+- 影响：Nginx 必须 `proxy_buffering off` + `gzip off` + `proxy_read_timeout 600s`；单实例 200 并发 SSE 上限用信号量控制。
+- 状态：生效
+
+## D-026 额度预扣 + 结算（AD-08）
+- 日期：阶段 2
+- 类型：架构
+- 决策：调用前 `UPDATE quota_account SET balance = balance - ? WHERE balance >= ?` 预扣，结束后按实际 usage 结算多退少补。
+- 理由：并发下事后扣费必然透支。
+- 影响：`quota_transaction` 只追加不可变；每日 04:00 对账 `余额 == 流水求和`，不一致告警。
+- 状态：生效
+
+## D-027 向量与业务同库（AD-09）
+- 日期：阶段 2
+- 类型：架构
+- 决策：`pgvector` 与业务表同库，不引入独立向量数据库。
+- 理由：一次查询内完成租户过滤 + 相似度排序，无跨库双写不一致；单人运维成本最低。
+- 影响：向量表按月/按租户分区策略在阶段 3 定；维度与 halfvec 待 TBD-05。
+- 状态：生效
+
+## D-028 媒体只存对象存储（AD-10）
+- 日期：阶段 2
+- 类型：架构
+- 决策：`media_asset` 只存 `object_key`，不存 URL；播放/下载一律走签名 URL 接口。
+- 理由：数据库不被大对象撑爆；换存储桶不动数据；URL 可限时。
+- 影响：App 每次显示媒体需换签名 URL（缓存 5 分钟）；清理任务直接删对象 + 置 `deleted_at`。
+- 状态：生效
+
+## D-029 不用 WebFlux（AD-11）
+- 日期：阶段 2
+- 类型：技术选型
+- 决策：技术栈锁定 Spring MVC + 虚拟线程（`spring.threads.virtual.enabled=true`），不引入 WebFlux。
+- 理由：MyBatis-Plus 与 JDBC 是阻塞式，在事件循环里执行会污染 Reactor 线程；V1 目标 200 并发 SSE 用 MVC + 虚拟线程即可满足；响应式的收益门槛在万级并发。
+- 影响：SSE 用 `SseEmitter`；并发上限用信号量 + Tomcat 线程配置控制；若未来上到万级再评估。
+- 状态：生效
+
+## D-030 Lombok 禁用 @Data / @EqualsAndHashCode（AD-12）
+- 日期：阶段 2
+- 类型：技术选型
+- 决策：只允许 `@Getter`/`@Setter`/`@Builder`/`@RequiredArgsConstructor`/`@Slf4j`；禁止 `@Data` 与 `@EqualsAndHashCode`（含实体）。
+- 理由：`@Data` 生成的 `equals/hashCode` 对 JPA/MyBatis 实体与可变字段是陷阱；显式实现更安全。
+- 影响：MapStruct 生成映射；IDE 模板与 code review 检查项。
+- 状态：生效
+
+## D-031 App 状态管理选 Riverpod（AD-13）
+- 日期：阶段 2
+- 类型：技术选型
+- 决策：Flutter 用 Riverpod 2.x + go_router + dio + drift，不用 Bloc/Provider。
+- 理由：`AsyncValue` 天然表达加载/错误/数据三态，与"每页 6 态"要求契合；编译期依赖注入便于测试。
+- 影响：`features/<模块>/controller` 一律 `Notifier`/`AsyncNotifier`。
+- 状态：生效
+
+## D-032 不引入 OpenTelemetry（AD-14）
+- 日期：阶段 2
+- 类型：技术选型
+- 决策：V1 不部署 OTel Collector / Tempo / Jaeger，可观测性靠结构化 JSON 日志 + Micrometer + 自建后台指标页。
+- 理由：单机 15G 内存跑不下完整可观测栈；`request_id` 贯穿已足够定位问题。
+- 影响：`NON_FUNCTIONAL_DESIGN §10` NF-02 登记为已知缺口；V1.1 视需要补。
+- 状态：生效
+
+## D-033 管理后台不做 SSR（AD-15）
+- 日期：阶段 2
+- 类型：技术选型
+- 决策：`diewei-admin-web` 用 Vite SPA，不做 Nuxt/SSR。
+- 理由：后台是登录后内部工具，无 SEO 需求；SPA 部署简单（Nginx 静态）。
+- 影响：首屏用路由懒加载 + Element Plus 按需引入控制体积。
+- 状态：生效
+
+## D-034 阶段 2 待决事项挂起（不强行拍板）
+- 日期：阶段 2
+- 类型：流程
+- 决策：以下 6 项在阶段 2 **明确挂起**，不编造结论：①`agent_draft` 存储介质（表 or Redis，阶段 3 定）②`quota_transaction`/`audit_log` 注销后保留脱敏 or 删除（阶段 3，需用户确认口径）③记忆提取触发策略（每条消息 or 阈值触发，阶段 6 定默认值）④平台模型清单与初始额度数值（**需用户输入**）⑤向量维度与是否 `halfvec`（阶段 3，关 TBD-05）⑥ASR/TTS 供应商（TBD-02）。
+- 理由：AGENTS 铁律 10：不确定的必须标注待验证，禁止编造。
+- 影响：`docs/02-architecture/ARCHITECTURE_REVIEW.md §5` 与 `docs/TODO.md` 同步登记。
+- 状态：生效
+
 ---
 
 ## 变更记录
