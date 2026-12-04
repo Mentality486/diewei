@@ -117,7 +117,7 @@
 - [x] **`ApiClient` 单飞 refresh**：避免并发 401 触发 1107 重放导致设备全部会话被吊销
 - [x] **七道门禁一键复现**（`database/scripts/gate_stage5.sh` → `ALL_GATES_PASSED`）
 - [x] **Flyway 实跑** 6 个迁移全 `success=t`，`information_schema.tables` = 126
-- [ ] **`docker build` 打通 api/worker 镜像**（AC-P5-09）← 本阶段唯一未完成的出口相关项
+- [x] ~~**`docker build` 打通 api/worker 镜像**（AC-P5-09）~~ → **2026-12-04 已补齐**：`bash database/scripts/gate_ac_p5_09.sh` → `PASS=16 FAIL=0` `AC_P5_09_PASSED`。镜像 `diewei-server:latest` 651MB，api/worker 双容器 healthy，worker 不监听 8080，端到端 XADD→消费→XACK 全通
 - [ ] **用户确认阶段 5** ← 唯一门禁
 
 ### 阶段 5 遗留待决
@@ -132,7 +132,7 @@
 - [ ] `UserSetting.extra`(JSONB) 用 `String` 承载 → **已引 `JsonbStringTypeHandler`**，但只有写入路径，尚无读取业务
 - [ ] 后台 948 KB 的 element-plus 整包引入（刻意接受，若需瘦身改按需引入）
 - [ ] **对象存储用 `pgsty/silo` 替代已下架的 `minio/minio`**（D-054），长期维护性登记 R-EXT-07，阶段 7 须实测分片上传/预签名/桶策略
-- [ ] **`docker build` 打通 api/worker 镜像**（AC-P5-09）仍缺，阶段 7 前必须补
+- [x] ~~**`docker build` 打通 api/worker 镜像**（AC-P5-09）仍缺，阶段 7 前必须补~~ → 已补，见上
 
 ---
 

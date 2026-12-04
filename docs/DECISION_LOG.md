@@ -859,6 +859,55 @@
 
 ---
 
+## D-078 `ModelGateway` 每个方法都传 `ModelRoute`，而不是只传模型名
+
+- 背景：`ModelProviderAdapter` 的三个方法最初只收 `ChatRequest`（里有 modelName），网关再去查 base_url / api_key / 超时 / 重试。这等于让网关层持有「怎么找到凭据」的知识，而凭据该不该用平台 Key 是**业务决策**（`agent_model_config.credential_mode`）。
+- 决策：`ModelRoute` 作为完整出参在应用层组装好（`modelId/routedCode/upstreamName/protocol/baseUrl/apiPath/authType/apiKey/timeoutMs/maxRetries/supportsStream/extraHeaders`），网关只做协议分发。
+- 好处：`BYOK` 与 `PLATFORM` 的分叉留在业务层，网关对「这把 Key 是谁的」完全无感；`ModelUpstreamException` 里的 `modelId` 也天然可带（用于熔断按模型分桶）。
+- 代价：多一个 record，且 `ModelRoute` 含明文 `apiKey`——因此 `toString()` 必须脱敏（已实现，输出 `****`）。
+- 状态：生效
+
+---
+
+## D-079 流式请求不重试；只重试「首包前」的失败
+
+- 背景：`DefaultModelGateway.withRetry` 对 `complete`/`embed` 做指数退避重试（`delay = 300 * 2^attempt` + 抖动，上限 5s）。流式若同样重试，用户会看到前一段已经吐出的内容被第二段覆盖。
+- 决策：`stream` 只在**尚未产出任何 delta** 时允许重试；一旦 `ChatStream` 向调用方交出第一个 `ChatChunk`，失败即终止并抛 `ModelUpstreamException`（不可重试）。
+- 为什么 `MeteredChatStream` 要参与熔断：熔断器记录的是「这次调用成不成功」，流式失败发生在 `next()` 里而不是方法返回时，不把它包一层，流式失败永远不会被计入失败率。
+- `ignoreExceptions(ModelUpstreamException.class, IllegalArgumentException.class)` + `recordException(e -> e instanceof ModelUpstreamException u && u.retryable())`：**只有可重试的才计入失败率**。把 400 参数错也算进熔断，会让一次用户输错模型名直接掐掉整个模型。
+- 状态：生效
+
+---
+
+## D-080 worker 用平台线程而非虚拟线程；心跳落本地文件
+
+- 背景（被实测推翻的设计）：`WorkerRuntime` 最初用 `Thread.ofVirtual()` 起 21 个常驻循环。`spring.main.web-application-type: none` 下 Spring Boot 的 `main()` 返回后，JVM 只在**还有非守护线程存活**时才继续运行，而虚拟线程**全部是守护线程** → `Started DieweiApplication` 与 `worker 已停止` 只隔 36ms（实测 15:09:02.098 → .134）。
+- 决策一：全改 `Thread.ofPlatform().daemon(false)`。虚拟线程的收益在「大量短命阻塞任务」，而这里是 21 个与进程等长的常驻循环，恰恰是它不适用的场景。
+- 决策二：心跳写两处——Redis 键 `diewei:worker:heartbeat`（给运维，多实例可读）+ 本地文件 `/tmp/diewei-worker.alive`（给容器编排）。**因为运行时镜像里没有 `redis-cli`**（实测只有 curl），compose 无法用 `redis-cli EXISTS` 判活；worker 又不监听端口，HTTP 探活也用不了。文件内容是毫秒时间戳，compose 侧用 shell 算术算年龄（阈值 120s = 4 个心跳周期），比 `find -mmin` 可靠（不受 busybox/GNU find 语义差异影响）。
+- 决策三：`spring.data.redis.timeout` 在 worker profile 单独抬到 10s。默认 3000ms 小于 `block-ms` 2000ms 的阻塞读加抖动余量，10 个循环会同时报 `RedisCommandTimeoutException` 而容器仍 healthy——静默故障。
+- 状态：生效
+
+---
+
+## D-081 `SecurityConfig.securityFilterChain` 加 `@ConditionalOnWebApplication(SERVLET)`
+
+- 背景：worker 用 `web-application-type: none` 启动时报 `UnsatisfiedDependencyException: ... No qualifying bean of type 'HttpSecurity' available`。Spring Security 在非 Web 环境不装配 `HttpSecurity`，而该 Bean 无条件依赖它。
+- 决策：只给 `securityFilterChain` 加条件；`passwordEncoder` 不加——worker 也走 Argon2，且它不依赖 Web。
+- 为什么不是「worker 排除 `diewei-security`」：worker 要用 `TenantContext`、`ExpiringStore` 等基础设施，整个模块排除会把它们一起带走。
+- 状态：生效
+
+---
+
+## D-082 `gate_ac_p5_09.sh` 独立于批次门禁；jar 校验必须展开嵌套 jar
+
+- 背景：AC-P5-09 是阶段 5 挂账项，与任何一批的业务功能无关。混进 `gate_stage6_batch*.sh` 会让「这批代码写错了」和「镜像构建坏了」产生同样的红灯。
+- 决策一：单独一个脚本，六组 16 条断言，`--skip-build` 可跳过构建只验运行态。
+- 决策二：**「jar 内有 worker 类」这条必须展开 `BOOT-INF/lib/diewei-worker-*.jar` 再数**。多模块工程每个模块打成独立 jar，boot 模块的 `BOOT-INF/classes` 下只有启动类与 resources，直接 grep 顶层条目永远是 0（实测踩过，还以为是 worker 模块没进包）。
+- 决策三：容器内不装解压工具。运行时镜像基于 JRE，既无 `unzip` 也无 `jar`；改为 `docker cp` 出 `app.jar` 后用宿主 `python3 zipfile` 读中央目录。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

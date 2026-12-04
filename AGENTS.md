@@ -163,9 +163,11 @@ diewei/
 - **Web 端中文字体必须随包**：CanvasKit 不读系统字体，缺字形会联网抓 `fonts.gstatic.com`（本机实测不可达）→ 个别汉字变方框。已用 `diewei-app/assets/fonts/DieweiSans.ttf`（Droid Sans Fallback 子集，1.0MB / 12845 字形，覆盖 GB2312 全集）+ `AppTheme.fontFamily` 解决
 - 阶段 6 第 3 批（`bash database/scripts/gate_stage6_batch3.sh`）：Agent 域 10 端点、人格版本与回滚、默认 Agent、成长档案只读；单测 74 用例、`mvn clean package` jar 61.7MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_agent.sh` **62/62 断言通过**
 - 阶段 6 第 4 批（`bash database/scripts/gate_stage6_batch4.sh`，六组）：模型目录 + Agent 用途级模型绑定（CHAT 走视觉能力校验 1605、五种辅助用途、BYOK 四道校验）；单测 82 用例、`mvn clean package` jar 64.7MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_model.sh` **57/57 断言通过**
+- **第 3 批遗留 6 条已收尾**（`67af6be`）：并发 `agent_limit`（`pg_advisory_xact_lock` 移进事务内）、同名创建 500→`1205`、成长档案三计数器实时聚合、`avatarMediaId` 校验、`familiar_topics` 从 `agent_memory` 聚合；①`POST /personas/generate` 仍按 D-070 推迟第 6 批。冒烟 `smoke_agent.sh` **81/81 断言通过**
+- **AC-P5-09 已补齐**（`47de1b5` + `a3968c1`）：`bash database/scripts/gate_ac_p5_09.sh` → `PASS=16 FAIL=0` `AC_P5_09_PASSED`。镜像 `diewei-server:latest` 651MB，api/worker 双容器 healthy，worker 不监听 8080，端到端 XADD→消费→XACK 全通。四个被实测推翻的设计见 D-080~D-082（虚拟线程让进程秒退、无 `HttpSecurity` Bean、镜像无 `redis-cli`、Redis 超时小于 block-ms）
 - 未开始：阶段 6 第 5~11 批（第 5 批＝会话与消息 + 流式 + `user_api_key` 四端点；`POST /personas/generate` 已按 D-070 推迟到第 6 批与模型网关一起做）
-- **第 5 批开工前需用户定夺三条**：①`ModelGateway` 是接真实供应商还是先做「协议适配 + 错误映射」骨架（`grep -rn 'implements ModelGateway'` 至今为空，任何「能对话」的演示都属假交付）；②`agent_setting` 七个可调项**契约里没有端点**，要不要先改 `tools/api/` 补；③`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案（`application.yml` 里完全没有该配置，BYOK 分支当前不可达）
-- 阻塞项：无（用户确认是唯一门禁）；**AC-P5-09「api/worker 镜像构建」仍未完成**，阶段 7 前必须补
+- **第 5 批开工前仍需用户定夺两条**：①`agent_setting` 七个可调项**契约里没有端点**，要不要先改 `tools/api/` 补；②`user_api_key` 的 CRUD 方案与 `AES_MASTER_KEY`（`application.yml` 已加 `diewei.crypto.aes-master-key`，但 `docker/.env` 里的值长度 38 非法，BYOK 全线 1612）。原第 1 条「`ModelGateway` 范围」已落地：`diewei-gateway` 10 文件 1332 行，含 SSE 解析、错误码映射、熔断与退避，但**无真实 Provider Key**，真实上游调用待阶段 7
+- 阻塞项：无（用户确认是唯一门禁）
 - 环境缺口：Android SDK 未装（仅打包 APK 需要）；无 sudo 权限；无 Chrome（用 Edge + CDP 截图）
 - **接口契约真相源**：`docs/04-api/` 四份文档由 `tools/api/gen_openapi.py` 生成，**禁止手工编辑**；改接口必须改源数据后重跑，并用 `--check` 验证
 - **错误码真相源**：`tools/api/api_errors.py`（111 业务码）→ `tools/codegen/gen_java_errorcode.py` → `diewei-common/.../ErrorCode.java`

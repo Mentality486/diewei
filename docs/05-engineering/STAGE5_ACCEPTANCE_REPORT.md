@@ -360,9 +360,39 @@ information_schema.tables 计数 = 126
 | AC-P5-06 | Flutter 工程 `flutter analyze` 零 issue | ✅ |
 | AC-P5-07 | App 关键设计（单飞 refresh）有实现与说明 | ✅ |
 | AC-P5-08 | docker 编排基础服务可起且 healthy | ✅ |
-| AC-P5-09 | 应用容器（api/worker）可构建启动 | ⏳ 未做 |
+| AC-P5-09 | 应用容器（api/worker）可构建启动 | ✅（2026-12-04 补齐，见下方补记） |
 | AC-P5-10 | 工程规范文档三份齐备 | ✅ |
 | AC-P5-11 | 用户确认 | ⏳ 待确认 |
+
+---
+
+## AC-P5-09 补记（2026-12-04）
+
+原判定 ⏳ 未做。补齐过程与证据：
+
+| 项 | 结果 |
+| --- | --- |
+| 镜像构建 | `docker compose build api` 成功，`diewei-server:latest` 651MB |
+| api 容器 | `--spring.profiles.active=api`，`Up (healthy)`，`/actuator/health` → `{"status":"UP"}` HTTP 200，未登录访问 `/api/v1/agents` → HTTP 401 |
+| worker 容器 | `--spring.profiles.active=worker`，`Up (healthy)`，无端口映射，`ss`/`/proc/net/tcp` 确认未监听 8080 |
+| worker 装配 | 处理器 `[GROWTH_REFRESH]`、10 个 JobType × concurrency = 21 个常驻循环 |
+| 端到端 | XADD 一条 `GROWTH_REFRESH` → 2s 内被消费、落库计数与独立 SQL 期望值一致、`XPENDING` 归零（已 XACK） |
+| 门禁脚本 | `bash database/scripts/gate_ac_p5_09.sh` → `PASS=16 FAIL=0` `AC_P5_09_PASSED` |
+
+补记过程中被实测推翻或踩到的四件事（都已写进代码注释）：
+
+1. `spring.main.web-application-type: none` 下 Spring Boot `main()` 返回后 JVM 只等非守护线程，
+   而 `Thread.ofVirtual()` 全是守护线程 → worker 启动 36ms 后即退出。改用
+   `Thread.ofPlatform().daemon(false)`。
+2. 同配置下 Spring Security 不装配 `HttpSecurity`，`SecurityConfig.securityFilterChain`
+   无条件依赖它 → `UnsatisfiedDependencyException`。给该 Bean 加
+   `@ConditionalOnWebApplication(type = SERVLET)`。
+3. 运行时镜像没有 `redis-cli`，Dockerfile 的 HEALTHCHECK 又指向 8080（worker 无此端口）
+   → 容器永久 unhealthy。改为 `WorkerRuntime` 每 30s 覆盖写 `/tmp/diewei-worker.alive`
+   （毫秒时间戳），compose 用 shell 算术判年龄，阈值 120s。
+4. `spring.data.redis.timeout` 默认 3000ms < `block-ms` 2000ms 的阻塞读加抖动余量
+   → 10 个循环同时报 `RedisCommandTimeoutException` 而容器仍 healthy（静默故障）。
+   worker profile 单独抬到 10s。
 
 ---
 

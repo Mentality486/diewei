@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-04（阶段 6 第 2 批：19 条限流策略全部生效 + 会话来源落库，冒烟 48 条断言全绿）
-**当前阶段**：阶段 6（模块开发）第 2 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 3 批（Agent 与人格；开工前需定夺「真实模型调用」的降级方案）
+**最后更新**：2026-12-04（第 3 批遗留 6 条收尾 + AC-P5-09「api/worker 镜像」补齐）
+**当前阶段**：阶段 6（模块开发）第 4 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 5 批（会话与消息 + 流式 + 额度预扣/结算真并发 + `user_api_key` 四端点；开工前仍需定夺 §7.0 第 2、3 条）
 
 ---
 
@@ -533,9 +533,64 @@
 | G4 | 辅助用途的 `maxOutputTokens`/`fallbackModelId` 无写入路径 | 库里可配，接口配不了 | 后续批次（Agent 设置） |
 | G5 | `agent_setting` 仍无读写端点 | 温度/上下文条数/记忆开关用户改不了 | **契约本就没有该端点**，不擅自加（禁令 9），见验收报告 §9.2 |
 | G6 | `1612 BYOK_NOT_ENABLED` 未使用 | 套餐 `features.byok` 全开，判定无意义 | 套餐体系批次 |
-| G7 | 并发创建仍可突破 `agent_limit`（沿用第 3 批） | 极端下 2 个 ACTIVE Agent | 见 R-ARC-08 |
+| G7 | 并发创建仍可突破 `agent_limit`（沿用第 3 批） | 极端下 2 个 ACTIVE Agent | ✅ **已修**，见 §五之六 |
 
 **R-SEC-02 的新待确认点**（不是新风险条目）：`UserApiKey.getEncryptedKey()` 已存在但本批无任何调用方；第 5 批接入解密链路时必须确认它不出现在响应体、`toString`、日志里。当前 `findOwned`/`countActive`/`listActiveProviderIds` 三个查询路径都没有泄露面。
+
+---
+
+## 五之六、阶段 6 完成明细（第 3 批遗留 6 条 + AC-P5-09）
+
+### 5f.1 遗留 6 条的落地结果
+
+| # | 遗留项 | 结论 | 改动 |
+| --- | --- | --- | --- |
+| ① | `POST /personas/generate` 未实现（D-070） | **仍推迟** | 无上游 Key，`1603/1606` 无法真实产生；压到第 6 批与网关一起做 |
+| ② | 并发创建突破 `agent_limit` | ✅ **已修** | `AgentMapper.lockUserScope`（`pg_advisory_xact_lock(hashtextextended(...))`）+ 把名额判定移进 `AgentTx` 事务内 |
+| ③ | 同名创建撞 `ux_agent_user_name` 报 500 | ✅ **已修** | `catch (DuplicateKeyException)` → `1205`，ADD 与 UPDATE 两条路径都覆盖 |
+| ④ | 成长档案三计数器无写入方 | ✅ **已修** | `AgentGrowthProbeMapper` 实时聚合（`message`/`agent_memory`/`knowledge_document JOIN knowledge_space`），三者全 0 才 1207 |
+| ⑤ | `avatarMediaId` 无存在性校验 | ✅ **已修** | `MediaAssetProbeMapper.existsUsableImage`（`media_type='IMAGE' AND status='READY'` + 租户/用户双条件），查不到 1801 |
+| ⑥ | `familiar_topics` 只取不写 | ✅ **已修** | 话题由 `agent_memory` 按 `sum(reinforce_count)` 实时聚合，`is_sensitive=FALSE` 排除 |
+
+**② 为什么用 advisory lock 而不是补唯一部分索引**：契约 `api_endpoints.py:322` 的幂等声明写「同一租户 ACTIVE Agent 唯一部分索引」，但 `V2__agent_and_conversation.sql` 里**从来没有这条索引**。补索引会把「每用户只能 1 个 ACTIVE」永久写死进 schema，而 `subscription_plan.agent_limit` 是配置项（组织租户未来可 >1）。改用 `pg_advisory_xact_lock(hashtextextended('diewei:agent:<tid>:<uid>', 0))`：作用域精确到用户、commit/rollback 自动释放、不动已交付的迁移。
+
+**⑤ 那个 1007 的真因**：`PATCH /agents/{id}` 传 `avatarMediaId: null` 时返回 1007。查下来是 `Agent.updatedAt` 标了 `@TableField(updateStrategy = NEVER)`，而 MyBatis-Plus 的 `updateById` 默认 `NOT_NULL` 策略又会跳过 null 字段 → 「只清头像」的 patch 对象没有任何列进 SET → SQL 退化成 `UPDATE agent SET  WHERE id = ?` → `PSQLException: syntax error at or near "WHERE" [Position: 17]`。改为 `AgentMapper.updateProfile(...)` 手写 `<set>` + `updated_at = #{now}` 兜底，保证 SET 子句永不为空。
+
+### 5f.2 AC-P5-09 补齐（阶段 5 挂账项）
+
+`bash database/scripts/gate_ac_p5_09.sh` → **`PASS=16 FAIL=0` `AC_P5_09_PASSED`**。
+
+| 组 | 断言 |
+| --- | --- |
+| 1/6 | 镜像构建成功、`diewei-server:latest` 存在 |
+| 2/6 | jar 内有 worker 类（展开嵌套 `BOOT-INF/lib/diewei-worker-*.jar` 数）、两个 profile 文件都在 |
+| 3/6 | api 容器 healthy、激活 `api` profile、`/actuator/health` 200、未登录 401 |
+| 4/6 | worker 容器 healthy、激活 `worker` profile、21 个消费循环、**未监听 8080**、心跳文件可读 |
+| 5/6 | worker 日志里零 `RedisCommandTimeoutException`、零 `消费循环异常` |
+| 6/6 | XADD 一条 `GROWTH_REFRESH` → 2s 内被消费 → 落库计数与独立 SQL 期望值一致 → `XPENDING` 归零 |
+
+**实测证据**：镜像 651MB；api `127.0.0.1:18888->8080` `/actuator/health` → `{"status":"UP"}`；worker 无端口映射，`/proc/net/tcp` 只有 `127.0.0.11:42197`（Docker 内建 DNS）；端到端用例 `AID=34 TID=31` 期望 `2|2|0`、实际 `2|2|0`、`familiar_topics` 回填为 `[{"topic":"作息","weight":7},{"topic":"职业","weight":3}]`。
+
+### 5f.3 四个被实测推翻的设计（详见 D-080~D-082）
+
+1. **虚拟线程让 worker 启动 36ms 后退出** —— `web-application-type: none` 下 JVM 只等非守护线程，而虚拟线程全是守护线程。改 `Thread.ofPlatform().daemon(false)`。
+2. **`spring.main.web-application-type: none` 下没有 `HttpSecurity` Bean** —— `SecurityConfig.securityFilterChain` 无条件依赖它导致启动失败。加 `@ConditionalOnWebApplication(SERVLET)`。
+3. **worker 永久 unhealthy** —— 运行时镜像没有 `redis-cli`，Dockerfile 的 HEALTHCHECK 又指向 8080。改为心跳落 `/tmp/diewei-worker.alive`，compose 用 shell 算术判年龄。
+4. **10 个循环同时报 Redis 超时但容器仍 healthy** —— `spring.data.redis.timeout` 默认 3000ms < `block-ms` 2000ms 加抖动余量。worker profile 抬到 10s。
+
+### 5f.4 冒烟
+
+- `bash database/scripts/smoke_agent.sh` → **`PASS=81 FAIL=0`**（第 3 批 62 条 + 新增 19 条：头像三态、成长档案聚合口径、并发 8 个建 3 个、同名 1205 不是 500）
+- 冒烟脚本自身做了三处自愈：并发 `curl -m 20` + 逐个 `wait $PID`、`reset_agent_limit()` 防中断残留、第 32 节从库里取真实 Agent 而非写死名字。
+
+### 5f.5 遗留（转入后续批次）
+
+| # | 项 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| H1 | `POST /personas/generate` 仍缺 | 无草稿生成 | 第 6 批（沿 D-070） |
+| H2 | `docker/.env` 的 `AES_MASTER_KEY` 长度 38，非法 | BYOK 全线 1612 | 生成 64 位 hex 或 32 字节 base64 |
+| H3 | `agent_setting` 仍无端点 | 温度/条数/开关用户改不了 | 待契约定夺（§7.0-2） |
+| H4 | 无真实 Provider Key | 网关真实调用未验证 | 阶段 7 |
 
 ---
 
@@ -544,7 +599,10 @@
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
 - ✅ 已创建 `diewei-server` / `diewei-admin-web` / `diewei-app` / `docker/`。
 - **`api`/`admin`/`worker` 三模块只有 pom，无真实纵向切片**：跑起来只有 `/actuator/health`。
-- **`docker compose` 的 `api`/`worker` 未构建启动**（AC-P5-09 未完成），阶段 7 前必须补。
+- ~~**`docker compose` 的 `api`/`worker` 未构建启动**（AC-P5-09 未完成），阶段 7 前必须补。~~
+  **✅ 2026-12-04 已补齐**：`gate_ac_p5_09.sh` 六组 16 条断言全绿（`AC_P5_09_PASSED`），
+  镜像 651MB、api/worker 双容器 healthy、worker 不监听端口、端到端 XADD→消费→XACK 全通。
+  详见 `docs/05-engineering/STAGE5_ACCEPTANCE_REPORT.md` 的「AC-P5-09 补记」一节。
 - **ArchUnit AR-01/AR-07 用 `allowEmptyShould(true)`**（`knowledge` 与 `admin` 包为空），域补齐后改回严格。
 - **后台 41 页只做 8 页**，未实现的页面清单写在 `router/index.ts` 注释。
 - **App 只有 3 页**（登录/注册/首页空态）。
@@ -570,7 +628,7 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成；**第 3 批遗留 6 条与 AC-P5-09 已于 2026-12-04 一并收尾**（见 §五之六）。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
@@ -580,18 +638,18 @@
 | 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验），4 个端点 | `V2:132-149`、`V4:28-150` |
 | 5 | **第 5 批** | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
 | 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic 协议）+ 补做 `POST /personas/generate`（D-070） | `MODULE_DESIGN.md` §7 |
-| 7 | 第 7 批 | 媒体与异步任务（worker 首次有真实消费者） | `job` 表、Redis Stream |
+| 7 | 第 7 批 | 媒体与异步任务（`worker` 已有消费框架，见 AC-P5-09；本批补真实 JobHandler） | `job` 表、Redis Stream |
 | 8 | 第 8 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC | `ADMIN_PAGE_LIST.md` |
 | 9 | 第 9 批 | 订阅与额度后台 + 支付意向 | `API_SPEC.md` subscription 段 |
 | 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
-| — | 跨批 | `docker build` 打通 api/worker（AC-P5-09）；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
+| — | 跨批 | ~~`docker build` 打通 api/worker（AC-P5-09）~~ **已补齐**；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
-### 7.0 第 5 批开工前需定夺（三条，均需用户拍板）
+### 7.0 开工前需定夺（原三条，2026-12-04 现状）
 
-1. **`ModelGateway` 的实现范围**：接一个真实供应商（DeepSeek 有公开 API，但需要 Key 与出网），还是先只做「协议适配 + 错误映射」骨架、由配置决定是否真发请求？后者能验证 `1603`/`1606`/`1611` 的映射，但**不产生真实回复**。
-2. **`agent_setting` 是否补端点**（第 4 批遗留 G5）：契约里没有该端点。补就要先改 `tools/api/` 源数据再重生成四份产物；不补则温度只能经 `PATCH /agents/{id}/model` 写到 `agent_model_config`（与 `agent_setting.temperature` 是两列，语义不同）。
-3. **`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**：BYOK 要能用必须先有建 Key 的路径；当前 `application.yml` 里**完全没有** aes/master 相关配置，`docker/.env` 的 `AES_MASTER_KEY` 也没被任何代码读取。
+1. ~~**`ModelGateway` 的实现范围**~~ **已定并已落地**：`diewei-gateway` 现有 10 个文件 1332 行，`OpenAiCompatibleAdapter` 646 行覆盖 SSE 解析、错误码映射（401/403→1601、402→1602、429→1607、404→1604、超时→1603、其余→1606）、熔断与指数退避重试。**但没有任何真实 Provider Key**（`grep -c 'sk-' docker/.env` = 0），所以真实上游调用仍未验证过——这是阶段 7 的事。
+2. **`agent_setting` 是否补端点**（第 4 批遗留 G5）：**仍未定夺**，契约里确实没有该端点。补就要先改 `tools/api/` 源数据再重生成四份产物；不补则温度只能经 `PATCH /agents/{id}/model` 写到 `agent_model_config`（与 `agent_setting.temperature` 是两列，语义不同）。
+3. **`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**：配置侧已就位（`application.yml` 新增 `diewei.crypto.aes-master-key: ${AES_MASTER_KEY:}`），但**仓库 `docker/.env` 里的 `AES_MASTER_KEY` 长度 38，既非 64 位 hex 也非 base64，启动期会打 ERROR 并让 BYOK 全线 1612**。CRUD 端点仍未做。
 
 ### 7.1 阶段 6 单批 DoD（每批都按这个过）
 
