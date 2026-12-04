@@ -2,6 +2,7 @@ package com.diewei.security.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -60,7 +61,15 @@ public class SecurityConfig {
         http
                 // 前后端分离 + JWT，无服务端会话，CSRF 令牌无处安放也无意义
                 .csrf(AbstractHttpConfigurer::disable)
-                .cors(AbstractHttpConfigurer::disable)
+                // 开 CORS 并复用 CorsConfig 的 CorsConfigurationSource。
+                //
+                // 这里必须开而不是关：开发态 Vue(5173) 与 Flutter Web(8081) 与后端
+                // 不同端口，浏览器会先发 OPTIONS 预检。关掉的话预检会一路走到
+                // AuthorizationFilter —— 它看到没带令牌就回 401，浏览器把 401 当作
+                // 「预检失败」，前端连报错都拿不到真实原因。
+                // 开启后 Spring Security 把 CorsFilter 放在自有过滤器之前，
+                // 预检被提前应答、不进鉴权链。
+                .cors(Customizer.withDefaults())
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)

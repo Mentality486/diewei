@@ -126,6 +126,18 @@ mybatis-plus:
       logic-not-delete-value: 'null'
 
 diewei:
+  # 跨域白名单（CorsProperties）。开发态默认放行三个本地前端端口；
+  # 生产由 Nginx 同域反代，不需要跨域，故部署时留空即可。
+  cors:
+    allowed-origins:
+      - http://localhost:5173
+      - http://127.0.0.1:5173
+      - http://localhost:8081
+      - http://127.0.0.1:8081
+      - http://localhost:8082
+      - http://127.0.0.1:8082
+    allow-credentials: false
+    max-age: 600
   jwt:
     issuer: diewei
     clock-skew: 30s

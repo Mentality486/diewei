@@ -9,6 +9,7 @@ analyzer:
     - build/**
     - android/**
     - ios/**
+    - web/**
   language:
     # 隐式强转一律报错：`json['id'] as int` 在字段缺失时会抛 TypeError，
     # 而 `strict-casts` 逼着先判空再转，错误在编译期暴露而不是线上。
