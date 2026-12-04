@@ -1,0 +1,46 @@
+# =====================================================================
+# worker profile —— 后台异步执行实例（容器名 diewei-worker）
+#
+# 与 api 的差别必须落在配置上，否则「两个 profile」只是自欺欺人：
+#   1. 不监听任何 HTTP 端口（web-application-type: none），
+#      因此也不会装配 Servlet 过滤链与 CORS 拦截；
+#   2. 不跑 Flyway（compose 里也置了 DIEWEI_FLYWAY_ENABLED=false）——
+#      迁移只由 api 执行一次，两个实例并发迁移会撞 Flyway 的库级锁；
+#   3. 不暴露任何 Web 端点，因此也**不能**用 HTTP 健康检查探活，
+#      compose 侧对 worker 只做「进程存活」判定（见 docker-compose.yml 注释）。
+#
+# 为什么不是「同一个镜像不改配置、靠 command 传参数」：Spring 的
+# profile 文件是随包发布的，能保证「镜像里跑的就是仓库里写的」；
+# 用命令行拼一长串 --spring.xxx= 覆盖则无法被 review、也无法被
+# 冒烟脚本断言。
+# =====================================================================
+spring:
+  main:
+    # 关键项：worker 是纯后台进程。不关掉 Servlet 容器的话，worker 也会
+    # 去监听 8080，两个容器抢同一个端口，且它会以 api 的身份对外响应。
+    web-application-type: none
+
+mybatis-plus:
+  global-config:
+    banner: false
+
+diewei:
+  runtime:
+    role: worker
+  worker:
+    # Redis Stream 队列名。消费组由 WorkerRuntime 启动时幂等创建：
+    # 消费组不存在时 XREADGROUP 会报 NOGROUP，所以「先建组」是消费的前提，
+    # 而不是可选的初始化步骤。
+    stream-key: ${DIEWEI_WORKER_STREAM:diewei:queue:jobs}
+    consumer-group: ${DIEWEI_WORKER_GROUP:diewei-worker}
+    # 消费者名必须每个实例唯一，否则同组内多个实例会被当成同一个消费者，
+    # 「未确认消息」会全部堆到同一个名字下，扩容后无法定位是哪个实例挂的。
+    consumer-name: ${DIEWEI_WORKER_NAME:worker-${HOSTNAME:local}}
+    # 单次读取的阻塞毫秒与批量条数：阻塞太短会空转烧 CPU，太长会让
+    # 优雅停机多等一个阻塞周期。
+    block-ms: ${DIEWEI_WORKER_BLOCK_MS:2000}
+    batch-size: ${DIEWEI_WORKER_BATCH:16}
+    # 未注册类型 / 处理抛异常的消息投递到这条死信流，而不是无限重投：
+    # 一条毒消息在 XREADGROUP + 未 ACK 的模型下会被反复投给同一个消费者，
+    # 形成事实上的死循环（AGENTS.md §5 质量禁令 8「不做无退避的无限重试」）。
+    dead-letter-key: ${DIEWEI_WORKER_DLQ:diewei:queue:jobs:dlq}

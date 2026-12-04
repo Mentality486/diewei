@@ -1,5 +1,7 @@
 package com.diewei.gateway.provider;
 
+import com.diewei.gateway.route.ModelRoute;
+
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +15,12 @@ import java.util.Map;
  * <p><b>为什么 {@code stream} 返回 {@link ChatStream} 而不是 {@code Flux}</b>：
  * 项目用 Spring MVC 阻塞模型（TECH_STACK_DECISION §2.4），引入 Reactor 类型会把
  * 响应式语义漏进上层，最终逼着整条链路改成响应式。
+ *
+ * <p><b>为什么入参是 {@link ModelRoute} 而不是「凭据 + 地址」两个散参数</b>（D-078）：
+ * 真实上游的差异不止是 Key 和 Base URL——还有协议路径（{@code /chat/completions}
+ * vs {@code /messages}）、超时、认证头位置、是否支持流式、私有请求头。
+ * 这些都属于「部署语义」，一起由 {@code model_provider} 表给出。
+ * 拆成散参数会让每加一个差异就要改一次接口签名。
  */
 public interface ModelProviderAdapter {
 
@@ -23,34 +31,40 @@ public interface ModelProviderAdapter {
      * 发起流式对话。
      *
      * <p>实现必须：①不吞异常；②在 {@link ChatStream#close()} 中释放连接；
-     * ③上游超时映射 {@code 1603}、上游返回错误映射 {@code 1606}（D-048）。
+     * ③上游超时映射 {@code 1603}、上游 4xx/5xx 映射 {@code 1606}
+     * （例外：401/403 → {@code 1601}，402 → {@code 1602}，429 → {@code 1607}，
+     * 404 模型不存在 → {@code 1604}；见 D-048 与 D-079）。
      *
-     * @param request    归一化后的请求
-     * @param credential 解密后的凭据
+     * @param route   路由（含明文密钥，仅存活于本次调用）
+     * @param request 归一化后的请求
      * @return 可迭代的流（调用方负责 close）
      */
-    ChatStream stream(ChatRequest request, ProviderCredential credential);
+    ChatStream stream(ModelRoute route, ChatRequest request);
 
     /**
      * 非流式对话（用于摘要、记忆提取等不需要逐字输出的场景）。
      *
-     * @param request    请求
-     * @param credential 凭据
+     * @param route   路由
+     * @param request 请求
      * @return 完整结果
      */
-    ChatCompletion complete(ChatRequest request, ProviderCredential credential);
+    ChatCompletion complete(ModelRoute route, ChatRequest request);
 
     /**
      * 向量化。
      *
-     * @param request    文本列表与模型名
-     * @param credential 凭据
+     * @param route   路由
+     * @param request 文本列表与模型名
      * @return 向量结果
      */
-    EmbeddingResult embed(EmbeddingRequest request, ProviderCredential credential);
+    EmbeddingResult embed(ModelRoute route, EmbeddingRequest request);
 
     /**
-     * 探活：用于后台「测试连接」按钮（A-40）。
+     * 探活：用于「测试连接」按钮（A-40）。
+     *
+     * <p><b>为什么这里只要凭据、不要路由</b>：验一把钥匙只关「这个 Key 能不能连通
+     * 这个地址」，与用哪个模型无关。BYOK 页面上用户还没选模型就要测连通性，
+     * 硬塞一个 {@code ModelRoute} 会逼调用方伪造模型字段。
      *
      * @param credential 待验证凭据
      * @return 探活结果
@@ -61,7 +75,7 @@ public interface ModelProviderAdapter {
 
     /** Provider 协议类型。与 {@code model_provider.protocol} 的 CHECK 约束一致。 */
     enum ProviderProtocol {
-        /** OpenAI 及其兼容层（国内多数厂商）。 */
+        /** OpenAI 及其兼容层（国内多数厂商、本地中转网关）。 */
         OPENAI,
         /** Anthropic Claude。 */
         ANTHROPIC,
@@ -161,10 +175,34 @@ public interface ModelProviderAdapter {
     /**
      * 探活结果。
      *
-     * @param ok        是否连通
+     * <p>{@code status} 直接对应契约 {@code ApiKeyTestResult.status}
+     * （{@code VERIFIED}/{@code INVALID}/{@code UNREACHABLE}），
+     * 不用「ok 布尔 + 猜 message」来表达——后者会让上层只能靠字符串匹配分派。
+     *
+     * @param status    结论
      * @param latencyMs 往返耗时（毫秒）
-     * @param message   失败原因（不含密钥本身）
+     * @param models    上游可见的模型名（探活成功时非空，便于前端展示「这把钥匙能用哪些模型」）
+     * @param message   失败原因（<b>不含密钥本身</b>）
      */
-    record CapabilityProbe(boolean ok, long latencyMs, String message) {
+    record CapabilityProbe(ProbeStatus status, long latencyMs, List<String> models, String message) {
+
+        /** 探活结论。 */
+        public enum ProbeStatus {
+            /** 连通且鉴权通过。 */
+            VERIFIED,
+            /** 鉴权失败（401/403），<b>钥匙本身不对</b>。 */
+            INVALID,
+            /** 网络不通、超时、5xx——钥匙可能是好的，环境有问题，<b>不应把状态改成 INVALID</b>。 */
+            UNREACHABLE
+        }
+
+        public CapabilityProbe {
+            models = models == null ? List.of() : List.copyOf(models);
+        }
+
+        /** 是否成功。 */
+        public boolean ok() {
+            return status == ProbeStatus.VERIFIED;
+        }
     }
 }

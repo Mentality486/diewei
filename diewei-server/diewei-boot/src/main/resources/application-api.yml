@@ -1,0 +1,37 @@
+# =====================================================================
+# api profile —— 面向外部请求的 Web 实例（容器名 diewei-api）
+#
+# 只写「与 application.yml 不同」的部分。Spring Boot 会把
+# application.yml 与 application-api.yml 合并，后者优先。
+#
+# 这个 profile 存在的唯一目的，是让 `--spring.profiles.active=api`
+# 不再是一个「写了但没有任何效果」的空开关：AC-P5-09 要求
+# api 与 worker 两个镜像都能真正跑起来，而两者的差别必须在配置里
+# 有据可查，否则「两个 profile」就是自欺欺人。
+# =====================================================================
+spring:
+  main:
+    # Web 实例必须有 Servlet 容器。显式写出来而不是靠默认值：
+    # 默认值哪天被 worker 那侧的设置影响，排查成本极高。
+    web-application-type: servlet
+
+server:
+  # 容器内固定 8080（compose 用它做端口映射与健康检查）。
+  # 不在容器里暴露其他端口，避免与宿主端口规划打架。
+  port: ${DIEWEI_PORT:8080}
+
+management:
+  endpoint:
+    health:
+      # 容器健康检查打的是 /actuator/health，需要匿名可读。
+      # when-authorized 会让 Docker healthcheck 永远 401，容器永远 unhealthy。
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        # api 实例暴露完整指标；worker 只需要 health。
+        include: health,info,metrics,prometheus
+
+diewei:
+  runtime:
+    role: api
