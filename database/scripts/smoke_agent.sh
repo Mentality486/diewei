@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# Agent 与人格纵向切片冒烟（阶段 6 第 3 批）。
+#
+# 端口与 smoke_auth.sh 保持一致用 18099（18080 被本机另一个 Java 应用占用过）。
+# 这个脚本自带账号准备：注册 → 直接用 SQL 置 email_verified → 登录拿 token，
+# 这样它既能独立跑，也能在 smoke_auth.sh 之后跑（邮箱用时间戳生成，不冲突）。
+set -uo pipefail
+PORT=18099
+BASE="http://127.0.0.1:$PORT"
+LOG=/tmp/_agent_smoke.log
+cd /home/wangchong/projects/diewei/diewei-server || exit 1
+
+if ss -lnt "sport = :$PORT" 2>/dev/null | grep -q LISTEN; then
+  echo "FATAL: 端口 $PORT 已被占用，先换一个端口再跑"
+  exit 1
+fi
+
+rm -f "$LOG"
+ENV_FILE=/home/wangchong/projects/diewei/docker/.env
+DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)
+REDIS_PASSWORD=$(grep -E '^REDIS_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)
+JWT_USER_SECRET=$(grep -E '^JWT_USER_SECRET=' "$ENV_FILE" | cut -d= -f2-)
+JWT_ADMIN_SECRET=$(grep -E '^JWT_ADMIN_SECRET=' "$ENV_FILE" | cut -d= -f2-)
+
+export DIEWEI_DB_PASSWORD="$DB_PASSWORD"
+export DIEWEI_REDIS_PORT=6380
+export DIEWEI_REDIS_PASSWORD="$REDIS_PASSWORD"
+export DIEWEI_JWT_USER_SECRET="$JWT_USER_SECRET"
+export DIEWEI_JWT_ADMIN_SECRET="$JWT_ADMIN_SECRET"
+
+# 清限流计数键：本轮会连打十几次 /agents，user.write 是 120/min，
+# 但 agent 的读接口也是 600/min——不清的话连跑两轮就可能被挡，
+# 表现为「业务全错」而实际是限流工作正常。
+docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning \
+  --scan --pattern 'diewei:rl:*' 2>/dev/null | while read -r k; do
+  [ -z "$k" ] && continue
+  docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DEL "$k" >/dev/null 2>&1
+done
+
+java -jar diewei-boot/target/diewei-boot-1.0.0-SNAPSHOT.jar \
+  --spring.profiles.active=dev \
+  --server.port=$PORT \
+  > "$LOG" 2>&1 &
+PID=$!
+
+READY=0
+for i in $(seq 1 120); do
+  if grep -q "Started DieweiApplication" "$LOG" 2>/dev/null; then READY=1; break; fi
+  if ! kill -0 $PID 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ "$READY" != "1" ]; then
+  echo "FATAL: 应用未在 120 秒内启动"
+  tail -60 "$LOG"
+  kill $PID 2>/dev/null
+  exit 1
+fi
+trap 'kill $PID 2>/dev/null' EXIT
+
+pass=0; fail=0
+check() { # name expected actual
+  if [ "$2" = "$3" ]; then echo "PASS  $1  ($3)"; pass=$((pass+1));
+  else echo "FAIL  $1  期望 $2 实际 $3"; fail=$((fail+1)); fi
+}
+# 从响应体取字段，取不到给空串（避免 python 抛异常把整个脚本带崩）
+jget() { python3 -c "import sys,json;d=json.load(sys.stdin);print(d$1)" 2>/dev/null; }
+
+echo "=== 0 健康检查 ==="
+HEALTH=0
+for i in $(seq 1 15); do
+  HEALTH=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/actuator/health")
+  [ "$HEALTH" = "200" ] && break
+  sleep 1
+done
+check "actuator/health" 200 "$HEALTH"
+
+echo "=== 1 准备账号 ==="
+EMAIL="agent$(date +%s)@example.com"
+PW="AgentPass123"
+BODY=$(curl -s -X POST "$BASE/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\",\"displayName\":\"Agent冒烟\",\"platform\":\"WEB\"}")
+check "注册 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+docker exec diewei-postgres psql -U diewei -d diewei -c \
+  "UPDATE app_user SET email_verified = TRUE WHERE email_normalized = lower('$EMAIL')" >/dev/null 2>&1
+BODY=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PW\",\"deviceId\":\"agentdevice0001\",\"platform\":\"WEB\"}")
+ACC=$(echo "$BODY" | jget '["data"]["accessToken"]')
+check "登录拿到 token" "True" "$([ -n "$ACC" ] && echo True || echo False)"
+AUTH="Authorization: Bearer $ACC"
+
+echo "=== 2 初始 Agent 列表应为空 ==="
+BODY=$(curl -s "$BASE/api/v1/agents" -H "$AUTH")
+check "列表 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "列表初始为 0 条" "0" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["items"]))' 2>/dev/null)"
+check "hasMore=false" "False" "$(echo "$BODY" | jget '["data"]["hasMore"]')"
+
+echo "=== 3 无人格创建应 1206 ==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"name":"空人格"}')
+check "空人格 1206" "1206" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 4 名称超长应 1001（DTO 先拦） ==="
+LONGNAME=$(python3 -c 'print("a"*40)')
+BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"$LONGNAME\",\"identityText\":\"x\"}")
+check "名称超长 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 5 创建 Agent（201） ==="
+BODY=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/v1/agents" -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"小迭","identityText":"你是用户的长期伙伴，说话简洁。","personalityTraits":["沉稳","直接","好奇"],"greetingText":"又见面了。"}')
+HTTP=$(echo "$BODY" | tail -1)
+JSON=$(echo "$BODY" | head -n -1)
+echo "$JSON"
+check "创建返回 201" 201 "$HTTP"
+check "创建 code=0" "0" "$(echo "$JSON" | jget '["code"]')"
+AGENT_ID=$(echo "$JSON" | jget '["data"]["id"]')
+check "创建 has name" "小迭" "$(echo "$JSON" | jget '["data"]["name"]')"
+check "创建 status=ACTIVE" "ACTIVE" "$(echo "$JSON" | jget '["data"]["status"]')"
+check "创建 isDefault=true" "True" "$(echo "$JSON" | jget '["data"]["isDefault"]')"
+check "创建 personaVersion=1" "1" "$(echo "$JSON" | jget '["data"]["personaVersion"]')"
+# 默认 CHAT 模型来自 model_definition.is_default（V6 种子里是 deepseek-chat）。
+# 这条断言同时验证了「建 Agent 时确实写了 agent_model_config」。
+check "创建带默认模型" "deepseek-chat" "$(echo "$JSON" | jget '["data"]["modelCode"]')"
+
+echo "=== 6 已达上限再建应 1201（FRE agent_limit=1）==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"name":"第二个","identityText":"另一个身份"}')
+echo "$BODY"
+check "超限 1201" "1201" "$(echo "$BODY" | jget '["code"]')"
+check "1201 带 current" "1" "$(echo "$BODY" | jget '["data"]["current"]')"
+check "1201 带 limit" "1" "$(echo "$BODY" | jget '["data"]["limit"]')"
+
+echo "=== 7 列表有 1 条 ==="
+BODY=$(curl -s "$BASE/api/v1/agents" -H "$AUTH")
+check "列表 1 条" "1" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["items"]))' 2>/dev/null)"
+
+echo "=== 8 详情 ==="
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH")
+check "详情 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "详情 totalMessages=0" "0" "$(echo "$BODY" | jget '["data"]["totalMessages"]')"
+
+echo "=== 9 越权：别人的 Agent 应 1202（用不存在的 id 模拟） ==="
+BODY=$(curl -s "$BASE/api/v1/agents/99999999" -H "$AUTH")
+check "不存在 1202" "1202" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 10 读人格 ==="
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/persona" -H "$AUTH")
+echo "$BODY"
+check "人格 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "人格 versionNo=1" "1" "$(echo "$BODY" | jget '["data"]["versionNo"]')"
+check "人格 traits 3 项" "3" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["personalityTraits"]))' 2>/dev/null)"
+check "人格 greeting" "又见面了。" "$(echo "$BODY" | jget '["data"]["greetingText"]')"
+
+echo "=== 11 改人格（乐观锁 v1）==="
+BODY=$(curl -s -X PUT "$BASE/api/v1/agents/$AGENT_ID/persona" -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d '{"versionNo":1,"identityText":"你是用户的长期伙伴，说话简洁但不敷衍。","behaviorRules":["不编造事实","不确定时直说"]}')
+echo "$BODY"
+check "改人格 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "改人格 versionNo=2" "2" "$(echo "$BODY" | jget '["data"]["versionNo"]')"
+check "改人格 isUserEdited=true" "True" "$(echo "$BODY" | jget '["data"]["isUserEdited"]')"
+# 没传的字段必须保持原值（不是被清空）——这是合并语义的关键断言。
+check "未传字段保留 traits" "3" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["personalityTraits"]))' 2>/dev/null)"
+check "未传字段保留 greeting" "又见面了。" "$(echo "$BODY" | jget '["data"]["greetingText"]')"
+
+echo "=== 12 用过期版本号改应 1204 ==="
+BODY=$(curl -s -X PUT "$BASE/api/v1/agents/$AGENT_ID/persona" -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d '{"versionNo":1,"identityText":"基于旧版本覆盖"}')
+echo "$BODY"
+check "版本冲突 1204" "1204" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 13 版本列表（应有 v1 与 v2）==="
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/persona/versions" -H "$AUTH")
+echo "$BODY" | head -c 900; echo
+check "版本列表 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "版本条数=2" "2" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["items"]))' 2>/dev/null)"
+check "最新版本在前 v2" "2" "$(echo "$BODY" | jget '["data"]["items"][0]["versionNo"]')"
+check "v1 changeType=GUIDED" "GUIDED" "$(echo "$BODY" | jget '["data"]["items"][1]["changeType"]')"
+
+echo "=== 14 分页 limit=1 应 hasMore=true 且有 nextCursor ==="
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/persona/versions?limit=1" -H "$AUTH")
+check "limit=1 条数=1" "1" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["items"]))' 2>/dev/null)"
+check "limit=1 hasMore=true" "True" "$(echo "$BODY" | jget '["data"]["hasMore"]')"
+check "limit=1 nextCursor=2" "2" "$(echo "$BODY" | jget '["data"]["nextCursor"]')"
+
+echo "=== 15 回滚到 v1（生成 v3，历史不截断）==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/persona/versions/1/rollback" -H "$AUTH")
+echo "$BODY"
+check "回滚 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "回滚后 versionNo=3" "3" "$(echo "$BODY" | jget '["data"]["versionNo"]')"
+check "回滚后内容恢复为 v1" "你是用户的长期伙伴，说话简洁。" "$(echo "$BODY" | jget '["data"]["identityText"]')"
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/persona/versions" -H "$AUTH")
+check "回滚后历史共 3 版" "3" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["items"]))' 2>/dev/null)"
+check "v3 changeType=ROLLBACK" "ROLLBACK" "$(echo "$BODY" | jget '["data"]["items"][0]["changeType"]')"
+
+echo "=== 16 回滚到不存在的版本应 1004 ==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/persona/versions/99/rollback" -H "$AUTH")
+check "回滚不存在版本 1004" "1004" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 17 成长档案：未对话应 1207 ==="
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/growth" -H "$AUTH")
+echo "$BODY"
+check "未对话 1207" "1207" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 18 改基本信息 ==="
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"name":"小迭改","shortIntro":"长期伙伴"}')
+echo "$BODY"
+check "改基本信息 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "改后 name" "小迭改" "$(echo "$BODY" | jget '["data"]["name"]')"
+check "改后 shortIntro" "长期伙伴" "$(echo "$BODY" | jget '["data"]["shortIntro"]')"
+
+echo "=== 19 重名应撞唯一索引 → 需给出明确错误而非 500 ==="
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"name":"小迭改"}')
+check "同名改回自己 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 20 归档 ==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/archive" -H "$AUTH")
+check "归档 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "归档后 status=ARCHIVED" "ARCHIVED" "$(echo "$BODY" | jget '["data"]["status"]')"
+echo "=== 21 归档后改人格应 1203 ==="
+BODY=$(curl -s -X PUT "$BASE/api/v1/agents/$AGENT_ID/persona" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"identityText":"归档后不该能改"}')
+check "归档后改人格 1203" "1203" "$(echo "$BODY" | jget '["code"]')"
+echo "=== 22 归档后仍可改名（不涉及对话能力） ==="
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"name":"归档后改名"}')
+check "归档后改名 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 23 归档腾出名额：此时可再建一个 ==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"name":"第二个","identityText":"归档后新建的身份"}')
+echo "$BODY"
+check "归档后可再建 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+SECOND_ID=$(echo "$BODY" | jget '["data"]["id"]')
+# 归档的那个不算「活跃」，所以新建的接过默认标记——这既是业务预期
+# （用户打开 App 要有一个默认 Agent），也是 ux_agent_user_default 能容纳的行为：
+# 插入前 AgentTx 会先清掉旧默认，否则归档行仍满足索引条件（它只有 status 变化，
+# deleted_at 仍为 NULL），插入会撞唯一索引。
+check "新 Agent 接过默认标记" "True" "$(echo "$BODY" | jget '["data"]["isDefault"]')"
+
+echo "=== 24 恢复归档的 Agent：此时两个 ACTIVE，超上限应 1201 ==="
+BODY=$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/restore" -H "$AUTH")
+echo "$BODY"
+check "恢复超限 1201" "1201" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 25 删掉第二个再恢复第一个 ==="
+BODY=$(curl -s -X DELETE "$BASE/api/v1/agents/$SECOND_ID" -H "$AUTH")
+check "删除 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/restore" -H "$AUTH")
+check "恢复成功 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "恢复后 status=ACTIVE" "ACTIVE" "$(echo "$BODY" | jget '["data"]["status"]')"
+
+echo "=== 26 删除后查不到（1202）==="
+BODY=$(curl -s "$BASE/api/v1/agents/$SECOND_ID" -H "$AUTH")
+check "已删 Agent 1202" "1202" "$(echo "$BODY" | jget '["code"]')"
+
+echo "=== 27 未登录访问应 401 ==="
+check "未登录取列表" 401 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/agents")"
+
+echo "=== 28 落库核对 ==="
+docker exec diewei-postgres psql -U diewei -d diewei -t -c \
+  "SELECT 'agent_rows=' || count(*) FROM agent WHERE user_id = (SELECT id FROM app_user WHERE email_normalized = lower('$EMAIL'))"
+docker exec diewei-postgres psql -U diewei -d diewei -t -c \
+  "SELECT 'persona_versions=' || count(*) FROM agent_persona_version WHERE agent_id = $AGENT_ID"
+docker exec diewei-postgres psql -U diewei -d diewei -t -c \
+  "SELECT 'model_configs=' || count(*) FROM agent_model_config WHERE agent_id = $AGENT_ID"
+docker exec diewei-postgres psql -U diewei -d diewei -t -c \
+  "SELECT 'growth_rows=' || count(*) FROM agent_growth_profile WHERE agent_id = $AGENT_ID"
+docker exec diewei-postgres psql -U diewei -d diewei -t -c \
+  "SELECT 'settings_rows=' || count(*) FROM agent_setting WHERE agent_id = $AGENT_ID"
+
+echo
+echo "==== 结果 PASS=$pass FAIL=$fail ===="
+exit $fail

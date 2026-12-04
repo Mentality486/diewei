@@ -46,10 +46,28 @@ public record ApiResponse<T>(
 
     /** 失败响应，覆盖提示文案（用于带上字段级细节，但不得泄露堆栈）。 */
     public static <T> ApiResponse<T> fail(ErrorCode errorCode, String detail) {
+        return fail(errorCode, detail, null);
+    }
+
+    /**
+     * 失败响应，同时带上结构化附加数据。
+     *
+     * <p>为什么失败响应也要能带 {@code data}：契约里有几处明确要求
+     * （{@code ERROR_CODES.md} 的 1103 要 {@code data.lockedUntil}、
+     * 1201 要 {@code data.current/limit}、1204 要预期/实际版本号）。
+     * 客户端要靠这些字段渲染倒计时或「已用 1/1」，塞进 {@code message}
+     * 只能正则抠字符串。
+     *
+     * <p>之前的实现只有两参数版本，导致 {@code payload} 一路传到
+     * {@code buildWithStatus} 后<b>被静默丢弃</b>（那里调的是
+     * {@code ApiResponse.fail(code, msg)}，data 恒为 null）——
+     * 首轮冒烟实测「1201 响应缺 current/limit」就是这个原因。
+     */
+    public static <T> ApiResponse<T> fail(ErrorCode errorCode, String detail, T data) {
         return new ApiResponse<>(
                 errorCode.code(),
                 detail == null ? errorCode.message() : detail,
-                null,
+                data,
                 RequestIdHolder.current(),
                 Instant.now().toEpochMilli()
         );

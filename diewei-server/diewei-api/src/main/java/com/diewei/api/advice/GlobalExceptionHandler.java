@@ -175,7 +175,10 @@ public class GlobalExceptionHandler {
     private static <T> ResponseEntity<ApiResponse<T>> buildWithStatus(
             int status, ErrorCode code, String message, T data) {
         String msg = (message == null || message.isBlank()) ? code.message() : message;
-        ApiResponse<T> body = ApiResponse.fail(code, msg);
+        // data 必须原样带出去：1103 的 lockedUntil、1201 的 current/limit、
+        // 1204 的 expected/actual 都在 ErrorCode 的契约里写明要放在 data。
+        // 早先这里调的是 fail(code, msg)（两参版），data 被静默吞掉。
+        ApiResponse<T> body = ApiResponse.fail(code, msg, data);
         return ResponseEntity.status(status).body(body);
     }
 }
