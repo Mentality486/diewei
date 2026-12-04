@@ -243,6 +243,8 @@
 - [x] **单测 8 个**：`ModelServiceRulesTest`（用途映射 / 能力可用性 / 温度 / 凭据模式三态 / 类型过滤）
 - [x] **冒烟 57 条断言全绿**：`database/scripts/smoke_model.sh`（含直插库造带图消息验 1605）
 - [x] **六组门禁全绿**：`database/scripts/gate_stage6_batch4.sh` → `ALL_GATES_PASSED`
+- [x] **`agent_setting` 七个可调项端点**（2026-12-04 补全，见 `PROJECT_PROGRESS.md` §五之七 / D-083、D-084）：契约新增 `GET`/`PATCH /api/v1/agents/{id}/settings`，四份产物重生成（157 接口 / 111 错误码 / 219 schema）；`AgentSettingService` 245 行 + 3 个 record + `AgentSettingRulesTest` 11 用例；冒烟第 33 节 37 条断言
+- [x] **门禁扩到七组**：第 7 组跑 `smoke_agent.sh`（118 条），否则 `agent_setting` 只有单测没有端到端
 
 ### 阶段 6 第 4 批遗留待决
 
@@ -250,7 +252,8 @@
 - [ ] **`user_api_key` 无 CRUD 端点**：契约有 `GET/POST/PATCH/DELETE /api/v1/user/api-keys` 四个端点，属第 5 批。没有创建路径，BYOK 分支实际不可达
 - [ ] **`modelType=IMAGE` 与 `VISION` 返回相同结果（都空）**（D-074）：契约写 `IMAGE`、库写 `VISION`，两边都收但不做映射，客户端可能误以为两者等价。需产品侧定夺统一用哪个词
 - [ ] **辅助用途的 `maxOutputTokens`/`fallbackModelId` 无写入路径**：`agent_model_config` 有这两列，但契约的 `ModelSwitchRequest` 不含，当前只能保持默认 NULL
-- [ ] **`agent_setting` 仍无读写端点**：温度/最大输出/上下文条数/记忆开关/知识库开关/TTS/额外提示词七个可调项，用户改不了。**契约本就没有该端点**，按禁令 9 不擅自加；需用户定夺是先改契约补端点，还是接受「温度只能经模型入口设」
+- [x] ~~**`agent_setting` 仍无读写端点**~~ → **2026-12-04 已补**（D-083/D-084，见 `PROJECT_PROGRESS.md` §五之七）。遗留一个语义点：`agent_model_config.temperature` / `maxOutputTokens` 会盖过 `agent_setting` 的同名列，前端须在 UI 上说明优先级，否则用户会以为设置没生效
+- [ ] **冒烟脚本共用端口 18099 的时序问题**（已修，登记以免回退）：`smoke_model.sh` 与 `smoke_agent.sh` 在门禁里连着跑，前一个 `trap kill` 到套接字真正释放之间有窗口，后一个的 `ss` 探测会误判「端口被占用」。两个脚本现都改为「最多等 30 秒让端口释放」，**不要再改回裸探测**
 - [ ] **`1612 BYOK_NOT_ENABLED` 未使用**：V6 种子的 FREE 套餐 `features.byok=true`，判定恒通过。待套餐体系落地后接入
 - [ ] **R-SEC-02 的新待确认点：`UserApiKey.getEncryptedKey()` 目前无调用方**：第 5 批接入解密时必须确认它不会出现在任何响应体（`toString`/JSON 序列化/日志）。当前三个查询路径（`findOwned`/`countActive`/`listActiveProviderIds`）都没有泄露面
 - [ ] **并发创建仍可突破 `agent_limit`**（沿用第 3 批，见 `RISK_REGISTER` R-ARC-08）：本批不涉及创建，未修

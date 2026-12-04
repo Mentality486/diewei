@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-04（第 3 批遗留 6 条收尾 + AC-P5-09「api/worker 镜像」补齐）
-**当前阶段**：阶段 6（模块开发）第 4 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 5 批（会话与消息 + 流式 + 额度预扣/结算真并发 + `user_api_key` 四端点；开工前仍需定夺 §7.0 第 2、3 条）
+**最后更新**：2026-12-04（第 4 批补全：`agent_setting` 七个可调项端点）
+**当前阶段**：阶段 6（模块开发）第 4 批 — **已完成（含 §7.0-2 已定夺并落地），等待用户审核**
+**下一阶段**：阶段 6 第 5 批（会话与消息 + 流式 + 额度预扣/结算真并发 + `user_api_key` 四端点；开工前仍需定夺 §7.0 第 3 条 `AES_MASTER_KEY`）
 
 ---
 
@@ -589,8 +589,72 @@
 | --- | --- | --- | --- |
 | H1 | `POST /personas/generate` 仍缺 | 无草稿生成 | 第 6 批（沿 D-070） |
 | H2 | `docker/.env` 的 `AES_MASTER_KEY` 长度 38，非法 | BYOK 全线 1612 | 生成 64 位 hex 或 32 字节 base64 |
-| H3 | `agent_setting` 仍无端点 | 温度/条数/开关用户改不了 | 待契约定夺（§7.0-2） |
+| H3 | ~~`agent_setting` 仍无端点~~ | 温度/条数/开关用户改不了 | ✅ **已补**，见 §五之七 |
 | H4 | 无真实 Provider Key | 网关真实调用未验证 | 阶段 7 |
+
+---
+
+## 五之七、阶段 6 完成明细（第 4 批补全：`agent_setting` 七个可调项）
+
+### 5g.1 为什么会有「补全」这一节
+
+第 4 批原本只做了 `agent_model_config`（换模型 / BYOK 绑定），把 `agent_setting` 的七个可调项挂着（验收报告 §9.2 G5、§五之六 H3）。原因很实在：**契约里根本没有这组端点**，`grep -rn "historyMessageLimit\|memoryEnabled\|knowledgeEnabled\|extraTts\|extraPrompt" tools/api/ docs/04-api/` 三处零命中。按禁令 9 不擅自扩边界，于是挂账等用户确认。
+
+用户本轮确认要做，因此按「契约先行」补齐：改 `tools/api/` 源 → 重跑生成器 → 写后端 → 冒烟 → 门禁 → 文档。
+
+### 5g.2 产出
+
+| 层 | 内容 |
+| --- | --- |
+| 契约 | `api_schemas.py` 新增 `AgentSettingDto`（9 字段）/ `AgentSettingUpdateRequest`（7 字段）；`api_endpoints.py` 新增 `GET`/`PATCH /api/v1/agents/{id}/settings`（`cat=4`，`tags=["Agent 设置"]`，限流分别 `user.read`/`user.write`。重生成后 **157 接口 / 111 错误码 / 219 schema** |
+| domain | `AgentSettingMapper` 新增 `updateSetting(...)`：`<script>`+`<set>`，每个可空列配显式清空开关，`updated_at` 无条件进 SET |
+| application | `AgentSettingService`（245 行）、`AgentSettingCommand`、`AgentSettingView` |
+| api | `AgentSettingUpdateRequest`（7 字段 + Bean Validation 边界）、`AgentController` 加 2 个映射（15 → 17） |
+| test | `AgentSettingRulesTest`（11 用例） |
+| 脚本 | `smoke_agent.sh` 扩到 **545 行 / 118 条断言**（新增第 33 节 37 条）；`gate_stage6_batch4.sh` 从六组扩到 **七组**（第 7 组跑 `smoke_agent.sh`） |
+
+规模：本批（含此前第 4 批）main **191 文件 / 17086 行**（+4/+394），test **11 文件 / 1596 行**（+1/+231），单测 **93 用例**（+11），端点 **36 个**（+2）。
+
+### 5g.3 四个设计取舍（D-083 / D-084）
+
+- **归 `cat=4` 而不是新建第 31 类**：`gen_openapi.py` 的 `CAT_NAMES` 是 1..30 闭集，加第 31 类要连带改「30 类接口」的文档口径与章节序号，收益不抵成本。用 `tags=["Agent 设置"]` 就能让 OpenAPI 分组可读。
+- **`PATCH` 而不是 `PUT`**：整体替换要求客户端回传全部七项，老客户端会把用户新配的项静默重置。**隐性数据丢失比改不掉危险**。
+- **只有 `extraPrompt` 用三态 `PatchField`**：它需要「不传=不变 / 显式 null=清空」；六个 `NOT NULL` 列没有 null 语义，包一层只会让「传 null」变成需要额外解释的非法输入。
+- **`isEmpty()` 必须把 `Boolean.FALSE` 与 `PatchField.cleared()` 都算非空**：写成 `if (memoryEnabled)` 会把「明确关掉记忆」当成没传，这个开关就永远关不掉。已在单测里钉死。
+
+### 5g.4 三个测试自身的缺陷（第三次复现，教训已进 5e.4）
+
+| # | 现象 | 根因 | 修法 |
+| --- | --- | --- | --- |
+| 1 | 「默认模型 = deepseek-chat」红，实际是 `never-stuck` | 并行会话的 V9 迁移改了 `model_definition.is_default`；断言把「种子数据长什么样」变成了隐藏前置条件 | 期望值改成从库读 `SELECT code ... WHERE is_default`，**断言强度不变但不写死** |
+| 2 | 「默认 temperature = 0.70」红，实际 `0.7` | JSON 是 `0.70`，`python3 json.load` 后是 float `0.7`，字符串比对误报 | 改成 `abs(x-0.7) < 1e-9` 数值比 |
+| 3 | 「库里 temperature = 1.5」红，实际 `1.50` | `NUMERIC(3,2)` 的文本形式带两位小数 | 改成 `SELECT (temperature = 1.50)::text` 返回 `true` |
+
+**第 3 条与 5e.4 第 3 条是同一个坑的第三次出现**：按字符串比是在测「序列化位数」，而位数是 Jackson 的实现细节。凡「库里有精度、JSON 里没有」的列，一律按数值比。
+
+### 5g.5 门禁与冒烟
+
+`bash database/scripts/gate_stage6_batch4.sh`（七组）→ **`ALL_GATES_PASSED`**
+
+| 组 | 内容 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test` | ✅ 93 用例（common 26 / domain 9 / security 19 / application 31 / boot 8） |
+| 2 | `mvn -o -B clean package` | ✅ jar **64887563** 字节 |
+| 3 | 三个生成器 `--check` | ✅ 错误码 112 / 限流 19 策略 / OpenAPI 157 接口 111 错误码 219 schema |
+| 4 | `pnpm build` | ✅ |
+| 5 | `flutter analyze` + `flutter test` | ✅ 零 issue + 2/2 |
+| 6 | `smoke_model.sh` | ✅ **57/57** |
+| 7 | `smoke_agent.sh` | ✅ **118/118** |
+
+### 5g.6 遗留
+
+| # | 项 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| I1 | `agent_model_config.temperature` 会盖过 `agent_setting.temperature` | 用户在本端点改温度后，若曾用 `PATCH /agents/{id}/model` 钉过温度，则看不到效果 | 契约已写明优先级（D-083 描述段），前端需在 UI 上提示；不改语义 |
+| I2 | `maxOutputTokens` 同样有两处来源（`agent_setting` 与 `agent_model_config`） | 同上 | 同上 |
+| I3 | `extraPrompt` 长度 2000 只在 Service 校验 | 若未来有别的写入口会漏 | 该字段是唯一可空文本列，无法用 `@Size`（`PatchField` 不是 `CharSequence`）；已在 Service 集中校验 |
+| I4 | 冒烟两个脚本共用端口 18099 | 门禁里连着跑会因「上一进程尚未释放套接字」误报端口占用 | ✅ 已修：两个脚本都改为「最多等 30 秒让端口释放」 |
+| I5 | `docs/04-api/STAGE4_ACCEPTANCE_REPORT.md` 仍写 155 个接口 | 文档陈旧 | 下次产物重生成时一并核对 |
 
 ---
 
@@ -628,14 +692,14 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成；**第 3 批遗留 6 条与 AC-P5-09 已于 2026-12-04 一并收尾**（见 §五之六）。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成；**第 3 批遗留 6 条与 AC-P5-09 已于 2026-12-04 一并收尾**（见 §五之六）；**第 4 批的 `agent_setting` 七项端点已补全**（见 §五之七，原 §7.0-2 定夺项）。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
 | 1 | ✅ 第 1 批 | 认证纵向切片：注册/验证/登录/刷新/登出/找回/重置/改密/会话 + `/me` + 设备，20 个端点 | `API_SPEC.md:127-471` |
 | 2 | ✅ 第 2 批 | 限流（19 条策略全部生效）+ 会话来源（IP/UA）+ 删除契约外的 `GET /me/profile` | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
 | 3 | ✅ 第 3 批 | Agent 域：CRUD + 归档/恢复/软删 + 人格版本与回滚 + 默认 Agent + 成长档案（10 个端点，`POST /personas/generate` 见 D-070） | `API_SPEC.md:473-711` |
-| 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验），4 个端点 | `V2:132-149`、`V4:28-150` |
+| 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验）+ **`agent_setting` 七项可调项读写**，共 6 个端点 | `V2:132-149`、`V4:28-150` |
 | 5 | **第 5 批** | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
 | 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic 协议）+ 补做 `POST /personas/generate`（D-070） | `MODULE_DESIGN.md` §7 |
 | 7 | 第 7 批 | 媒体与异步任务（`worker` 已有消费框架，见 AC-P5-09；本批补真实 JobHandler） | `job` 表、Redis Stream |
@@ -648,7 +712,7 @@
 ### 7.0 开工前需定夺（原三条，2026-12-04 现状）
 
 1. ~~**`ModelGateway` 的实现范围**~~ **已定并已落地**：`diewei-gateway` 现有 10 个文件 1332 行，`OpenAiCompatibleAdapter` 646 行覆盖 SSE 解析、错误码映射（401/403→1601、402→1602、429→1607、404→1604、超时→1603、其余→1606）、熔断与指数退避重试。**但没有任何真实 Provider Key**（`grep -c 'sk-' docker/.env` = 0），所以真实上游调用仍未验证过——这是阶段 7 的事。
-2. **`agent_setting` 是否补端点**（第 4 批遗留 G5）：**仍未定夺**，契约里确实没有该端点。补就要先改 `tools/api/` 源数据再重生成四份产物；不补则温度只能经 `PATCH /agents/{id}/model` 写到 `agent_model_config`（与 `agent_setting.temperature` 是两列，语义不同）。
+2. ~~**`agent_setting` 是否补端点**（第 4 批遗留 G5）~~ **已定夺并落地**（D-083/D-084，见 §五之七）：契约新增 `GET`/`PATCH /api/v1/agents/{id}/settings`，四份产物已重生成（157 接口），冒烟第 33 节 37 条断言全绿。**遗留一个语义点**：`agent_model_config.temperature` / `maxOutputTokens` 会盖过 `agent_setting` 的同名列，前端必须把这个优先级说清楚，否则用户会以为设置没生效。
 3. **`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**：配置侧已就位（`application.yml` 新增 `diewei.crypto.aes-master-key: ${AES_MASTER_KEY:}`），但**仓库 `docker/.env` 里的 `AES_MASTER_KEY` 长度 38，既非 64 位 hex 也非 base64，启动期会打 ERROR 并让 BYOK 全线 1612**。CRUD 端点仍未做。
 
 ### 7.1 阶段 6 单批 DoD（每批都按这个过）

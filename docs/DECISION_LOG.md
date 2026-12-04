@@ -908,6 +908,27 @@
 
 ---
 
+## D-083 `agent_setting` 补端点：先改契约源，再生成四份产物
+
+- 背景：第 4 批验收报告 §9.2 把「`agent_setting` 七个可调项在契约里没有端点」列为待用户定夺项（G5/H3）。用户在本轮明确要求把它做掉。AGENTS.md §5 禁令 9「不未经确认修改产品边界」此时已获确认，因此可以动契约。
+- 决策：**先改 `tools/api/api_schemas.py` + `tools/api/api_endpoints.py`，再重跑三个生成器**，绝不手改 `docs/04-api/` 四份产物——那是生成物，手改会在下次生成时被覆盖，且 `--check` 会立刻变红。
+- 端点定为 `GET /api/v1/agents/{id}/settings` 与 `PATCH /api/v1/agents/{id}/settings`，归入已有的 `cat=4`（Agent 管理）并给 `tags=["Agent 设置"]`。**没有新建 `cat=31`**：`gen_openapi.py` 的 `CAT_NAMES` 是 1..30 的闭集，加第 31 类要同时改文档口径（「30 类接口」）与章节序号，成本远大于收益。
+- 端点数量因此从 155 变 157，`RateLimitPoliciesTest.routeCountMatchesEndpointCount` 里的硬编码 155 必须同步改成 157，否则门禁第 1 组红。这条断言的价值恰恰在于「数字变了就必须有人来解释」——所以它写死是对的，不该改成「动态算」。
+- 状态：生效
+
+---
+
+## D-084 `agent_setting` 用 PATCH 局部更新，只有 `extraPrompt` 用三态 `PatchField`
+
+- 背景：七个可调项里六个是库上 `NOT NULL`（`temperature`/`maxOutputTokens`/`historyMessageLimit` 三个数值 + 三个 boolean），只有 `extra_prompt` 可空。
+- 决策一：**`PATCH` 而不是 `PUT`**。整体替换（PUT）要求客户端回传全部七项，老客户端只认识旧字段时会把用户新配的项静默重置——隐性数据丢失比「改不掉」危险得多。
+- 决策二：**只有 `extraPrompt` 用 `PatchField<String>`**。它需要「不传 = 不变」与「显式 null = 清空」两种语义（`extraPrompt` 为 null 是「不追加提示词」这个合法状态）；六个 `NOT NULL` 列没有 null 语义，用 `PatchField` 只会让「传 null」变成一种需要额外解释的非法输入。
+- 决策三：`AgentSettingCommand.isEmpty()` 必须把 `Boolean.FALSE` 与 `PatchField.cleared()` 都算作「非空」。写成 `if (memoryEnabled)` 会把「用户明确关掉记忆」当成没传，于是这个开关永远关不掉——这是三态与包装类型混用最典型的翻车点，`AgentSettingRulesTest` 里专门钉住了它。
+- 决策四：**数值用 `compareTo` 不用 `equals`**。`new BigDecimal("0.00").equals(BigDecimal.ZERO)` 是 `false`，用 `equals` 判边界会让用户传 `0.00` 被判越界。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
