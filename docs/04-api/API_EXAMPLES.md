@@ -725,6 +725,68 @@ curl -X POST 'http://127.0.0.1:8080/api/v1/agents/{id}/restore' \
 
 常见错误：`1202 AGENT_NOT_FOUND`、`1201 AGENT_QUOTA_EXCEEDED`、`1003 FORBIDDEN`、`1002 UNAUTHENTICATED`。
 
+## GET `/api/v1/agents/{id}/settings`
+
+获取 Agent 运行参数。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/agents/{id}/settings' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`AgentSettingDto`）：
+
+```json
+{
+  "agentId": 1,
+  "temperature": 0.7,
+  "maxOutputTokens": 2048,
+  "historyMessageLimit": 20,
+  "memoryEnabled": true,
+  "knowledgeEnabled": true,
+  "autoTtsEnabled": true,
+  "updatedAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1202 AGENT_NOT_FOUND`、`1003 FORBIDDEN`、`1002 UNAUTHENTICATED`。
+
+## PATCH `/api/v1/agents/{id}/settings`
+
+更新 Agent 运行参数。
+
+```bash
+curl -X PATCH 'http://127.0.0.1:8080/api/v1/agents/{id}/settings' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d' \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+请求体（`AgentSettingUpdateRequest`，仅列必填字段）：
+
+```json
+{}
+```
+
+成功响应 `data`（`AgentSettingDto`）：
+
+```json
+{
+  "agentId": 1,
+  "temperature": 0.7,
+  "maxOutputTokens": 2048,
+  "historyMessageLimit": 20,
+  "memoryEnabled": true,
+  "knowledgeEnabled": true,
+  "autoTtsEnabled": true,
+  "updatedAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1202 AGENT_NOT_FOUND`、`1203 AGENT_ARCHIVED`、`1001 INVALID_PARAM`、`1003 FORBIDDEN`、`1002 UNAUTHENTICATED`。
+
 ## GET `/api/v1/agents/{id}/persona`
 
 获取当前人格。

@@ -2,6 +2,7 @@ package com.diewei.api.agent;
 
 import com.diewei.api.common.Identity;
 import com.diewei.api.agent.dto.AgentCreateRequest;
+import com.diewei.api.agent.dto.AgentSettingUpdateRequest;
 import com.diewei.api.agent.dto.AgentUpdateRequest;
 import com.diewei.api.agent.dto.PersonaUpdateRequest;
 import com.diewei.application.agent.AgentCreateCommand;
@@ -11,6 +12,9 @@ import com.diewei.application.agent.AgentUpdateCommand;
 import com.diewei.application.agent.AgentView;
 import com.diewei.api.agent.dto.ModelSwitchRequest;
 import com.diewei.application.agent.GrowthView;
+import com.diewei.application.agent.AgentSettingCommand;
+import com.diewei.application.agent.AgentSettingService;
+import com.diewei.application.agent.AgentSettingView;
 import com.diewei.application.agent.ModelConfigListView;
 import com.diewei.application.agent.ModelConfigView;
 import com.diewei.application.agent.ModelService;
@@ -56,11 +60,14 @@ public class AgentController {
 
     private final ModelService modelService;
 
+    private final AgentSettingService settingService;
+
     public AgentController(AgentService agentService, PersonaService personaService,
-                           ModelService modelService) {
+                           ModelService modelService, AgentSettingService settingService) {
         this.agentService = agentService;
         this.personaService = personaService;
         this.modelService = modelService;
+        this.settingService = settingService;
     }
 
     /** 列出 Agent。{@code status} 可选（ACTIVE / ARCHIVED），不传返回全部非 DELETED。 */
@@ -164,6 +171,40 @@ public class AgentController {
     @GetMapping("/{id}/growth")
     public ApiResponse<GrowthView> growth(@PathVariable Long id) {
         return ApiResponse.ok(agentService.growth(Identity.tenantId(), Identity.userId(), id));
+    }
+
+    /**
+     * 运行参数（agent_setting 的 7 个可调项）。
+     *
+     * <p>创建 Agent 时已写默认行，故这里不会 404；越权仍返回 1202。
+     */
+    @GetMapping("/{id}/settings")
+    public ApiResponse<AgentSettingView> getSettings(@PathVariable Long id) {
+        return ApiResponse.ok(settingService.get(Identity.tenantId(), Identity.userId(), id));
+    }
+
+    /**
+     * 局部更新运行参数：只提交要改的字段。
+     *
+     * <p>归档状态下改这些参数没有意义（下一次对话都发不出去），返回 1203。
+     * 各字段取值域越界一律 1001，不落到库上的 CHECK。
+     */
+    @PatchMapping("/{id}/settings")
+    public ApiResponse<AgentSettingView> updateSettings(
+            @PathVariable Long id,
+            @Valid @RequestBody AgentSettingUpdateRequest request) {
+        return ApiResponse.ok(settingService.update(
+                Identity.tenantId(),
+                Identity.userId(),
+                id,
+                new AgentSettingCommand(
+                        request.temperature(),
+                        request.maxOutputTokens(),
+                        request.historyMessageLimit(),
+                        request.memoryEnabled(),
+                        request.knowledgeEnabled(),
+                        request.autoTtsEnabled(),
+                        request.extraPrompt())));
     }
 
     /** 全部用途的模型绑定（CHAT / EMBEDDING / SUMMARY / MEMORY_EXTRACT / ASR / TTS）。 */

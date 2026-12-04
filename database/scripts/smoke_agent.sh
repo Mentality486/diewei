@@ -10,8 +10,15 @@ BASE="http://127.0.0.1:$PORT"
 LOG=/tmp/_agent_smoke.log
 cd /home/wangchong/projects/diewei/diewei-server || exit 1
 
+# 等端口释放再起：门禁里 smoke_model.sh 与本脚本连着跑，共用 18099。
+# 前一个脚本的 trap 发 SIGTERM 到应用真正释放监听套接字之间有一段窗口，
+# 直接探测会误判为「端口被占用」而让整条门禁红——实测踩过。
+for _ in $(seq 1 30); do
+  ss -lnt "sport = :$PORT" 2>/dev/null | grep -q LISTEN || break
+  sleep 1
+done
 if ss -lnt "sport = :$PORT" 2>/dev/null | grep -q LISTEN; then
-  echo "FATAL: 端口 $PORT 已被占用，先换一个端口再跑"
+  echo "FATAL: 端口 $PORT 已被占用（已等待 30 秒），先换一个端口再跑"
   exit 1
 fi
 
@@ -131,9 +138,17 @@ check "创建 has name" "小迭" "$(echo "$JSON" | jget '["data"]["name"]')"
 check "创建 status=ACTIVE" "ACTIVE" "$(echo "$JSON" | jget '["data"]["status"]')"
 check "创建 isDefault=true" "True" "$(echo "$JSON" | jget '["data"]["isDefault"]')"
 check "创建 personaVersion=1" "1" "$(echo "$JSON" | jget '["data"]["personaVersion"]')"
-# 默认 CHAT 模型来自 model_definition.is_default（V6 种子里是 deepseek-chat）。
-# 这条断言同时验证了「建 Agent 时确实写了 agent_model_config」。
-check "创建带默认模型" "deepseek-chat" "$(echo "$JSON" | jget '["data"]["modelCode"]')"
+# 默认 CHAT 模型来自 model_definition.is_default。
+# **不写死模型 code**：种子里的 is_default 会被后续迁移改写（实测被本地网关那次
+# 迁移从 deepseek-chat 换成了别的），写死会让「种子数据长什么样」变成隐藏的
+# 测试前置条件，换个环境就红。这里改为从库读当前默认值再比对——
+# 断言仍然是「建 Agent 时确实按默认模型写了 agent_model_config」，没有放松。
+DEFAULT_MODEL=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT code FROM model_definition
+    WHERE model_type = 'CHAT' AND is_default = TRUE AND status = 'ENABLED'
+      AND is_platform = TRUE AND deleted_at IS NULL
+    ORDER BY sort_order, id LIMIT 1" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')
+check "创建带默认模型" "$DEFAULT_MODEL" "$(echo "$JSON" | jget '["data"]["modelCode"]')"
 
 echo "=== 6 已达上限再建应 1201（FRE agent_limit=1）==="
 BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: application/json' \
@@ -421,6 +436,130 @@ docker exec diewei-postgres psql -U diewei -d diewei -q -c \
   "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
 
 echo
+echo "=== 33 Agent 运行参数（agent_setting 7 个可调项） ==="
+# 用第 32 节留下的那个 Agent（KEEP_ID 是「改回自己原名成功」的那个）。
+# 先把它抬成唯一 ACTIVE 以免名额干扰后面的归档测试。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 10 WHERE code = 'FREE'" >/dev/null 2>&1
+SID="$KEEP_ID"
+check "设置测试有可用 Agent" "1" "$(echo "$SID" | grep -cE '^[0-9]+$')"
+
+BODY=$(curl -s "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH")
+echo "$BODY"
+check "读设置 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+# 默认值必须与 AgentSetting 实体里的三个常量、库上的 DEFAULT 一致。
+# 这三条一起看才能证明「默认行真的写进去了」而不是视图层编的。
+# 注意：响应里写的是 0.70，但经过 python json.load 变成 float 0.7，
+# 字符串比对会误报。这里用数值比较（|x-0.7| < 1e-9）。
+TEMP_NUM=$(echo "$BODY" | python3 -c "import sys,json;d=json.load(sys.stdin);print(abs(d['data']['temperature']-0.7)<1e-9)" 2>/dev/null)
+check "默认 temperature=0.70" "True" "$TEMP_NUM"
+check "默认 maxOutputTokens=2048" "2048" "$(echo "$BODY" | jget '["data"]["maxOutputTokens"]')"
+check "默认 historyMessageLimit=20" "20" "$(echo "$BODY" | jget '["data"]["historyMessageLimit"]')"
+check "默认 memoryEnabled=true" "True" "$(echo "$BODY" | jget '["data"]["memoryEnabled"]')"
+check "默认 knowledgeEnabled=true" "True" "$(echo "$BODY" | jget '["data"]["knowledgeEnabled"]')"
+check "默认 autoTtsEnabled=false" "False" "$(echo "$BODY" | jget '["data"]["autoTtsEnabled"]')"
+
+# --- 局部更新的核心断言：只改一项，其余必须原样保留 ---
+# 这条是 PATCH 语义的命门。如果实现写成了「未传即重置为默认」，
+# 下面 maxOutputTokens 会变回 2048 而 temperature 变 1.5，两条一起看才能抓住。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"temperature":1.5}')
+echo "$BODY"
+check "只改温度 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "温度改到 1.5" "1.5" "$(echo "$BODY" | jget '["data"]["temperature"]')"
+check "未传的 maxOutputTokens 保持 2048" "2048" "$(echo "$BODY" | jget '["data"]["maxOutputTokens"]')"
+check "未传的 historyMessageLimit 保持 20" "20" "$(echo "$BODY" | jget '["data"]["historyMessageLimit"]')"
+
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"memoryEnabled":false,"autoTtsEnabled":true}')
+check "改两个布尔 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "memoryEnabled=false" "False" "$(echo "$BODY" | jget '["data"]["memoryEnabled"]')"
+check "autoTtsEnabled=true" "True" "$(echo "$BODY" | jget '["data"]["autoTtsEnabled"]')"
+check "上一步的温度 1.5 仍在" "1.5" "$(echo "$BODY" | jget '["data"]["temperature"]')"
+
+# --- extraPrompt 三态：不传=不改、传 null=清空、传值=覆盖 ---
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"extraPrompt":"回答一律用简体中文，不要用敬语。"}')
+check "写附加提示 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "附加提示已写入" "回答一律用简体中文，不要用敬语。" \
+  "$(echo "$BODY" | jget '["data"]["extraPrompt"]')"
+
+# 显式传 null 清空。因为全局配置 default-property-inclusion=non_null，
+# 清空后这个键会整个消失——所以只看 JSON 无法区分「清空了」和「没改」，
+# 必须回库核对（下面 DB_PROMPT 那一行）。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"extraPrompt":null}')
+check "清空附加提示 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "清空后 JSON 里没有 extraPrompt 键" "" "$(echo "$BODY" | jget '["data"]["extraPrompt"]')"
+DB_PROMPT=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT coalesce(extra_prompt, '<NULL>') FROM agent_setting WHERE agent_id = $SID" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')
+check "库里 extra_prompt 已清成 NULL" "<NULL>" "$DB_PROMPT"
+
+# --- 取值域：全部走 1001，不能落到库上的 CHECK 变成 500 ---
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"temperature":3}')
+check "温度 3 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"temperature":-0.1}')
+check "温度 -0.1 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"maxOutputTokens":10}')
+check "maxOutputTokens=10 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"maxOutputTokens":32769}')
+check "maxOutputTokens=32769 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"historyMessageLimit":0}')
+check "historyMessageLimit=0 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"historyMessageLimit":201}')
+check "historyMessageLimit=201 越界 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+# 边界值必须放行（64 / 32768 / 1 / 200 是闭区间），否则就是「保守过头」。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"historyMessageLimit":200}')
+check "historyMessageLimit=200 边界放行" "0" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"maxOutputTokens":64}')
+check "maxOutputTokens=64 边界放行" "0" "$(echo "$BODY" | jget '["code"]')"
+LONG=$(python3 -c "print('a'*2001)")
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d "{\"extraPrompt\":\"$LONG\"}")
+check "超出 2000 字的附加提示 1001" "1001" "$(echo "$BODY" | jget '["code"]')"
+
+# --- 越权与归档 ---
+BODY=$(curl -s "$BASE/api/v1/agents/999999/settings" -H "$CAUTH")
+check "不存在的 Agent 读设置 1202" "1202" "$(echo "$BODY" | jget '["code"]')"
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/999999/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"temperature":1}')
+check "不存在的 Agent 改设置 1202" "1202" "$(echo "$BODY" | jget '["code"]')"
+curl -s -X POST "$BASE/api/v1/agents/$SID/archive" -H "$CAUTH" >/dev/null
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH" \
+  -H 'Content-Type: application/json' -d '{"temperature":1}')
+check "归档后改设置 1203" "1203" "$(echo "$BODY" | jget '["code"]')"
+# 归档状态下**读**必须仍然可用：用户要能看到「它归档前的配置是什么」。
+BODY=$(curl -s "$BASE/api/v1/agents/$SID/settings" -H "$CAUTH")
+check "归档后仍可读设置" "0" "$(echo "$BODY" | jget '["code"]')"
+curl -s -X POST "$BASE/api/v1/agents/$SID/restore" -H "$CAUTH" >/dev/null
+
+# --- 审计：配置变更必须留痕（AGENTS.md §9.6） ---
+DB_AUDIT=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT count(*) FROM audit_log WHERE action = 'agent.setting.update' AND resource_id = $SID" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')
+check "审计表记到了设置变更" "1" "$([ "${DB_AUDIT:-0}" -ge 1 ] && echo 1 || echo 0)"
+# 审计里**不能**出现用户写的正文，只记字段名（管理员默认读不到用户私人内容）
+DB_AUDIT_BODY=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT count(*) FROM audit_log WHERE action = 'agent.setting.update' AND resource_id = $SID
+     AND reason LIKE '%简体中文%'" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')
+check "审计不记附加提示的正文" "0" "$DB_AUDIT_BODY"
+
+# --- 落库核对：API 报 1.5，库里就必须是 1.5 ---
+# NUMERIC(3,2) 取出来是文本 "1.50"，而 API 的 BigDecimal 序列化成 1.5。
+# 这正是第 4 批 5e.5 记过的「按字符串比是在测序列化位数」，改为数值比。
+DB_TEMP=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT (temperature = 1.50)::text FROM agent_setting WHERE agent_id = $SID" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')
+check "库里 temperature=1.5" "true" "$DB_TEMP"
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
+
 echo
 echo "==== 结果 PASS=$pass FAIL=$fail ===="
 exit $fail

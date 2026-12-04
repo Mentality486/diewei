@@ -13,8 +13,15 @@ BASE="http://127.0.0.1:$PORT"
 LOG=/tmp/_model_smoke.log
 cd /home/wangchong/projects/diewei/diewei-server || exit 1
 
+# 等端口释放再起：门禁里 smoke_model.sh 与本脚本连着跑，共用 18099。
+# 前一个脚本的 trap 发 SIGTERM 到应用真正释放监听套接字之间有一段窗口，
+# 直接探测会误判为「端口被占用」而让整条门禁红——实测踩过。
+for _ in $(seq 1 30); do
+  ss -lnt "sport = :$PORT" 2>/dev/null | grep -q LISTEN || break
+  sleep 1
+done
 if ss -lnt "sport = :$PORT" 2>/dev/null | grep -q LISTEN; then
-  echo "FATAL: 端口 $PORT 已被占用，先换一个端口再跑"
+  echo "FATAL: 端口 $PORT 已被占用（已等待 30 秒），先换一个端口再跑"
   exit 1
 fi
 
@@ -106,13 +113,18 @@ AUTH="Authorization: Bearer $ACC"
 echo "=== 2 未登录访问 /models 应 401 ==="
 check "未登录取模型" 401 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/models")"
 
-echo "=== 3 模型目录：平台 5 个 CHAT+EMBEDDING 全在（V6 种子） ==="
+echo "=== 3 模型目录：平台模型全在（含 V9 登记的本机网关模型） ==="
+# 期望条数与默认模型都从库里算，不写死：V9 把本机网关的 3 个模型并进来以后
+# 「5 个模型 / 默认 deepseek-chat」就不再成立，而失败信息看起来会像「模型目录坏了」。
+EXPECT_TOTAL=$(docker exec -i diewei-postgres psql -U diewei -d diewei -t -A \
+  -c "SELECT count(*) FROM model_definition WHERE is_platform AND status='ENABLED' AND deleted_at IS NULL" 2>/dev/null | head -1)
+EXPECT_DEFAULT=$(docker exec -i diewei-postgres psql -U diewei -d diewei -t -A \
+  -c "SELECT code FROM model_definition WHERE model_type='CHAT' AND is_default AND deleted_at IS NULL" 2>/dev/null | head -1)
 BODY=$(curl -s "$BASE/api/v1/models" -H "$AUTH")
 echo "$BODY" | head -c 1400; echo
 check "目录 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
-# V6 种子共 5 个平台模型：4 个 CHAT + 1 个 EMBEDDING。
-check "目录 5 条" "5" "$(echo "$BODY" | jlen '["data"]["items"]')"
-check "默认模型是 deepseek-chat" "deepseek-chat" \
+check "目录 $EXPECT_TOTAL 条" "$EXPECT_TOTAL" "$(echo "$BODY" | jlen '["data"]["items"]')"
+check "默认模型是 $EXPECT_DEFAULT" "$EXPECT_DEFAULT" \
   "$(echo "$BODY" | python3 -c 'import sys,json;print([m["code"] for m in json.load(sys.stdin)["data"]["items"] if m["isDefault"]][0])' 2>/dev/null)"
 # credentialMode：没有 BYOK Key 的用户，平台模型一律 PLATFORM。
 check "无 Key 时是 PLATFORM" "PLATFORM" "$(echo "$BODY" | jget '["data"]["items"][0]["credentialMode"]')"
@@ -148,7 +160,7 @@ BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$AUTH" -H 'Content-Type: applic
   -d '{"name":"模型冒烟","identityText":"你是测试专用伙伴。"}')
 AGENT_ID=$(echo "$BODY" | jget '["data"]["id"]')
 check "建 Agent code=0" "0" "$(echo "$BODY" | jget '["code"]')"
-check "建 Agent 默认模型" "deepseek-chat" "$(echo "$BODY" | jget '["data"]["modelCode"]')"
+check "建 Agent 默认模型=$EXPECT_DEFAULT" "$EXPECT_DEFAULT" "$(echo "$BODY" | jget '["data"]["modelCode"]')"
 
 echo "=== 7 读绑定列表（建 Agent 时只写了 CHAT 一条） ==="
 BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/model-configs" -H "$AUTH")
@@ -156,7 +168,7 @@ echo "$BODY"; echo
 check "绑定 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
 check "绑定 1 条" "1" "$(echo "$BODY" | jlen '["data"]["items"]')"
 check "绑定 purpose=CHAT" "CHAT" "$(echo "$BODY" | jget '["data"]["items"][0]["purpose"]')"
-check "绑定 modelCode" "deepseek-chat" "$(echo "$BODY" | jget '["data"]["items"][0]["modelCode"]')"
+check "绑定 modelCode=$EXPECT_DEFAULT" "$EXPECT_DEFAULT" "$(echo "$BODY" | jget '["data"]["items"][0]["modelCode"]')"
 check "绑定 credentialMode" "PLATFORM" "$(echo "$BODY" | jget '["data"]["items"][0]["credentialMode"]')"
 
 echo "=== 8 越权：别人的 Agent 应 1202 ==="

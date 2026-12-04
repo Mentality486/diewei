@@ -347,6 +347,22 @@ add(
        "ARCHIVED → ACTIVE。若此时已有其他 ACTIVE Agent 且超出套餐上限则返回 1201。",
        "USER", resp="AgentDto", errors=["1202", "1201", "1003", "1002"],
        path_params=[P_ID], rate="user.write", tags=["Agent"]),
+    _e(C, "GET", "/api/v1/agents/{id}/settings", "获取 Agent 运行参数",
+       "返回 agent_setting 的 7 个可调项：temperature / maxOutputTokens / "
+       "historyMessageLimit / memoryEnabled / knowledgeEnabled / autoTtsEnabled / extraPrompt。"
+       "创建 Agent 时已写入默认行，故这里不会返回 404。",
+       "USER", resp="AgentSettingDto", errors=["1202", "1003", "1002"],
+       path_params=[P_ID], rate="user.read", tags=["Agent 设置"]),
+    _e(C, "PATCH", "/api/v1/agents/{id}/settings", "更新 Agent 运行参数",
+       "**局部更新**：只提交要改的字段，未提交的保持不变。每个字段独立校验取值域，"
+       "越界返回 1001 并在 error.details 里指出是哪个字段。"
+       "**temperature 的优先级低于 agent_model_config.temperature**："
+       "若某次模型绑定显式指定了温度，则以绑定值为准（见 PATCH /agents/{id}/model）。"
+       "extraPrompt 显式传 null 表示清空，不传表示不变。",
+       "USER", body="AgentSettingUpdateRequest", resp="AgentSettingDto",
+       errors=["1202", "1203", "1001", "1003", "1002"],
+       path_params=[P_ID], idem="局部更新语义（unset 字段不变），同一请求体重复提交结果一致",
+       rate="user.write", tags=["Agent 设置"]),
 )
 
 # =========================================================================== #

@@ -47,6 +47,8 @@ tags:
   description: 覆盖 m00002 第七章第 3 类接口：用户设备
 - name: Agent
   description: 覆盖 m00002 第七章第 4 类接口：Agent 管理
+- name: Agent 设置
+  description: 覆盖 m00002 第七章第 4 类接口：Agent 管理
 - name: 人格
   description: 覆盖 m00002 第七章第 5 类接口：Agent 人格
 - name: 成长
@@ -1489,6 +1491,126 @@ paths:
           $ref: '#/components/responses/Error403'
         '404':
           $ref: '#/components/responses/Error404'
+  /api/v1/agents/{id}/settings:
+    get:
+      operationId: get_agents_id_settings
+      tags:
+      - Agent 设置
+      summary: 获取 Agent 运行参数
+      description: 返回 agent_setting 的 7 个可调项：temperature / maxOutputTokens / historyMessageLimit / memoryEnabled / knowledgeEnabled / autoTtsEnabled / extraPrompt。创建 Agent 时已写入默认行，故这里不会返回 404。
+      security:
+      - userAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 资源 ID
+        schema:
+          type: integer
+          format: int64
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/AgentSettingDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    patch:
+      operationId: patch_agents_id_settings
+      tags:
+      - Agent 设置
+      summary: 更新 Agent 运行参数
+      description: '**局部更新**：只提交要改的字段，未提交的保持不变。每个字段独立校验取值域，越界返回 1001 并在 error.details 里指出是哪个字段。**temperature 的优先级低于 agent_model_config.temperature**：若某次模型绑定显式指定了温度，则以绑定值为准（见 PATCH /agents/{id}/model）。extraPrompt 显式传 null 表示清空，不传表示不变。'
+      security:
+      - userAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 资源 ID
+        schema:
+          type: integer
+          format: int64
+      - $ref: '#/components/parameters/X-Request-Id'
+      requestBody:
+        required: true
+        description: 更新 Agent 运行参数（只传要改的字段）
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentSettingUpdateRequest'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/AgentSettingDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
   /api/v1/agents/{id}/persona:
     get:
       operationId: get_agents_id_persona
@@ -10959,6 +11081,98 @@ components:
       required:
       - items
       - hasMore
+    AgentSettingDto:
+      type: object
+      description: Agent 运行参数（agent_setting）。7 个可调项各自有取值域，越界返回 1001
+      properties:
+        agentId:
+          type: integer
+          format: int64
+          description: Agent ID
+        temperature:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 2
+          example: 0.7
+          description: 温度，0.00~2.00，默认 0.70；影响回复随机性
+        maxOutputTokens:
+          type: integer
+          format: int32
+          minimum: 64
+          maximum: 32768
+          example: 2048
+          description: 单次回复最大 token，64~32768，默认 2048
+        historyMessageLimit:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          example: 20
+          description: 带入上下文的历史消息条数，1~200，默认 20
+        memoryEnabled:
+          type: boolean
+          description: 是否注入长期记忆
+        knowledgeEnabled:
+          type: boolean
+          description: 是否检索专属知识库
+        autoTtsEnabled:
+          type: boolean
+          description: 回复后是否自动语音播报（依赖 TTS 可用）
+        extraPrompt:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: 附加系统提示词，≤2000；为空表示不追加
+        updatedAt:
+          type: string
+          format: date-time
+          description: 更新时间
+      required:
+      - agentId
+      - temperature
+      - maxOutputTokens
+      - historyMessageLimit
+      - memoryEnabled
+      - knowledgeEnabled
+      - autoTtsEnabled
+      - updatedAt
+    AgentSettingUpdateRequest:
+      type: object
+      description: 更新 Agent 运行参数（只传要改的字段）
+      properties:
+        temperature:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 2
+          description: 温度，0.00~2.00
+        maxOutputTokens:
+          type: integer
+          format: int32
+          minimum: 64
+          maximum: 32768
+          description: 单次回复最大 token，64~32768
+        historyMessageLimit:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+          description: 历史消息条数，1~200
+        memoryEnabled:
+          type: boolean
+          description: 是否注入长期记忆
+        knowledgeEnabled:
+          type: boolean
+          description: 是否检索专属知识库
+        autoTtsEnabled:
+          type: boolean
+          description: 是否自动语音播报
+        extraPrompt:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: 附加系统提示词，≤2000；显式传 null 表示清空
     PersonaDto:
       type: object
       description: Agent 人格（agent_persona 当前版本）

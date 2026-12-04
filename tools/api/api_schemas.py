@@ -447,6 +447,31 @@ add(O("AgentList", "Agent 列表（个人租户最多 1 个，仍用分页结构
     F("items", "array", "Agent", items="AgentDto"),
     F("hasMore", "boolean", "是否还有更多"),
 ]))
+add(O("AgentSettingDto", "Agent 运行参数（agent_setting）。7 个可调项各自有取值域，越界返回 1001", [
+    F("agentId", "int64", "Agent ID"),
+    F("temperature", "number", "温度，0.00~2.00，默认 0.70；影响回复随机性",
+      min=0, max=2, example=0.7),
+    F("maxOutputTokens", "int32", "单次回复最大 token，64~32768，默认 2048",
+      min=64, max=32768, example=2048),
+    F("historyMessageLimit", "int32", "带入上下文的历史消息条数，1~200，默认 20",
+      min=1, max=200, example=20),
+    F("memoryEnabled", "boolean", "是否注入长期记忆"),
+    F("knowledgeEnabled", "boolean", "是否检索专属知识库"),
+    F("autoTtsEnabled", "boolean", "回复后是否自动语音播报（依赖 TTS 可用）"),
+    F("extraPrompt", "string", "附加系统提示词，≤2000；为空表示不追加",
+      req=False, nullable=True, max=2000),
+    F("updatedAt", "string", "更新时间", fmt="date-time"),
+]))
+add(O("AgentSettingUpdateRequest", "更新 Agent 运行参数（只传要改的字段）", [
+    F("temperature", "number", "温度，0.00~2.00", min=0, max=2, req=False),
+    F("maxOutputTokens", "int32", "单次回复最大 token，64~32768", min=64, max=32768, req=False),
+    F("historyMessageLimit", "int32", "历史消息条数，1~200", min=1, max=200, req=False),
+    F("memoryEnabled", "boolean", "是否注入长期记忆", req=False),
+    F("knowledgeEnabled", "boolean", "是否检索专属知识库", req=False),
+    F("autoTtsEnabled", "boolean", "是否自动语音播报", req=False),
+    F("extraPrompt", "string", "附加系统提示词，≤2000；显式传 null 表示清空",
+      req=False, nullable=True, max=2000),
+]))
 
 # --------------------------------------------------------------------------- #
 # 5. 人格

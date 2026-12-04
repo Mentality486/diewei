@@ -91,7 +91,7 @@
 | 1 | 用户认证 | 12 |
 | 2 | 用户资料 | 4 |
 | 3 | 用户设备 | 3 |
-| 4 | Agent 管理 | 7 |
+| 4 | Agent 管理 | 9 |
 | 5 | Agent 人格 | 5 |
 | 6 | Agent 成长 | 1 |
 | 7 | 对话 | 7 |
@@ -118,7 +118,7 @@
 | 28 | 异步任务 | 6 |
 | 29 | 审计日志 | 2 |
 | 30 | 数据删除 | 5 |
-| | **合计** | **155** |
+| | **合计** | **157** |
 
 ---
 
@@ -595,6 +595,42 @@
 | 成功状态码 | 200 |
 | 错误码 | `1202`, `1201`, `1003`, `1002` |
 | 幂等要求 | 幂等：已恢复再恢复返回成功 |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### GET `/api/v1/agents/{id}/settings`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 获取 Agent 运行参数 |
+| 说明 | 返回 agent_setting 的 7 个可调项：temperature / maxOutputTokens / historyMessageLimit / memoryEnabled / knowledgeEnabled / autoTtsEnabled / extraPrompt。创建 Agent 时已写入默认行，故这里不会返回 404。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | `id`（资源 ID） |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `AgentSettingDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1202`, `1003`, `1002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 600 次/分钟/用户 |
+
+### PATCH `/api/v1/agents/{id}/settings`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 更新 Agent 运行参数 |
+| 说明 | **局部更新**：只提交要改的字段，未提交的保持不变。每个字段独立校验取值域，越界返回 1001 并在 error.details 里指出是哪个字段。**temperature 的优先级低于 agent_model_config.temperature**：若某次模型绑定显式指定了温度，则以绑定值为准（见 PATCH /agents/{id}/model）。extraPrompt 显式传 null 表示清空，不传表示不变。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | `id`（资源 ID） |
+| Query 参数 | 无 |
+| Request | `AgentSettingUpdateRequest` |
+| Response | `AgentSettingDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1202`, `1203`, `1001`, `1003`, `1002` |
+| 幂等要求 | 局部更新语义（unset 字段不变），同一请求体重复提交结果一致 |
 | 分页 | 无（不分页） |
 | 限流 | 120 次/分钟/用户 |
 
@@ -3814,6 +3850,36 @@ Agent 列表（个人租户最多 1 个，仍用分页结构以兼容组织租�
 | --- | --- | --- | --- |
 | `items` | array<AgentDto> | 是 | Agent |
 | `hasMore` | boolean | 是 | 是否还有更多 |
+
+### AgentSettingDto
+
+Agent 运行参数（agent_setting）。7 个可调项各自有取值域，越界返回 1001
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `agentId` | int64 | 是 | Agent ID |
+| `temperature` | number | 是 | 温度，0.00~2.00，默认 0.70；影响回复随机性 |
+| `maxOutputTokens` | int32 | 是 | 单次回复最大 token，64~32768，默认 2048 |
+| `historyMessageLimit` | int32 | 是 | 带入上下文的历史消息条数，1~200，默认 20 |
+| `memoryEnabled` | boolean | 是 | 是否注入长期记忆 |
+| `knowledgeEnabled` | boolean | 是 | 是否检索专属知识库 |
+| `autoTtsEnabled` | boolean | 是 | 回复后是否自动语音播报（依赖 TTS 可用） |
+| `extraPrompt` | string | 否 | 附加系统提示词，≤2000；为空表示不追加 |
+| `updatedAt` | string `date-time` | 是 | 更新时间 |
+
+### AgentSettingUpdateRequest
+
+更新 Agent 运行参数（只传要改的字段）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `temperature` | number | 否 | 温度，0.00~2.00 |
+| `maxOutputTokens` | int32 | 否 | 单次回复最大 token，64~32768 |
+| `historyMessageLimit` | int32 | 否 | 历史消息条数，1~200 |
+| `memoryEnabled` | boolean | 否 | 是否注入长期记忆 |
+| `knowledgeEnabled` | boolean | 否 | 是否检索专属知识库 |
+| `autoTtsEnabled` | boolean | 否 | 是否自动语音播报 |
+| `extraPrompt` | string | 否 | 附加系统提示词，≤2000；显式传 null 表示清空 |
 
 ### PersonaDto
 

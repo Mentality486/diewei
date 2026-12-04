@@ -83,7 +83,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
         RateLimitPolicies.Policy policy = resolvePolicy(request.getMethod(), path);
         if (policy == null) {
-            // 契约里 155 个端点全部声明了限流键；走到这里说明请求打到了契约外的东西
+            // 契约里 157 个端点全部声明了限流键；走到这里说明请求打到了契约外的东西
             // （actuator 之外的新路径、错拼的 URL、静态资源）。不拒绝——404 由后续处理，
             // 但记一条 warn，让"有人加了端点忘了在契约里声明 rate"能被发现。
             log.debug("无限流策略，放行：{} {}", request.getMethod(), path);

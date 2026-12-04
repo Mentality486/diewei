@@ -63,11 +63,14 @@ class RateLimitPoliciesTest {
     }
 
     @Test
-    @DisplayName("155 个端点全部有路由条目（漏一个就等于漏一个端点没限流）")
+    @DisplayName("157 个端点全部有路由条目（漏一个就等于漏一个端点没限流）")
     void routeCountMatchesEndpointCount() {
-        // 契约实测 155 个端点，method+pattern 冲突 0 个 -> 理论上应是 155。
+        // 契约实测 157 个端点，method+pattern 冲突 0 个 -> 理论上应是 157。
         // 若这个数字变了，先确认是「新增端点」还是「路由表生成逻辑漏了方法/路径」。
-        assertThat(RateLimitPolicies.routes()).hasSize(155);
+        //
+        // 2026-12-04：155 -> 157，新增 GET/PATCH /api/v1/agents/{id}/settings
+        // （Agent 运行参数七项）。这是「新增端点」那一类，路由表两侧都跟上了。
+        assertThat(RateLimitPolicies.routes()).hasSize(157);
     }
 
     @Test

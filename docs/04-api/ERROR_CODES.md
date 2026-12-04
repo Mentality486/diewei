@@ -266,6 +266,8 @@
 | 4 | 删除 Agent | DELETE | `/api/v1/agents/{id}` | `1202`, `1003`, `1002`, `1006` |
 | 4 | 归档 Agent | POST | `/api/v1/agents/{id}/archive` | `1202`, `1203`, `1003`, `1002` |
 | 4 | 恢复已归档 Agent | POST | `/api/v1/agents/{id}/restore` | `1202`, `1201`, `1003`, `1002` |
+| 4 | 获取 Agent 运行参数 | GET | `/api/v1/agents/{id}/settings` | `1202`, `1003`, `1002` |
+| 4 | 更新 Agent 运行参数 | PATCH | `/api/v1/agents/{id}/settings` | `1202`, `1203`, `1001`, `1003`, `1002` |
 | 5 | 获取当前人格 | GET | `/api/v1/agents/{id}/persona` | `1202`, `1003`, `1002` |
 | 5 | 保存人格（生成新版本） | PUT | `/api/v1/agents/{id}/persona` | `1202`, `1204`, `1206`, `1001`, `1003`, `1002` |
 | 5 | 人格历史版本 | GET | `/api/v1/agents/{id}/persona/versions` | `1202`, `1003`, `1002` |

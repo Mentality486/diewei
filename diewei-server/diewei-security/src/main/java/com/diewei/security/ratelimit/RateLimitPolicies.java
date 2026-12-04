@@ -316,6 +316,8 @@ public final class RateLimitPolicies {
         m.put("PUT /api/v1/agents/*/persona", "user.write");
         m.put("GET /api/v1/agents/*/persona/versions", "user.read");
         m.put("POST /api/v1/agents/*/restore", "user.write");
+        m.put("GET /api/v1/agents/*/settings", "user.read");
+        m.put("PATCH /api/v1/agents/*/settings", "user.write");
         m.put("DELETE /api/v1/api-keys/*", "user.write");
         m.put("POST /api/v1/api-keys/*/test", "admin.model_test");
         m.put("DELETE /api/v1/auth/sessions/*", "user.write");
