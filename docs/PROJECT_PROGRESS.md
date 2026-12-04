@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-04（第 4 批补全：`agent_setting` 七个可调项端点）
-**当前阶段**：阶段 6（模块开发）第 4 批 — **已完成（含 §7.0-2 已定夺并落地），等待用户审核**
-**下一阶段**：阶段 6 第 5 批（会话与消息 + 流式 + 额度预扣/结算真并发 + `user_api_key` 四端点；开工前仍需定夺 §7.0 第 3 条 `AES_MASTER_KEY`）
+**最后更新**：2026-12-04（第 5 批：会话与消息 + SSE 流式 + BYOK + 首个真实上游网关）
+**当前阶段**：阶段 6（模块开发）第 5 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 6 批（记忆与用户认知 + 补做 `POST /personas/generate`；开工前需定夺 §7.0 三条新问题）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（4/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（5/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -658,6 +658,128 @@
 
 ---
 
+## 五之八、阶段 6 完成明细（第 5 批：会话与消息 + SSE 流式 + BYOK）
+
+### 5h.1 为什么这一批的分量不同
+
+前四批都是「把库里的东西读写正确」：字段对不对、错误码对不对、越权拦没拦。这一批开始涉及**时间、并发、断线、外部服务不可用**——四类只有在真跑起来才会暴露的问题。
+
+它也是整个项目**第一次产生真实上游调用**。前四批里 `ModelGateway` 只有接口没有实现，R-EXT-01 挂了整整三批。
+
+用户本轮给的授权（原文）：**「接真实供应商和网关中转 http://127.0.0.1:3425。按照你的理解先做一版出来。开始实现」**。
+
+### 5h.2 产出
+
+| 层 | 内容 |
+| --- | --- |
+| 契约 | 无变更（18 个端点全部来自既有契约） |
+| gateway | `DefaultModelGateway` 249 / `OpenAiCompatibleAdapter` 695 / `GatewayProperties` 148 / `GatewayConfiguration` 56 / `ChatStream` 93 / `ChatChunk` 45 / `ModelRoute` 66 / `ModelUpstreamException` 66。**模块从 342 行涨到 1686 行** |
+| security | `AesGcmSecretCipher` 161（AES-256-GCM，密文布局 `[1 版本][12 IV][密文][16 tag]`）；`AuthorizationFilter` 加票据放行路径 |
+| application | `ChatService` 553 / `ChatStreamService` 525 / `MessageService` 519 / `ApiKeyService` 408 / `ConversationService` 264 / `ModelRouteResolver` 213 / `QuotaService` 200 / `StaleTurnReaper` 117 / `SchedulingConfig` 24 + 12 个 record |
+| domain | `Message` 228 / `Conversation` 172 / `MessagePart` 148 + `MessageMapper` 187 / `ConversationMapper` 165 / `MessagePartMapper` 52 |
+| api | `StreamController` 222 / `MessageController` 128 / `ConversationController` 105 / `ApiKeyController` 77 + 4 个 DTO |
+| common | `SecretCipher` 端口 40 |
+| 迁移 | `V9__local_gateway_provider.sql` 110（供应商 + 3 模型 + 15 能力 + 默认 CHAT 切换 + 自检）、`V10__align_signup_grant.sql` 43 |
+| test | `OpenAiCompatibleAdapterSseTest` 329/18 用例、`ChatServiceRulesTest` 263/16、`ConversationCursorRulesTest` 193/12、`AesGcmSecretCipherTest` 168/13 |
+| 脚本 | `smoke_chat.sh` 370（77 断言 / 18 节）、`smoke_byok.sh` 262（48 断言 / 11 节）、`gate_stage6_batch5.sh` 110（八组） |
+
+规模：main **228 文件 / 21995 行**（+37/+4909），test **14 文件 / 2220 行**（+3/+624），单测 **152 用例**（+59），端点 **55 个**（+18），迁移 **10 份 / 2923 行**（+2）。
+
+### 5h.3 六个决策（D-085~D-090）
+
+- **D-085 库存 `OPENAI_COMPATIBLE`、Java 枚举 `OPENAI`**：两边各自保留原名，只在 `ModelRouteResolver` 一处映射。不改库（要新增迁移 + 重算约束，收益零），也不改枚举名（`OPENAI_COMPATIBLE` 当常量名会让人以为还有个「不兼容」分支）。
+- **D-086 `CITATION` 契约有、库上没有**：契约保留、库不加。引用角标不是一种 part 类型——一次回答可以有多个角标共享同一段正文，塞进 `part_type` 会变成每个角标一行 part。正确落点是 `message_part.metadata`。
+- **D-087 3425 网关实测事实**：无需鉴权 / `/health` 与 `/status` 都 404（探活只能用 `/v1/models`）/ 模型 id 形如 `provider/model` / 推理模型的 `content` 可能为 null、正文在 `reasoning_content` / 未知模型 404 且**不重试**。这些不是设计选择，是实测结论。
+- **D-088 `user_api_key` 状态语义映射**：库 `ACTIVE/INVALID/DISABLED` → 契约 `UNVERIFIED/VERIFIED/INVALID`。`ACTIVE` 只表示「没被禁」，而契约 `VERIFIED` 表示「测过且通过」——直接透传会让前端在用户还没点测试时就显示绿色对勾，那是撒谎。
+- **D-089 注册赠送额度改取套餐**：V6 种子给 `cr:signup` 写 500，而 FREE 套餐月额度是 200000。**实测一条普通对话消耗 197 token**，500 意味着第二句话就 402，且首轮预扣 `min(2048,500)` 会把余额整段占住。改为读 `subscription_plan(FREE).monthly_token_quota`，`cr:signup` 停用。
+- **D-090 `contentFormat` 词表漂移**：库 `TEXT/MARKDOWN` vs 契约 `MARKDOWN/PLAIN`，**只有 MARKDOWN 相交**。出口映射 `TEXT→PLAIN`。库里 115 行全是 MARKDOWN 所以透传也看不出问题——**这种「今天恰好不出错」的漂移最该现在修**。
+
+### 5h.4 三个产品缺陷（全部由单测抓出）
+
+| # | 缺陷 | 根因 | 后果 |
+| --- | --- | --- | --- |
+| 1 | **SSE usage 静默丢失** | `parseSseFrame` 收到 `finish_reason` 立即收尾；而官方 OpenAI 的 `stream_options.include_usage` 把 usage 放 **finish_reason 之后的独立尾帧** | 真实用量被丢 → 整条消息退化成估算计费 |
+| 2 | **反射辅助方法吞掉被测异常** | 两个测试文件的 `invoke` 用 `catch (ReflectiveOperationException)` 包装 | 「游标非法应 1001」「缺幂等键应 1013」永远断言不到真实错误码 |
+| 3 | **`contentFormat` 词表漂移** | 直接透传库值 | 库里写入 `TEXT` 时响应冒出契约外枚举 → 前端落进 default 分支 |
+
+第 1 条最值得记：它只在「上游把 usage 放尾帧」时暴露，而本机 3425 恰好是「塞在终止帧里」。**如果不是单测里造了官方格式的帧，这个缺陷会一路带到生产，表现是「计费比实际少一点」——一个没人会主动去查的现象。**
+
+### 5h.5 三个冒烟脚本自身的假断言（第四次复现「测试自身出错」）
+
+| # | 现象 | 根因 |
+| --- | --- | --- |
+| 1 | 取消消息返回 1001「不支持的请求方法」 | curl **漏了 `-X POST`**，发的是 GET → 405。**看到 1001 先确认 HTTP 方法** |
+| 2 | 重生成后助手停在 PENDING、正文空 | 契约里 regenerate **没有 `stream` 字段**（一律走流式），脚本没消费返回的票据 |
+| 3 | 「重复取消应 1303」 | 契约 `api_endpoints.py:490` 明写「已取消再取消返回当前状态（幂等）」 |
+
+第 3 条改成了两条断言：`重复取消幂等 code=0` + `重复取消仍 CANCELLED`。另 `jget` 拿不到值返回字符串 `"None"`，拼进 URL 得到 `/messages/None/cancel` → 1001，指向完全无关的原因，已用 `[ -n "$X" ] && [ "$X" != "None" ]` 包住。
+
+### 5h.6 门禁与冒烟
+
+`bash database/scripts/gate_stage6_batch5.sh`（八组）→ **`ALL_GATES_PASSED`**
+
+| 组 | 内容 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test` | ✅ **152 用例**（common 26 / domain 9 / security 32 / gateway 18 / application 59 / boot 8） |
+| 2 | `mvn -o -B clean package` | ✅ jar **64892547** 字节 |
+| 3 | 三个生成器 `--check` | ✅ 112 错误码 / 19 限流 / 157 接口 111 错误码 219 schema |
+| 4 | `pnpm build` | ✅ 5.67s |
+| 5 | `flutter analyze` + `test` | ✅ 零 issue + 2/2 |
+| 6 | `smoke_chat.sh` | ✅ **77/77** |
+| 7 | `smoke_byok.sh` | ✅ **48/48** |
+| 8 | 上游网关连通性 | ✅ 三个模型 id 全列 |
+
+**第 8 组为什么单独存在**：第 6/7 组失败时，这一组能立刻区分「代码错了」还是「3425 网关没开」。上游是外部进程，不带这个判别项，每次失败都要先去猜环境。
+
+### 5h.7 流式实测的八帧（本批最硬的证据）
+
+```
+id:1  event:meta    {"messageId":119,"model":"never-stuck","seq":4,"conversationId":45}
+id:2  event:delta   {"text":"1"}
+...
+id:7  event:usage   {"inputTokens":202,"outputTokens":29,"estimated":false}
+id:8  event:done    {"finishReason":"stop"}
+```
+
+`estimated:false` 是本批最值得看的字段——它证明 token 数是**上游返回的真实用量**，不是本地估算。估算计费会让用户在长回复上多付或少付，而这个错误只有在有真实上游时才可能被验证。
+
+另外三条断言验证的是机制而不是字段：`reserved=0`（忘结算会让钱慢慢消失而界面看不出来）、票据重放 410（防「刷新页面自动重连」把同一条消息生成两遍）、`audit_chat=4`（审计与业务同事务，不是事后补记）。
+
+### 5h.8 三个只有真跑才会撞的工程坑
+
+1. **`mvn clean package` 必须在服务停止状态下执行**：运行中打包会让 fat jar 的懒加载类抛 `ClassNotFoundException`，请求线程静默消失、curl 拿 `HTTP=000`（曾用 `/proc/PID/fd` 证实 fd 指向 `...jar.original (deleted)`）。已固化 `dev_rebuild.sh`。
+2. **改迁移注释会触发 Flyway checksum 失败**：改 V9/V10 注释里的决策编号后重启报 `Migration checksum mismatch for migration version 9`。因这两个迁移**尚未提交（未交付）**，用 `flyway_repair.sh` 删历史重放；两脚本幂等，重放后行数不翻倍。**交付后再改必须新建 V11。**
+3. **决策编号第三次冲突**：第 5 批代码里引用的 D-080~D-084 已被 AC-P5-09 与 `agent_setting` 占用，顺延为 D-085~D-089 并用 sed 批量修正全部引用。根因是「先写代码注释、后写决策日志」的顺序，**后续批次应先登记编号再写代码**。
+
+### 5h.9 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| G1 | `POST`/`GET /messages/{id}/speech` 未实现 | 语音合成不可用 | TBD-02 供应商确认后（需 TTS 模型进 `model_definition`） |
+| G2 | `DISABLED` 折叠进 `INVALID` | 被禁用的 Key 显示「密钥无效」而非「已停用」 | 后台管理批次（D-088） |
+| G3 | 续传窗口只有 1 小时 | 超时只能回落 `GET /messages/{id}` 取终态 | 阶段 7 评估 |
+| G4 | 并发闸是单实例内存计数 | 多实例时每实例各限 3 条，实际可到 3×N | 阶段 8 换 Redis 计数 |
+| G5 | `StaleTurnReaper` 5 分钟阈值是经验值 | 上游极慢时可能误判 | 观察真实分布；3425 实测 3~10 秒 |
+| G6 | `partType=CITATION` 无产出路径 | 契约有、库里没有（D-086） | 知识库批次 |
+| G7 | 熔断器参数未压测 | 50%/10/20 是经验值 | 阶段 7 故障注入 |
+| G8 | 无 `platform_secret` 表 | 平台 Key 只能走环境变量 | 后台管理批次 |
+| G9 | `AES_MASTER_KEY` 换钥流程未实现 | 换钥后旧密文全解不开，BYOK 用户需重填 Key | 密文头已有版本字节，但轮换逻辑未写 |
+
+**关于 G4**：单实例内存计数在当前形态（模块化单体、单实例）下是正确且最简单的。阶段 8 上多实例时会失效（3 实例各限 3 条 → 用户能开 9 条）。这不是 bug，是**已知的部署约束**，已写进代码注释与本节。换 Redis 计数不难，但会引入「实例崩溃后计数不释放」的新问题，故留到确实需要多实例时再做。
+
+### 5h.10 风险变化
+
+| 风险 | 变化 |
+| --- | --- |
+| **R-EXT-01 模型网关无实现** | ✅ **已关闭**：`DefaultModelGateway` + `OpenAiCompatibleAdapter`，真实打上游成功 |
+| R-EXT-02 上游不可达无降级 | 部分缓解：错误映射 1603/1606/1601/1604 完整、熔断已实现，但**无 fallback 模型切换**（`fallback_model_id` 列存在未使用） |
+| R-SEC-02 BYOK 密钥泄露 | ✅ **已收口**：加密落库、明文不出接口、审计只记 hint、`toString` 脱敏 |
+| R-ARC-04 额度并发 | 部分缓解：乐观锁 + 重试 + 触发器重算。**未压测** |
+| 新增：`AES_MASTER_KEY` 轮换 | 换钥流程未实现（G9） |
+| 新增：SSE 长连接占用 | 10 分钟上限 + 15s 心跳 + 虚拟线程，未在 200 并发下验证 |
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -692,7 +814,9 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成；**第 3 批遗留 6 条与 AC-P5-09 已于 2026-12-04 一并收尾**（见 §五之六）；**第 4 批的 `agent_setting` 七项端点已补全**（见 §五之七，原 §7.0-2 定夺项）。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）、第 4 批（Agent 设置与模型配置）与第 5 批（会话与消息 + SSE 流式 + BYOK + 首个真实上游网关）已完成。
+
+**批次表在 2026-12-04 做过一次重排**：原第 6 批是「模型网关 + Provider 适配器」，但网关是第 5 批流式的必要条件（没有 `ModelGateway` 实现就没有上游可流），已随第 5 批一起做掉（见 §五之八）。因此后续批次整体前移一格，并把原本挤在最后的知识库与媒体拆成独立一批——它们是本项目仅有的两个「异步 + 对象存储」场景，与记忆（同步、纯 PG + pgvector）放在一起会让一批里同时出现三种存储语义，出了问题难以定位。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
@@ -700,20 +824,24 @@
 | 2 | ✅ 第 2 批 | 限流（19 条策略全部生效）+ 会话来源（IP/UA）+ 删除契约外的 `GET /me/profile` | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
 | 3 | ✅ 第 3 批 | Agent 域：CRUD + 归档/恢复/软删 + 人格版本与回滚 + 默认 Agent + 成长档案（10 个端点，`POST /personas/generate` 见 D-070） | `API_SPEC.md:473-711` |
 | 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验）+ **`agent_setting` 七项可调项读写**，共 6 个端点 | `V2:132-149`、`V4:28-150` |
-| 5 | **第 5 批** | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
-| 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic 协议）+ 补做 `POST /personas/generate`（D-070） | `MODULE_DESIGN.md` §7 |
-| 7 | 第 7 批 | 媒体与异步任务（`worker` 已有消费框架，见 AC-P5-09；本批补真实 JobHandler） | `job` 表、Redis Stream |
-| 8 | 第 8 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC | `ADMIN_PAGE_LIST.md` |
-| 9 | 第 9 批 | 订阅与额度后台 + 支付意向 | `API_SPEC.md` subscription 段 |
+| 5 | ✅ 第 5 批 | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四端点+ **模型网关与 Provider 适配器**（原第 6 批内容），共 18 个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04、`MODULE_DESIGN.md` §7 |
+| 6 | **第 6 批** | **记忆与用户认知**（记忆 CRUD + 确认/拒绝 + 冲突裁决 + 三种删除粒度）+ 补做 `POST /personas/generate`（D-070），10 个端点 | `API_SPEC.md` memories 段、`V3` |
+| 7 | 第 7 批 | 知识库与媒体（预签名上传、文档解析与切分、pgvector 检索、媒体生命周期）+ 真实 JobHandler | `API_SPEC.md` knowledge/media 段、`job` 表、Redis Stream |
+| 8 | 第 8 批 | 订阅、额度、用量与账号（含注销冷静期与撤销、数据导出），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
+| 9 | 第 9 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC 到按钮级，54 个端点 | `ADMIN_PAGE_LIST.md` |
 | 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
 | — | 跨批 | ~~`docker build` 打通 api/worker（AC-P5-09）~~ **已补齐**；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
-### 7.0 开工前需定夺（原三条，2026-12-04 现状）
+### 7.0 开工前需定夺（2026-12-04 第 5 批后现状）
 
-1. ~~**`ModelGateway` 的实现范围**~~ **已定并已落地**：`diewei-gateway` 现有 10 个文件 1332 行，`OpenAiCompatibleAdapter` 646 行覆盖 SSE 解析、错误码映射（401/403→1601、402→1602、429→1607、404→1604、超时→1603、其余→1606）、熔断与指数退避重试。**但没有任何真实 Provider Key**（`grep -c 'sk-' docker/.env` = 0），所以真实上游调用仍未验证过——这是阶段 7 的事。
+1. ~~**`ModelGateway` 的实现范围**~~ **已落地并已真跑**：`diewei-gateway` 10 个文件 **1686 行**，`DefaultModelGateway` 249 + `OpenAiCompatibleAdapter` 695，覆盖 SSE 解析、错误码映射（401/403→1601、402→1602、429→1607、404→1604、超时→1603、其余→1606）、熔断与指数退避重试。**已接本机 3425 网关（`http://127.0.0.1:3425`，无需鉴权）并真实出字**，`smoke_chat.sh` 77/77 证明`usage.estimated=false`（真实用量而非估算）。**仍未接商业 Provider**（无 `sk-` 类 Key），Anthropic 协议适配器只写了骨架未跑通——这是阶段 7 的事。
+
+   **第 5 批新暴露的一条**：`fallback_model_id` 列存在但**未使用**，上游失败时不切备用模型。契约没要求，但 R-EXT-02 的缓解程度因此只能算「部分」。是否做、做在哪一层（网关还是 `ChatStreamService`），**第 6 批开工前需要用户定夺**——它影响 `model_usage` 的记账主体（备用模型的用量记给谁）。
 2. ~~**`agent_setting` 是否补端点**（第 4 批遗留 G5）~~ **已定夺并落地**（D-083/D-084，见 §五之七）：契约新增 `GET`/`PATCH /api/v1/agents/{id}/settings`，四份产物已重生成（157 接口），冒烟第 33 节 37 条断言全绿。**遗留一个语义点**：`agent_model_config.temperature` / `maxOutputTokens` 会盖过 `agent_setting` 的同名列，前端必须把这个优先级说清楚，否则用户会以为设置没生效。
-3. **`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**：配置侧已就位（`application.yml` 新增 `diewei.crypto.aes-master-key: ${AES_MASTER_KEY:}`），但**仓库 `docker/.env` 里的 `AES_MASTER_KEY` 长度 38，既非 64 位 hex 也非 base64，启动期会打 ERROR 并让 BYOK 全线 1612**。CRUD 端点仍未做。
+3. ~~**`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**~~ **已完成**：四端点落地（创建/列表/测试/删除），`AesGcmSecretCipher`（AES-256-GCM，密文布局 `[1 版本][12 IV][密文][16 tag]`，密钥支持 base64 与 hex 两种写法），`smoke_byok.sh` 48/48 证明「加密落库 + 明文不出接口 + 审计只记 hint + BYOK 真能对话 + 删除连带降级回 PLATFORM」。`docker/.env.example` 的 38 字符占位已改为留空 + 生成说明。**遗留 G9**：换钥流程未实现（密文头有版本字节，但轮换逻辑未写）。
+
+4. **新增（第 5 批遗留，第 6 批开工前需定夺）：记忆抽取的触发时机与成本归属**。`MEMORY_EXTRACT` 用途已可绑定模型，但「何时抽」有三种做法——每轮对话后异步抽、会话结束时抽、定时批量抽。它们对 `model_usage` 的记账主体（记给用户还是记给平台）、对额度消耗的可见性、对抽取质量的差别都很大，且直接决定第 6 批的作业队列设计。**建议在开工前定，否则第 6 批的 `job` 表设计要返工。**
 
 ### 7.1 阶段 6 单批 DoD（每批都按这个过）
 

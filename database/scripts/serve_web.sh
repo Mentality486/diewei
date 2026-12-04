@@ -2,7 +2,7 @@
 # flutter build web 的产物托管在 8081。
 #
 # 与 start_demo.sh 分工：start_demo.sh 只管后端（8080），本脚本只管前端（8081）。
-# 两者都只做「起服务 + 探活」，不负责构建——构建是 zz_build_web.sh 的事，
+# 两者都只做「起服务 + 探活」，不负责构建——构建是 build_web.sh 的事，
 # 因为构建要 4~5 分钟，每次起服务都重构建会让人误以为卡死。
 set -uo pipefail
 cd /home/wangchong/projects/diewei || exit 1

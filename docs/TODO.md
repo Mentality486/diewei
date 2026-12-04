@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 4 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 5 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -248,15 +248,56 @@
 
 ### 阶段 6 第 4 批遗留待决
 
-- [ ] **BYOK 只做绑定校验，无法真实调用**：`user_api_key.encrypted_key` 的解密链路（`AES_MASTER_KEY`）完全没有接入——`application.yml` 里没有该配置项，`docker/.env` 的 `AES_MASTER_KEY` 没有任何代码读取。第 6 批（模型网关）必须一起做
-- [ ] **`user_api_key` 无 CRUD 端点**：契约有 `GET/POST/PATCH/DELETE /api/v1/user/api-keys` 四个端点，属第 5 批。没有创建路径，BYOK 分支实际不可达
+- [x] ~~**BYOK 只做绑定校验，无法真实调用**~~ → **第 5 批已收口**：`AesGcmSecretCipher`（AES-256-GCM，`[1 版本][12 IV][密文][16 tag]`）接入 `diewei.crypto.aes-master-key`，`ApiKeyService.resolveCredential` 解密后交给网关；`smoke_byok.sh` 第 7 节证明 BYOK 真能对话（正文非空 + 库里 `credential_mode=BYOK`）
+- [x] ~~**`user_api_key` 无 CRUD 端点**~~ → **第 5 批已落地**：创建/列表/测试/删除四端点（`ApiKeyController`），`smoke_byok.sh` 48/48；删除时 `detachApiKey` 连带把 Agent 降级回 PLATFORM
 - [ ] **`modelType=IMAGE` 与 `VISION` 返回相同结果（都空）**（D-074）：契约写 `IMAGE`、库写 `VISION`，两边都收但不做映射，客户端可能误以为两者等价。需产品侧定夺统一用哪个词
 - [ ] **辅助用途的 `maxOutputTokens`/`fallbackModelId` 无写入路径**：`agent_model_config` 有这两列，但契约的 `ModelSwitchRequest` 不含，当前只能保持默认 NULL
 - [x] ~~**`agent_setting` 仍无读写端点**~~ → **2026-12-04 已补**（D-083/D-084，见 `PROJECT_PROGRESS.md` §五之七）。遗留一个语义点：`agent_model_config.temperature` / `maxOutputTokens` 会盖过 `agent_setting` 的同名列，前端须在 UI 上说明优先级，否则用户会以为设置没生效
 - [ ] **冒烟脚本共用端口 18099 的时序问题**（已修，登记以免回退）：`smoke_model.sh` 与 `smoke_agent.sh` 在门禁里连着跑，前一个 `trap kill` 到套接字真正释放之间有窗口，后一个的 `ss` 探测会误判「端口被占用」。两个脚本现都改为「最多等 30 秒让端口释放」，**不要再改回裸探测**
 - [ ] **`1612 BYOK_NOT_ENABLED` 未使用**：V6 种子的 FREE 套餐 `features.byok=true`，判定恒通过。待套餐体系落地后接入
-- [ ] **R-SEC-02 的新待确认点：`UserApiKey.getEncryptedKey()` 目前无调用方**：第 5 批接入解密时必须确认它不会出现在任何响应体（`toString`/JSON 序列化/日志）。当前三个查询路径（`findOwned`/`countActive`/`listActiveProviderIds`）都没有泄露面
+- [x] ~~**R-SEC-02 的新待确认点：`UserApiKey.getEncryptedKey()` 目前无调用方**~~ → **第 5 批已确认无泄露面**：`toView` 只输出 `masked`/`keyLast4`/`status`/`lastVerifiedAt`，`ApiKeyView` 无 `encryptedKey` 字段；`smoke_byok.sh` 第 3/4/10 节分别断言「响应不含明文」「`encrypted_key` 不含明文且长度大于明文」「审计里无明文」
 - [ ] **并发创建仍可突破 `agent_limit`**（沿用第 3 批，见 `RISK_REGISTER` R-ARC-08）：本批不涉及创建，未修
+
+### 第 5 批：会话与消息 + SSE 流式 + BYOK + 模型网关（18 个端点）
+
+- [x] **`diewei-gateway` 从骨架变成实现**：`DefaultModelGateway` 249 / `OpenAiCompatibleAdapter` 695 / `GatewayProperties` 148 / `GatewayConfiguration` 56 / `ChatStream` 93 / `ChatChunk` 45 / `ModelRoute` 66 / `ModelUpstreamException` 66。模块 342 → **1686 行**
+- [x] **SSE 解析四条硬规则**（每条都有单测钉住）：①`delta.reasoning_content` 只用于兜底正文、绝不当增量下发（否则思维链会漏进对话框）；②`finish_reason` 之后仍有独立 usage 尾帧（官方 OpenAI `stream_options.include_usage`），**收到 finish 不能立即收尾**；③断流必须发 `error` 事件而不是假装 `stop`；④坏帧跳过而不是整条失败
+- [x] **错误码映射**：401/403→1601、402→1602、429→1607（可重试）、404→1604（**不重试**）、超时→1603、其余→1606；熔断 50%/10 次/20s 半开
+- [x] **`AesGcmSecretCipher`**：AES-256-GCM，密钥支持 base64 与 hex；未配置时 `encrypt`/`decrypt` 抛 `IllegalStateException` 而非静默降级
+- [x] **会话 7 端点**：`GET/POST /conversations`、`GET/PATCH/DELETE /conversations/{id}`、`POST .../archive|unarchive`；游标分页 `{毫秒}_{id}`
+- [x] **消息 5 端点**：`POST /conversations/{id}/messages`（返回 `streamTicket`）、`GET /conversations/{id}/messages`、`POST /messages/{id}/cancel|regenerate`、`DELETE /messages/{id}`
+- [x] **SSE 端点**：`GET /conversations/{id}/messages/stream`，五事件 `meta/delta/usage/done/error` + 15s 心跳 + `Last-Event-ID` 续传（Redis `stream:{id}` 留 1 小时）+ 10 分钟上限 + 单用户并发 3
+- [x] **票据鉴权**（真实设计缺陷，写代码时才发现）：浏览器原生 `EventSource` 不能设 Authorization 头，若仍强制 Bearer，前端只能把长期 Token 拼进 URL。故 `AuthorizationFilter.TICKET_AUTH_PATHS` 放行该路径，由 `MessageService.consumeTicket` 一次性核销（**先 `delete` 再解析**，防重放），且票据 4 字段带主体、续传必须带 Bearer
+- [x] **额度预扣/结算**：`QuotaService` 乐观锁 + 3 次重试 + 触发器重算 `available_amount`（**禁止手算**）；`reserve→settle/release` 配对，取消与重生成都退还预扣
+- [x] **`StaleTurnReaper`**：每 60s 扫 5 分钟以上仍 PENDING 的助手消息，`transitionStatus` 抢占（0 行跳过，多实例安全）→ 置 FAILED → 退预扣
+- [x] **BYOK 4 端点**：创建/列表/测试（真打 `/v1/models`）/删除；`MAX_KEYS_PER_PROVIDER=5`；删除连带 `detachApiKey` 降级
+- [x] **迁移 V9**（`local-gw` 供应商 + 3 模型 + 15 能力 + 默认 CHAT 切换 + `DO $$` 自检）、**V10**（`cr:signup` 停用，改读套餐月额度，D-089）
+- [x] **单测 59 个新增**（总 152）：`OpenAiCompatibleAdapterSseTest` 18 / `ChatServiceRulesTest` 16 / `ConversationCursorRulesTest` 12 / `AesGcmSecretCipherTest` 13
+- [x] **冒烟 `smoke_chat.sh` 77/77**（18 节）+ **`smoke_byok.sh` 48/48**（11 节）
+- [x] **八组门禁**：`bash database/scripts/gate_stage6_batch5.sh` → `ALL_GATES_PASSED`（第 8 组是上游网关连通性，用于区分「代码错」与「网关没开」）
+
+### 阶段 6 第 5 批遗留待决
+
+- [ ] **`POST`/`GET /messages/{id}/speech` 未实现**（2 个端点）：契约有、TBD-02 无 TTS 供应商。要做得先让 TTS 模型进 `model_definition`（当前种子只有 CHAT/EMBEDDING）
+- [ ] **`user_api_key` 的 `DISABLED` 被折叠进 `INVALID`**（D-088）：被管理员禁用的 Key 在前端显示「密钥无效」而不是「已停用」，用户会去重填而不是找客服。`ApiKeyService.contractStatusOf` 三值映射里没有 DISABLED 的出口，需后台管理批次补一个 `DISABLED` 契约值
+- [ ] **`partType=CITATION` 无产出路径**（D-086）：契约有 `CITATION`、库 `ck_message_part_type` 没有。当前所有 part 都是 TEXT/IMAGE，前端按契约写了 CITATION 分支也永远走不到
+- [ ] **续传窗口只有 1 小时**：超时后只能回落 `GET /messages/{id}` 取终态。要不要延长/落库，取决于阶段 7 的实测断线分布
+- [ ] **单用户并发闸是进程内内存计数**（`ChatStreamService.MAX_CONCURRENT_PER_USER=3`）：多实例部署时每实例各限 3 条，用户实际能开 3×N 条。**这是已知的部署约束，不是 bug**，代码注释已写明；换 Redis 计数会引入「实例崩溃后计数不释放」，留到阶段 8 上多实例时再做
+- [ ] **`StaleTurnReaper` 的 5 分钟阈值是经验值**：3425 实测 3~10 秒出完，5 分钟对正常对话绰绰有余；但若接上商业 Provider 后出现极慢推理，可能误判。阈值已做成配置项 `diewei.chat.stale-pending-minutes`
+- [ ] **熔断器参数未压测**：50% 失败率 / 10 次窗口 / 20s 半开 / 最少 2 次请求，全是经验值。阶段 7 做故障注入时校准
+- [ ] **`fallback_model_id` 列存在但未使用**：上游失败时不切备用模型。R-EXT-02 因此只能算「部分缓解」。**是否做、做在哪一层，需用户定夺**（影响 `model_usage` 记账主体）
+- [ ] **`platform_secret` 表在任何迁移里都不存在**：平台 Key 只能走环境变量（`.env.example` 已有 `PLATFORM_*_API_KEY` 注释行）。后台管理批次补表
+- [ ] **`AES_MASTER_KEY` 换钥流程未实现**：密文头已有版本字节（为将来轮换预留），但轮换逻辑未写。换钥后旧密文全解不开，BYOK 用户需重填
+- [ ] **`1612 BYOK_NOT_ENABLED` 仍未真实触发**：FREE 套餐 `features.byok=true`，判定恒通过。套餐体系落地后接入（沿用第 4 批遗留）
+
+### 第 6 批：记忆与用户认知（10 个端点）
+
+- [ ] **记忆 CRUD**：`GET/PATCH/DELETE /api/v1/memories/{id}`（错误码 1401 不存在 / 1404 不可编辑 / 1407 不可删）
+- [ ] **确认与拒绝**：`POST /memories/{id}/confirm`（1405 已确认）、`POST /memories/{id}/reject`
+- [ ] **冲突裁决**：`POST /memories/conflicts/{id}/resolve`（1402 冲突不存在 / 1403 已裁决）
+- [ ] **三种删除粒度**：`POST /memory-deletion-tasks` + `GET .../{id}` + `GET /memory-deletion-tasks`；级联到摘要、向量、媒体、缓存
+- [ ] **`POST /personas/generate`**（D-070 推迟到此批，SSE 流式，7 个错误码含 1611/1310）
+- [ ] **开工前需用户定夺**：记忆抽取的触发时机（每轮后异步 / 会话结束时 / 定时批量）与成本归属——它直接决定 `job` 表设计，见 `PROJECT_PROGRESS.md` §7.0 第 4 条
 
 ---
 
@@ -269,7 +310,7 @@
 - [x] ~~pgvector 扩展可用性~~ → **已实测**：0.8.7，`halfvec` + HNSW 全支持
 - [ ] **Android SDK**（仅打包 APK 需要；`flutter analyze`/`flutter test` 不需要，故不阻塞阶段 5/6）
 - [ ] 安装 redis-cli（可选，仅排障用）
-- [ ] 确认可用的模型 Provider Key（至少 1 家真实 Key 供端到端验证）
+- [x] ~~确认可用的模型 Provider Key~~ → **第 5 批已用本机 3425 网关验证**（`http://127.0.0.1:3425`，OpenAI 兼容、无需鉴权、3 个模型），真实出字并有 `usage.estimated=false` 证据。**商业 Provider Key 仍未提供**（Anthropic 协议适配器只写了骨架未跑通），阶段 7 前需要
 - [ ] 确认 ASR/TTS 供应商（TBD-02）
 - [ ] 确认支付与邮件方案（V1 降级，需产品确认）
 

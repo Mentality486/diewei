@@ -929,6 +929,70 @@
 
 ---
 
+## D-085 供应商协议：库存 `OPENAI_COMPATIBLE`，Java 枚举叫 `OPENAI`
+
+- 背景：`model_provider.protocol` 的库值是 `OPENAI_COMPATIBLE`（V4 建的 `ck_model_provider_protocol`），而网关侧的 Java 枚举写作 `ModelProviderAdapter.ProviderProtocol.OPENAI`。
+- 决策：**两边各自保留原名，只在一处做映射**（`ModelRouteResolver` 解析库值 → `OpenAiCompatibleAdapter.supports()` 认枚举）。不改库（改库要新增迁移 + 重算 `ck_` 约束，收益是零），也不改枚举名（`OPENAI_COMPATIBLE` 作为 Java 常量名会让人误以为还有一个「不兼容」的分支）。
+- 代价：多一个需要维护的映射点。已由单测钉住（`OpenAiCompatibleAdapterSseTest` 断言 `DB_PROTOCOL_OPENAI_COMPATIBLE` 常量值），改任一侧都会红。
+- 状态：生效
+
+---
+
+## D-086 `message_part.part_type`：契约有 `CITATION`，库上没有
+
+- 背景：`MessagePartDto.partType` 契约枚举是 `TEXT/IMAGE/AUDIO/FILE/CODE/CITATION`，库上 `ck_message_part_type` 只有前五个。
+- 决策：**契约保留 `CITATION`，库不加**。引用标注是「回答里指向知识库片段的角标」，它的落点应该是 `message_part.metadata` 里的引用数组（一次回答可以有多个角标，塞进 part_type 会变成每个角标一行 part），而不是一种独立的 part 类型。
+- 影响：`CITATION` 在库里查不到数据，只能由后续知识库批次在组装响应时合成。当前批次没有任何代码产出 `partType=CITATION`，故不违反禁令 1。
+- 状态：生效（待第 7~8 批知识库落地时复核落点）
+
+---
+
+## D-087 本地网关 `http://127.0.0.1:3425` 的实测事实
+
+- 背景：第 5 批要接真实上游，用户指定用本机 3425 端口的 OpenAI 兼容网关。
+- 实测结论（决定了一批实现细节）：
+  - **无需鉴权**：不带 `Authorization` 直接 POST 也能成功。故 `local-gw` 供应商的 `api_key_encrypted` 为空，BYOK 测试用它只是走通链路，不代表真有 Key 校验。
+  - **`/health` 与 `/status` 都 404**，探活只能用 `GET /v1/models`。`gate_stage6_batch5.sh` 第 8 组与 `ApiKeyService.test()` 都据此实现。
+  - **模型 id 形如 `provider/model`**（`group/never-stuck`、`workbuddy/hy4flash-free`、`workbuddy/deepseek-v4.1-flash`），故 `model_definition.upstream_name` 必须存完整 id，不能只存 `never-stuck`。
+  - **推理模型的 `message.content` 可能为 null**，正文在 `message.reasoning_content`，且 `finish_reason` 常为 `length`。适配器必须「推理内容不直接下发，只在 content 为空时兜底为正文」。
+  - 未知模型返回 **HTTP 404 + `magpie knows no model "..."`** → 映射 `1604 MODEL_NOT_AVAILABLE` 且**不重试**（重试一万次也还是 404）。
+- 状态：生效
+
+---
+
+## D-088 `user_api_key` 状态：库三值 → 契约三值，语义不同名
+
+- 背景：库 `ck_user_api_key_status` 是 `ACTIVE/INVALID/DISABLED`，契约 `ApiKeyDto.status` 是 `UNVERIFIED/VERIFIED/INVALID`。
+- 决策：**出口做语义映射，不直接透传**：
+  - `ACTIVE` + `last_verified_at IS NULL` → `UNVERIFIED`（刚建、没测过）
+  - `ACTIVE` + `last_verified_at` 有值 → `VERIFIED`
+  - `INVALID` / `DISABLED` → `INVALID`
+- 理由：契约里的 `VERIFIED` 表达的是「测过且通过」，而库的 `ACTIVE` 只是「没被禁」。直接透传会让前端在用户还没点「测试连接」时就显示绿色对勾，这是**对用户撒谎**。
+- 已知缺口：`DISABLED`（管理员禁用）在契约里没有对应值，目前折叠进 `INVALID`，用户看到的文案会是「密钥无效」而不是「已被停用」。登记为遗留项，等后台管理批次补错误码/文案时一并处理。
+- 状态：生效（`DISABLED` 折叠为遗留项）
+
+---
+
+## D-089 注册赠送额度改取 `subscription_plan` 而不是硬编码 500
+
+- 背景：第 1 批的 `AuthService` 里注册赠送额度读的是 `credit_rule` 的 `cr:signup` 行，查不到就赠 0 并 warn（D-062）。第 5 批接真实计费后核对种子数据，发现 `FREE` 套餐的月额度才是用户可见的「初始余额」来源，`credit_rule` 里并没有 `cr:signup` 行。
+- 决策：新增 `V10__align_signup_grant.sql`，赠送额度改取 `subscription_plan(code='FREE').monthly_token_quota`，仍保留「查不到则赠 0 + warn」的降级。`smoke_auth.sh` 与 `smoke_chat.sh` 里原先写死的 `500` 改为从库读实际值再比。
+- 理由：额度值散落在两处（`credit_rule` 与 `subscription_plan`）本身就是缺陷；趁第 5 批还没有真实用户，把它收敛到一处。
+- 状态：生效
+
+---
+
+## D-090 `contentFormat`：库 `TEXT/MARKDOWN` ↔ 契约 `MARKDOWN/PLAIN`
+
+- 背景：库 `ck_message_format` 是 `('TEXT','MARKDOWN')`（`database/migrations/V2__agent_and_conversation.sql`），契约 `contentFormat` 枚举是 `["MARKDOWN","PLAIN"]`（`tools/api/api_schemas.py`）。**两个集合只有 `MARKDOWN` 相交**，`TEXT` 与 `PLAIN` 各自是对方的孤儿。
+- 决策：出口做映射（`MessageService.contractContentFormat`）：`TEXT → PLAIN`、`MARKDOWN → MARKDOWN`、null 与未知值 → `MARKDOWN` 并 warn。
+- 为什么不是直接透传：契约枚举是**闭集**，前端按 `switch (contentFormat)` 分支渲染；透传出 `TEXT` 会让客户端落进 default 分支（要么白屏要么当纯文本）。当前库里 115 行全是 `MARKDOWN` 所以透传也看不出问题——**这种「今天恰好不出错」的漂移正是最该现在修掉的**。
+- 为什么不是改库：改 `ck_message_format` 要新增迁移并回填存量行，而 `TEXT` 在库里是准确表达（它就是纯文本），错的是契约措辞。留给阶段 7 与 `partType=CITATION`（D-086）一起评估是否统一词表。
+- 已钉住：`ChatServiceRulesTest.contentFormatMapsToContractVocabulary` / `unknownContentFormatFallsBack`。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
