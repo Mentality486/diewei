@@ -21,6 +21,15 @@ class AppTheme {
   static const double gapLarge = 24;
   static const double radius = 12;
 
+  /// 随包发布的中文字体族名，与 `pubspec.yaml` 的 `fonts:` 声明一致。
+  ///
+  /// 不靠系统字体：Web 端 CanvasKit 根本不读系统字体，缺字形时会去
+  /// fonts.gstatic.com 按需下载，而该域名在国内实测不可达——表现就是
+  /// 页面上个别汉字变成方框（首版首页的「忆」「段」）。
+  /// 设成全局 fontFamily 而不是 fallback 列表：本 App 以中文为主，
+  /// 让拉丁字符也走同一套字体，可以避免中英混排时基线/字重不一致。
+  static const String fontFamily = 'DieweiSans';
+
   static ThemeData light() => _build(Brightness.light);
 
   static ThemeData dark() => _build(Brightness.dark);
@@ -33,6 +42,10 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: fontFamily,
+      // 兜底列表：万一某字不在随包字体里，也先试系统中文族，
+      // 而不是让 CanvasKit 去联网抓 Noto。
+      fontFamilyFallback: const ['Noto Sans SC', 'Noto Sans CJK SC', 'sans-serif'],
       colorScheme: scheme,
       scaffoldBackgroundColor: scheme.surface,
       // 关掉水波纹上的高光叠加：深色主题下 Material 默认的 splash 偏亮，

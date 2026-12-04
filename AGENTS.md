@@ -158,7 +158,9 @@ diewei/
 - 已落地三端工程：`diewei-server/`（9 Maven 模块 / main 121 文件 9527 行 / test 7 文件 943 行）、`diewei-admin-web/`（Vue3，8 页）、`diewei-app/`（Flutter，3 页 + web 平台）、`docker/`（compose + Dockerfile）
 - **阶段 6 已实现 20 个端点**：认证 13（register / verify-email / resend-verification / login / refresh / logout / forgot-password / reset-password / PUT password / GET sessions / DELETE sessions/{id} / DELETE sessions）+ 资料 4（GET /me、PATCH /me/profile、GET /me/settings、PATCH /me/settings）+ 设备 3（POST /devices、GET /devices、DELETE /devices/{id}）
 - 阶段 6 第 2 批（`bash database/scripts/gate_stage6_batch2.sh`）：**19 条限流策略全部生效**（Lua 令牌桶 + 本地降级）、会话来源（IP/UA）落库、单测 59 用例、`mvn clean package` jar 61.6MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_auth.sh` **48/48 断言通过**（含 `429 + 1005 + Retry-After: 720s`）
-- 已可演示：`flutter build web` + `serve_web.sh`（8081）+ 后端 8080，真实登录 → `/me` 全链路（账号 `demo@diewei.local` / `demo12345678`，由 `make_demo_user.sh` 造）
+- 已可演示：**端到端跑通并有截图证据**。`bash database/scripts/start_demo.sh`（后端 8080 + 自检）→ `bash database/scripts/build_web.sh`（含 analyze/test）→ `bash database/scripts/serve_web.sh`（前端 8081）→ 浏览器 <http://localhost:8081> 用 `demo@diewei.local` / `demo12345678` 登录（账号由 `make_demo_user.sh` 造）。截图由 `bash database/scripts/shot_login.sh` 驱动无头 Edge 产出到 `docs/05-engineering/assets/`
+- **演示链路两个必知前提**（都真实踩过）：①Docker 端口转发会坏——容器 `healthy` 但宿主端口在 SSL 协商阶段被直接关闭，后端报 `PSQLException` + `Caused by: java.io.EOFException`（**区别于「连接被拒绝」**），修法 `docker compose up -d --force-recreate postgres redis minio`；②浏览器是 Windows 进程，其 `127.0.0.1` 是 Windows 回环，转发坏掉时 WSL 内 `curl` 通而浏览器 `ERR_CONNECTION_REFUSED`
+- **Web 端中文字体必须随包**：CanvasKit 不读系统字体，缺字形会联网抓 `fonts.gstatic.com`（本机实测不可达）→ 个别汉字变方框。已用 `diewei-app/assets/fonts/DieweiSans.ttf`（Droid Sans Fallback 子集，1.0MB / 12845 字形，覆盖 GB2312 全集）+ `AppTheme.fontFamily` 解决
 - 未开始：阶段 6 第 3~11 批（第 3 批＝Agent 与人格；`POST /personas/generate` 依赖尚未实现的 `ModelGateway`，开工前需定夺降级方案）
 - 阻塞项：无（用户确认是唯一门禁）；**AC-P5-09「api/worker 镜像构建」仍未完成**，阶段 7 前必须补
 - 环境缺口：Android SDK 未装（仅打包 APK 需要）；无 sudo 权限；无 Chrome（用 Edge + CDP 截图）

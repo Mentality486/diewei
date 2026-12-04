@@ -36,3 +36,21 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # 中文字形必须随包发布，不能指望运行时去抓。
+  #
+  # 真实故障：Web 端（CanvasKit）首版没声明字体，首页上「记忆」的「忆」、
+  # 「阶段」的「段」渲染成方框，其余汉字正常。CanvasKit **不读系统字体**，
+  # 缺字形时会去 fonts.gstatic.com 按需下载 Noto Sans SC；本机实测该域名
+  # 8 秒超时不可达，于是只有已经缓存过的那部分字形能画出来。
+  #
+  # 用 Droid Sans Fallback（49382 字形，Apache-2.0）子集化为
+  # 「拉丁 + 常用标点 + GB2312 全集（6763 汉字）」→ 1.0MB / 12845 字形。
+  # 不用「按源码扫字符」子集化：界面文案会变、用户内容更是任意中文，
+  # 那样做必然在某次改文案后冒出新的豆腐块，且只有运行时才发现。
+  fonts:
+    - family: DieweiSans
+      fonts:
+        - asset: assets/fonts/DieweiSans.ttf
+          weight: 400
+

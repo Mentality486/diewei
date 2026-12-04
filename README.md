@@ -12,12 +12,38 @@ DIEWEI 是一个**个人 AI Agent SaaS 平台**：每个用户拥有一个有独
 
 | 项 | 值 |
 | --- | --- |
-| 当前阶段 | **阶段 1 已完成，等待用户确认后进入阶段 2** |
-| 已完成交付物 | `docs/01-product/` 下 8 份产品文档；根目录 5 份治理文档 |
-| 下一步 | 阶段 2：系统架构设计（`docs/02-architecture/`） |
-| 代码状态 | 尚无业务代码（按流程要求，阶段 1–4 不写业务代码） |
+| 当前阶段 | **阶段 6 第 2 批已完成，等待用户审核** |
+| 已完成阶段 | 1 需求 · 2 架构 · 3 数据库 · 4 API · 5 工程结构 · 6 第 1~2 批 |
+| 已实现端点 | **20 个**：认证 13 + 资料 4 + 设备 3 |
+| 代码规模 | 后端 9 个 Maven 模块（main 121 文件 / 9527 行，test 7 文件 / 943 行）；App 3 页；管理后台 8 页 |
+| 可演示 | **可以**，见下方「跑起来看」 |
+| 下一步 | 阶段 6 第 3 批：Agent 与人格 |
 
 进度真相源：[`docs/PROJECT_PROGRESS.md`](docs/PROJECT_PROGRESS.md)。修改本仓库前请先读 [`AGENTS.md`](AGENTS.md)。
+
+### 跑起来看
+
+三条命令（WSL 内执行，前置：Docker 已起、`diewei-boot` 的 jar 已 `mvn package` 过）：
+
+```bash
+bash database/scripts/start_demo.sh   # 后端 8080 + 造演示账号 + 自检（/me、会话、限流）
+bash database/scripts/build_web.sh    # 构建 Flutter Web（含 analyze/test）
+bash database/scripts/serve_web.sh    # 前端 8081
+```
+
+浏览器打开 <http://localhost:8081>，用 `demo@diewei.local` / `demo12345678` 登录。
+
+实际跑通的样子（无头浏览器 CDP 驱动，非手绘）：
+
+| 登录页 | 已登录首页 |
+| --- | --- |
+| ![登录页](docs/05-engineering/assets/01-login.png) | ![首页](docs/05-engineering/assets/03-home.png) |
+
+截图脚本：`bash database/scripts/shot_login.sh`（复用同一套 CDP 驱动，产出 `docs/05-engineering/assets/{01,02,03}-*.png`）。
+
+> **演示链路的两个必要前提**（都踩过，写在这里免得下一个人重复踩）：
+> 1. **Docker 端口转发可能坏掉**：容器显示 `healthy`，但宿主 `127.0.0.1:5432` 的 TCP 能连上、SSL 协商阶段被对端直接关闭。后端会报 `PSQLException: The connection attempt failed` + `Caused by: java.io.EOFException`（**不是「连接被拒绝」**，这是两者的区别）。修法：`docker compose up -d --force-recreate postgres redis minio`。
+> 2. **浏览器是 Windows 进程**：它的 `127.0.0.1` 是 Windows 回环。Docker Desktop 正常时会做转发，转发坏掉时后端在 WSL 里 `curl` 通、浏览器却报 `ERR_CONNECTION_REFUSED`。判据同上。
 
 ---
 
@@ -67,25 +93,35 @@ DIEWEI 是一个**个人 AI Agent SaaS 平台**：每个用户拥有一个有独
 
 ---
 
-## 本地开发（阶段 5 起生效）
+## 本地开发
 
-> 当前仓库尚无应用代码，以下命令在阶段 5 后可用。环境要求：JDK 21、Maven 3.9+、Node 22、pnpm、Flutter 3.x、Docker + Compose。
+> 环境要求：JDK 21、Maven 3.9+、Node 22、pnpm、Flutter 3.x、Docker + Compose。本机实测无 sudo、无 Android SDK、无 Chrome（用 Edge）。
 
 ```bash
-# 基础设施
-docker compose -f docker/docker-compose.yml up -d      # PostgreSQL(pgvector) / Redis / MinIO
+# 基础设施（redis 映射到宿主 6380，因为 6379 被 Windows 侧占用）
+cd docker && cp .env.example .env && docker compose up -d postgres redis minio
 
 # 后端
-cd diewei-server && mvn -q spring-boot:run              # http://localhost:8080
+cd diewei-server && mvn -q -DskipTests package
+java -jar diewei-boot/target/diewei-boot-1.0.0-SNAPSHOT.jar --server.port=8080
 
 # 管理后台
 cd diewei-admin-web && pnpm install && pnpm dev         # http://localhost:5173
 
-# App
-cd diewei-app && flutter pub get && flutter run         # Android 优先
+# App（Android 优先）
+cd diewei-app && flutter pub get && flutter run
 ```
 
 后端 API 前缀：`/api/v1`；健康检查：`/actuator/health`。
+
+**门禁一键复现**：
+
+```bash
+bash database/scripts/gate_stage5.sh          # 阶段 5 七道门禁
+bash database/scripts/gate_stage6_batch1.sh   # 阶段 6 第 1 批
+bash database/scripts/gate_stage6_batch2.sh   # 阶段 6 第 2 批
+bash database/scripts/smoke_auth.sh           # 认证链路冒烟（48 条断言）
+```
 
 ---
 

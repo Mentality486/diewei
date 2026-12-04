@@ -188,6 +188,24 @@
 - [ ] **本地降级桶无跨实例一致性**：Redis 故障期阈值放大 N 倍，生产需监控 Redis 可用性
 - [ ] **存量会话 IP/UA 为 NULL 且无法补**：MG-L08 已登记，契约本就可选
 
+### 演示链路拉通（阶段 6 第 2 批后，非新批次）
+
+- [x] **`start_demo.sh`**：后端 8080 + 杀旧实例等端口释放 + 三重探活（进程/端口/health）+ 登录/`/me`/会话/限流自检
+- [x] **`build_web.sh`**：analyze → test → `flutter build web --dart-define=API_BASE_URL` → 核对产物含中文字体
+- [x] **`serve_web.sh`**：前端 8081 + 三项探活
+- [x] **`shot_login.sh` + `cdp_login_shot.py`**：无头 Edge + CDP 真跑登录并截图到 `docs/05-engineering/assets/`
+- [x] **修中文豆腐块**（D-066）：CanvasKit 不读系统字体、`fonts.gstatic.com` 不可达 → 随包 1.0MB 子集字体（12845 字形，GB2312 全集）
+- [x] **修 Web 端后端地址**（D-067）：`10.0.2.2` 是 Android 模拟器地址、浏览器里不存在 → 改为按 `Uri.base` 推导
+- [x] **README 更新**到阶段 6 现状 + 「跑起来看」三条命令 + 截图 + 两个环境前提
+- [x] **风险登记**：R-EXT-06（前端产物差异只能浏览器暴露）、R-EXT-07（Docker 端口转发失效）
+
+### 演示链路遗留
+
+- [ ] **只有 Web 演示，没有 Android APK 演示**：Android SDK 未装；阶段 7 前若需真机证据须先补装
+- [ ] **演示账号密码是硬编码的 `demo12345678`**：仅开发态数据，由 `make_demo_user.sh` 造；不得用在任何共享环境
+- [ ] **CDP 截图脚本依赖 Windows 侧 Edge 与 9222 端口**：CI 里跑不了，属本地取证工具
+- [ ] **字体只有 400 字重**：将来改用中文粗体需补子集，否则粗体中文会回落其他字体导致混排错位
+
 ---
 
 ## 环境待办（阻塞后续阶段）

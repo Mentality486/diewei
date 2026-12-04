@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
+# flutter build web 的产物托管在 8081。
+#
+# 与 start_demo.sh 分工：start_demo.sh 只管后端（8080），本脚本只管前端（8081）。
+# 两者都只做「起服务 + 探活」，不负责构建——构建是 zz_build_web.sh 的事，
+# 因为构建要 4~5 分钟，每次起服务都重构建会让人误以为卡死。
 set -uo pipefail
-WEB=/home/wangchong/projects/diewei/diewei-app/build/web
+cd /home/wangchong/projects/diewei || exit 1
+WEB=diewei-app/build/web
 
 if [ ! -f "$WEB/index.html" ]; then
-  echo "FATAL: 未找到 $WEB/index.html，先跑 flutter build web"
+  echo "FATAL: 未找到 $WEB/index.html，先跑 database/scripts/build_web.sh"
   exit 1
 fi
 
-# 8081 已被占用就先停掉旧的，避免“改了代码但看到旧页面”
-if ss -lnt "sport = :8081" 2>/dev/null | grep -q LISTEN; then
-  echo "8081 已占用，先停止旧实例"
-  pkill -f "http.server 8081" 2>/dev/null
-  sleep 1
+OLD=$(ss -lntp 2>/dev/null | grep ':8081 ' | grep -oP 'pid=\K[0-9]+' | head -1)
+if [ -n "${OLD:-}" ]; then
+  echo "停止旧前端 pid=$OLD"
+  kill "$OLD" 2>/dev/null
+  for i in $(seq 1 20); do ss -lnt | grep -q ':8081 ' || break; sleep 0.5; done
 fi
+ss -lnt | grep -q ':8081 ' && { echo "FATAL: 8081 仍被占用"; exit 1; }
 
 cd "$WEB" || exit 1
 nohup python3 -m http.server 8081 --bind 127.0.0.1 > /tmp/diewei-web.log 2>&1 &
-echo "WEB_PID=$!"
-sleep 2
+for i in $(seq 1 30); do
+  curl -s -o /dev/null http://127.0.0.1:8081/ && break
+  sleep 0.5
+done
 
-echo "=== 探测 ==="
-curl -s -o /dev/null -w "index=%{http_code}\n" http://127.0.0.1:8081/
-curl -s -o /dev/null -w "main.dart.js=%{http_code}\n" http://127.0.0.1:8081/main.dart.js
-
+echo "index      HTTP=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/)"
+echo "main.dart.js HTTP=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/main.dart.js)"
+echo "中文字体   HTTP=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/assets/assets/fonts/DieweiSans.ttf)"
 echo
-echo "浏览器打开： http://localhost:8081"
+echo "浏览器打开：http://localhost:8081"
+echo "演示账号：demo@diewei.local / demo12345678"

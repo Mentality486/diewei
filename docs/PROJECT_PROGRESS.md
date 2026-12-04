@@ -398,6 +398,46 @@
 
 ---
 
+## 五之三、演示链路拉通（阶段 6 第 2 批后，非新增批次）
+
+用户问「该项目能跑起来演示吗」，因此把端到端链路真跑了一遍，并留下可复现的脚本与截图证据。**这不是新阶段，是对已有交付的验证**。
+
+### 5c.1 新增脚本（4 个）
+
+| 脚本 | 职责 |
+| --- | --- |
+| `database/scripts/start_demo.sh` | 后端 8080：杀旧实例→轮询等端口释放→起 jar→探活（进程存活 + 端口在听 + health 200 三者同时成立）→ 自检登录/`/me`/会话/限流 |
+| `database/scripts/build_web.sh` | `flutter analyze` → `flutter test` → `flutter build web --dart-define=API_BASE_URL=...` → 核对产物里真有中文字体 |
+| `database/scripts/serve_web.sh` | 前端 8081：`python3 -m http.server`，探活 index / main.dart.js / 字体三项 |
+| `database/scripts/shot_login.sh` + `cdp_login_shot.py` | 无头 Edge + CDP 驱动真实登录并逐步截图 |
+
+### 5c.2 修掉的两个真实缺陷（都只在 Web 端出现，App 端测试覆盖不到）
+
+1. **Web 端中文豆腐块**。根因：CanvasKit **不读系统字体**，缺字形时按需去 `fonts.gstatic.com` 下载，而该域名本机实测 8 秒超时不可达 → 只有部分汉字能画出来（首版首页「忆」「段」「架」是方框，其余正常）。修法：`DroidSansFallbackFull.ttf`（49382 字形，Apache-2.0）子集化为 `diewei-app/assets/fonts/DieweiSans.ttf`（**1.0MB / 12845 字形**，覆盖拉丁 + 常用标点 + 全角 + GB2312 全集 6763 汉字 + CJK 符号），`pubspec.yaml` 声明 `fonts:`，`AppTheme.fontFamily` 全局生效 + `fontFamilyFallback` 兜底系统中文族。**刻意不按源码扫字符子集化**：界面文案会变、用户内容更是任意中文，那样做必然在某次改文案后冒出新的豆腐块且只有运行时才发现。
+2. **Web 产物连错后端地址**。根因：`AppConfig.apiBaseUrl` 是 `String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:8080')`，`10.0.2.2` 是 **Android 模拟器**的宿主机回环，浏览器里不存在，登录必然报「网络异常」且服务端日志一条都没有。修法：改为 getter，解析顺序＝构建期注入 → Web 取 `Uri.base` 的 host（开发静态端口 8081/8082/5173/4173 换成 8080）→ 非 Web 仍 `10.0.2.2`。
+   - 踩坑：`kIsWeb` **不能**从 `material_ui` 取。`material_ui-1.12.0/lib/material_ui.dart` 只 `export 'package:flutter/widgets.dart'`，而 `widgets.dart:18` 是 `export 'foundation.dart' show Brightness, UniqueKey;`——白名单里没有 `kIsWeb`，写 `show kIsWeb` 直接报 `undefined_shown_name`。正确写法 `import 'package:flutter/foundation.dart' show kIsWeb;`。
+
+### 5c.3 演示链路的一个环境陷阱（值得记住）
+
+**Docker 端口转发会坏**：容器 `docker ps` 显示 `healthy`，但宿主 `127.0.0.1:5432` 的 TCP 能建立、**SSL 协商阶段被对端直接关闭**。后端报 `PSQLException: The connection attempt failed` + `Caused by: java.io.EOFException`（`at org.postgresql.core.v3.ConnectionFactoryImpl.enableSSL`）——**不是「连接被拒绝」**，这个区别很关键：前者说明「连到了某个不是 PostgreSQL 的东西」，后者才是「没人听」。
+修法：`docker compose up -d --force-recreate postgres redis minio`。
+判据脚本思路：发 PG 的 `SSLRequest`（8 字节，code `80877103`），回 `S`/`N` 才是 PG，回空字节就是被别的进程接了。
+
+同一个坑的第二面：**浏览器是 Windows 进程**，它的 `127.0.0.1` 是 Windows 回环。转发坏掉时 WSL 内 `curl` 通、浏览器却 `ERR_CONNECTION_REFUSED`（CDP 抓包可见 `Preflight` 与 `Fetch` 双双失败）。
+
+### 5c.4 验证证据
+
+| 项 | 结果 |
+| --- | --- |
+| `start_demo.sh` | 后端就绪 health 200；登录成功；`/me` → `quota: 500` / `theme: SYSTEM` |
+| `/auth/sessions` | 9 条，`演示浏览器 | 127.0.0.1 | current=True`（V8 字段生效），老会话 `ipAddress: None`（符合 MG-L08） |
+| 限流 | `#1~#5 HTTP=200`、`#6 HTTP=429 Retry-After=720s` |
+| `build_web.sh` | analyze 零 issue、test 2/2、产物含 1026252 字节中文字体 |
+| `shot_login.sh` | `LOGIN_OK`，产出 `01-login.png` / `02-filled.png` / `03-home.png`，**中文渲染全部正常** |
+| Windows 侧可达性 | `http://127.0.0.1:8080/actuator/health` = 200、`http://127.0.0.1:8081/` = 200 |
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。

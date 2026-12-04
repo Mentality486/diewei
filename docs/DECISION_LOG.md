@@ -711,6 +711,43 @@
 
 ---
 
+## D-066 Web 端中文字体随包发布（不依赖系统字体与 CDN）
+
+- 背景：演示验证时发现首页「会话、记**忆**与知识库将在后续**阶**段逐步开放」里「忆」「段」「架」渲染成方框，其余汉字正常。`pubspec.yaml` 当时只有 `uses-material-design: true`，没有 `fonts:` 声明。
+- 根因：Flutter Web 的 CanvasKit **不读系统字体**，缺字形时按需去 `fonts.gstatic.com` 抓 Noto Sans SC。本机实测该域名 8 秒超时不可达（`fonts.googleapis.com` 反而 200），于是只有此前缓存过的部分字形能画出来——**不是整段中文乱码，而是零星几个字变框**，这个现象很容易被误判成「某个字写错了」。
+- 决策：把中文字体作为 asset 随包发布。用 `DroidSansFallbackFull.ttf`（`/usr/share/fonts/truetype/droid/`，49382 字形，Apache-2.0）子集化为 `diewei-app/assets/fonts/DieweiSans.ttf`——**1026252 字节 / 12845 字形**，覆盖「拉丁 + 常用标点 + 全角 + GB2312 全集（6763 汉字）+ CJK 常见符号」；`pubspec.yaml` 声明 `fonts:` 家族 `DieweiSans`；`AppTheme` 设 `fontFamily: 'DieweiSans'` 且 `fontFamilyFallback: ['Noto Sans SC', 'Noto Sans CJK SC', 'sans-serif']`。
+- 理由：
+  - **按源码扫字符子集化是错的**：界面文案会改、用户输入/Agent 输出更是任意中文。按源码扫的产物在某次改文案后必然冒出新的豆腐块，且只有运行时才发现——这是把「可能出错的时刻」推到最晚。
+  - **只设 fallback 不设 fontFamily 也是错的**：fallback 只在主字体缺字形时生效，主字体仍是平台默认，Web 端等于没设。
+  - **不引第三方字体包**：`google_fonts` 之类运行时下载，等于把 CDN 可达性变成渲染前提，与本次故障同源。
+- 影响：
+  - 包体积 +1.0MB（Web 产物 `assets/assets/fonts/DieweiSans.ttf`）。可接受：GB2312 全集是「常见中文不出框」的下限，再削就会开始漏字。
+  - 源字体 `DroidSansFallbackFull.ttf`（4.0MB）**不入库**，只保留子集产物；需要重新子集化时从系统目录取（脚本参数已写进 `build_web.sh` 旁的注释与 `pubspec.yaml`）。
+  - 字重只有一个（400）。当前 3 个页面没用到 500/700 中文，将来要加粗中文需补子集，届时**必须同步补字形**，否则粗体中文会回落到其他字体导致混排错位。
+- 状态：生效
+
+---
+
+## D-067 Web 端后端地址改为按页面推导，而非固定 10.0.2.2
+
+- 背景：字体修好后登录报「网络异常，请稍后重试」，而服务端日志**一条请求都没有**。
+- 根因：`AppConfig.apiBaseUrl` 是 `String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:8080')`。`10.0.2.2` 是 **Android 模拟器**里指向宿主机的特殊地址，浏览器里不存在——请求压根发不出去，所以服务端无日志。这类错误只在 Web 端出现，App 端测试完全覆盖不到。
+- 决策：`apiBaseUrl` 改为 getter，按序解析——
+  1. 构建期注入的 `API_BASE_URL`（`--dart-define`，最高优先级，正式包走这条）；
+  2. **Web**：取 `Uri.base` 的 host；若端口属于开发静态端口 `{8081, 8082, 5173, 4173}`，把端口换成 8080 指向同机后端；否则用页面同源（生产由 Nginx 同域反代）；
+  3. **非 Web**：仍是 `http://10.0.2.2:8080`。
+- 理由：
+  - 保住了「一套代码连所有环境」：真机/模拟器/本地 Web/生产 Web 都不需要改代码。
+  - 第 2 条让同一个 Web 产物在 `localhost` 与局域网 IP 下都能直接跑——演示时要能从别的机器打开。
+  - 端口白名单而不是「一律换 8080」：生产环境页面与 API 同源，硬换端口会把生产打挂。
+- 影响：
+  - `kIsWeb` **必须** `import 'package:flutter/foundation.dart' show kIsWeb;`。实测不能从 `material_ui` 取：`material_ui-1.12.0/lib/material_ui.dart` 只 `export 'package:flutter/widgets.dart'`，而 `flutter/lib/widgets.dart:18` 是 `export 'foundation.dart' show Brightness, UniqueKey;`——白名单里没有 `kIsWeb`，写 `show kIsWeb` 直接 `undefined_shown_name`。
+  - `build_web.sh` 显式传 `--dart-define=API_BASE_URL=...`，把产物与「这次演示」绑定；否则产物依赖推导规则，规则一改演示会静默失效。
+  - 后端 CORS 需放行 `http://localhost:8081` 与 `http://127.0.0.1:8081`（`application.yml` 的 `diewei.cors.allowed-origins` 已含）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
