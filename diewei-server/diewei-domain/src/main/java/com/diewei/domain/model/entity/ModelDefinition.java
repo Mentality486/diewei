@@ -30,6 +30,15 @@ public class ModelDefinition {
 
     public static final String TYPE_CHAT = "CHAT";
 
+    public static final String TYPE_EMBEDDING = "EMBEDDING";
+
+    public static final String TYPE_ASR = "ASR";
+
+    public static final String TYPE_TTS = "TTS";
+
+    /** 库上 {@code ck_model_type} 允许 VISION；契约 {@code ModelType} 写的是 IMAGE（未消解，见 D-074）。 */
+    public static final String TYPE_VISION = "VISION";
+
     public static final String STATUS_ENABLED = "ENABLED";
 
     @TableId

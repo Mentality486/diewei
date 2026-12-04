@@ -6,11 +6,15 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 /**
  * 模型定义 Mapper。
  *
- * <p>本批只读两件事：①默认 CHAT 模型（新 Agent 建模型配置行时用）；
- * ②按 code 查模型（校验客户端传来的 {@code modelCode} 是否可用）。
+ * <p>本批（第 4 批＝Agent 设置与模型配置）读四件事：
+ * ①默认 CHAT 模型（新 Agent 建模型配置行时用）；②按 code 查模型（校验客户端
+ * 传来的 {@code modelCode} 是否可用）；③平台可用模型列表（{@code GET /models}）；
+ * ④按 id 批量反查（模型绑定列表要回填 {@code modelCode}）。
  *
  * <p>为什么查库而不是硬编码 {@code deepseek-chat}：V6 种子里的默认模型是运营可改的，
  * 写死在代码里会让「换默认模型」变成一次发版。
@@ -58,4 +62,110 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinition> {
             WHERE id = #{id} AND deleted_at IS NULL
             """)
     ModelDefinition findById(@Param("id") Long id);
+
+    /**
+     * 列出平台可用的模型（{@code GET /api/v1/models} 的主查询）。
+     *
+     * <p>只返回 {@code status='ENABLED' AND is_platform=TRUE}：
+     * <ul>
+     *   <li>{@code DISABLED} 是运营下架，{@code DEPRECATED} 是「还能用但别再用」，
+     *       两者都不该出现在「可选模型」列表里——让客户端能选中一个马上要下线的模型，
+     *       等于把下线通知做成故障。</li>
+     *   <li>{@code is_platform=FALSE} 的模型没有平台 Key，普通用户选它必然失败；
+     *       用户自己的 BYOK 模型由第 5 批的 api-keys 链路带出来。</li>
+     * </ul>
+     *
+     * <p>{@code modelType} 为 null 时不过滤（契约 :1641 的 query 参数可选）。
+     * 排序与 {@link #findDefaultChat()} 一致，让「默认模型」稳定地排在第一位。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM model_definition
+            WHERE status = 'ENABLED'
+              AND is_platform = TRUE
+              AND deleted_at IS NULL
+            <if test="modelType != null">
+              AND model_type = #{modelType}
+            </if>
+            ORDER BY sort_order, id
+            </script>
+            """)
+    List<ModelDefinition> listUsable(@Param("modelType") String modelType);
+
+    /**
+     * 按 code 查可用模型（任意 {@code model_type}）。
+     *
+     * <p>与 {@link #findUsableChatByCode} 的差别是<b>不限定 CHAT</b>：
+     * {@code PATCH /agents/{id}/model-configs/{purpose}} 可以给 EMBEDDING / ASR / TTS
+     * 等辅助用途换模型。仍然要求 {@code is_platform=TRUE}，理由同上——
+     * 平台侧没有平台 Key 的模型，用户选了也调不通。
+     */
+    @Select("""
+            SELECT * FROM model_definition
+            WHERE code = #{code}
+              AND model_type = #{modelType}
+              AND status = 'ENABLED'
+              AND is_platform = TRUE
+              AND deleted_at IS NULL
+            ORDER BY id
+            LIMIT 1
+            """)
+    ModelDefinition findUsableByCode(@Param("code") String code, @Param("modelType") String modelType);
+
+    /** 批量按 id 取（{@code agent_model_config} 列表要回填每个绑定的 modelCode）。 */
+    @Select("""
+            <script>
+            SELECT * FROM model_definition
+            WHERE deleted_at IS NULL
+              AND id IN
+              <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    List<ModelDefinition> listByIds(@Param("ids") List<Long> ids);
+
+    /**
+     * 按供应商取可用模型（含 {@code is_platform=FALSE} 的纯 BYOK 模型）。
+     *
+     * <p>{@code GET /models} 的说明是「平台模型 + 已配置 BYOK 的供应商模型」，
+     * 所以除了 {@link #listUsable} 那批平台模型，还要把「用户在该供应商下
+     * 有 ACTIVE Key」的非平台模型带出来——这类模型平台没有 Key，
+     * 用户不配 BYOK 就算选了也调不通，配了才该出现在列表里。
+     *
+     * <p>空集合必须先由调用方短路：MyBatis 的 {@code <foreach>} 对空列表
+     * 会拼出 {@code IN ()}，PG 直接语法错（不是返回空集）。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM model_definition
+            WHERE status = 'ENABLED'
+              AND deleted_at IS NULL
+              AND provider_id IN
+              <foreach collection="providerIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+            ORDER BY sort_order, id
+            </script>
+            """)
+    List<ModelDefinition> listEnabledByProviders(@Param("providerIds") List<Long> providerIds);
+
+    /**
+     * 按 code 查<b>可用</b>模型，<b>不</b>限制 {@code is_platform}。
+     *
+     * <p>BYOK 专用：用户给自己配了 Key 的供应商下，可能挂着一个
+     * {@code is_platform=FALSE} 的模型（平台没买这个模型，但用户自己有 Key）。
+     * {@link #findUsableByCode} 与 {@link #findUsableChatByCode} 都硬编码
+     * {@code is_platform = TRUE}，会把这类模型挡在门外——所以 BYOK 分支
+     * 必须走这条不加该条件的查询。
+     *
+     * <p>调用方<b>必须</b>自己校验「该模型的供应商下确实有这个用户的 ACTIVE Key」，
+     * 否则任何人都能凭 code 切换到一个平台根本不供给的模型。
+     */
+    @Select("""
+            SELECT * FROM model_definition
+            WHERE code = #{code}
+              AND model_type = #{modelType}
+              AND status = 'ENABLED'
+              AND deleted_at IS NULL
+            ORDER BY is_platform DESC, id
+            LIMIT 1
+            """)
+    ModelDefinition findEnabledByCode(@Param("code") String code, @Param("modelType") String modelType);
 }

@@ -51,6 +51,8 @@ public class AgentTx {
 
     private final AgentModelConfigMapper modelConfigMapper;
 
+    private final com.diewei.domain.system.mapper.AuditLogMapper auditLogMapper;
+
     private final Clock clock;
 
     /**
@@ -201,5 +203,37 @@ public class AgentTx {
         patch.setIsDefault(true);
         patch.setUpdatedAt(now);
         agentMapper.updateById(patch);
+    }
+
+    /**
+     * 写入一条用途的模型绑定（{@code (agentId, purpose)} 上做 upsert）。
+     *
+     * <p><b>为什么单独一个事务方法而不是直接调 mapper</b>：切换模型这件事在
+     * 后续批次里还要连带做「作废该用途的缓存/降级标记」，那些动作必须与绑定写入
+     * 同生同死。现在只有一条 SQL，但把边界先放在这里，第 5 批加动作时不用回头改调用方。
+     *
+     * <p><b>返回值不用来判断「是否真的变更」</b>：PG 的 {@code ON CONFLICT DO UPDATE}
+     * 无论值变没变都会返回 1。判断幂等要以读到的最终状态为准，不是行数。
+     */
+    @Transactional
+    public void upsertModelConfig(Long tenantId,
+                                  Long agentId,
+                                  String purpose,
+                                  Long modelId,
+                                  String credentialMode,
+                                  Long userApiKeyId,
+                                  java.math.BigDecimal temperature,
+                                  com.diewei.domain.system.entity.AuditLog audit) {
+        Long id = modelConfigMapper.upsertSwitch(
+                tenantId, agentId, purpose, modelId, credentialMode, userApiKeyId, temperature);
+        if (id == null) {
+            // RETURNING id 一定返回值；为 null 说明驱动没把 RETURNING 结果映射回来，
+            // 那时后续任何「按 id 更新这条配置」的代码都会静默不生效，宁可当场炸。
+            throw new IllegalStateException("模型绑定写入后未返回 id：agentId=" + agentId
+                    + " purpose=" + purpose);
+        }
+        if (audit != null) {
+            auditLogMapper.insert(audit);
+        }
     }
 }

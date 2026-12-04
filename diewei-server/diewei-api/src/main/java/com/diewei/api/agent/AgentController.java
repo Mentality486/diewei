@@ -9,7 +9,13 @@ import com.diewei.application.agent.AgentListView;
 import com.diewei.application.agent.AgentService;
 import com.diewei.application.agent.AgentUpdateCommand;
 import com.diewei.application.agent.AgentView;
+import com.diewei.api.agent.dto.ModelSwitchRequest;
 import com.diewei.application.agent.GrowthView;
+import com.diewei.application.agent.ModelConfigListView;
+import com.diewei.application.agent.ModelConfigView;
+import com.diewei.application.agent.ModelService;
+import com.diewei.application.agent.ModelSwitchCommand;
+import com.diewei.application.agent.ModelSwitchView;
 import com.diewei.application.agent.PersonaService;
 import com.diewei.application.agent.PersonaUpdateCommand;
 import com.diewei.application.agent.PersonaVersionListView;
@@ -48,9 +54,13 @@ public class AgentController {
 
     private final PersonaService personaService;
 
-    public AgentController(AgentService agentService, PersonaService personaService) {
+    private final ModelService modelService;
+
+    public AgentController(AgentService agentService, PersonaService personaService,
+                           ModelService modelService) {
         this.agentService = agentService;
         this.personaService = personaService;
+        this.modelService = modelService;
     }
 
     /** 列出 Agent。{@code status} 可选（ACTIVE / ARCHIVED），不传返回全部非 DELETED。 */
@@ -154,5 +164,59 @@ public class AgentController {
     @GetMapping("/{id}/growth")
     public ApiResponse<GrowthView> growth(@PathVariable Long id) {
         return ApiResponse.ok(agentService.growth(Identity.tenantId(), Identity.userId(), id));
+    }
+
+    /** 全部用途的模型绑定（CHAT / EMBEDDING / SUMMARY / MEMORY_EXTRACT / ASR / TTS）。 */
+    @GetMapping("/{id}/model-configs")
+    public ApiResponse<ModelConfigListView> listModelConfigs(@PathVariable Long id) {
+        return ApiResponse.ok(modelService.listConfigs(
+                Identity.tenantId(), Identity.userId(), id));
+    }
+
+    /**
+     * 改辅助用途的模型绑定。
+     *
+     * <p>{@code purpose} 走路径参数而不是请求体：契约如此，且它同时是
+     * 幂等键的一半（{@code (agentId, purpose)} upsert）。
+     * CHAT 传到这里会被 {@code ModelService} 拒成 1001，提示改用
+     * {@code PATCH /agents/{id}/model}——那个入口带 1605 能力校验。
+     */
+    @PatchMapping("/{id}/model-configs/{purpose}")
+    public ApiResponse<ModelConfigView> switchModelConfig(
+            @PathVariable Long id,
+            @PathVariable String purpose,
+            @Valid @RequestBody ModelSwitchRequest request) {
+        return ApiResponse.ok(modelService.switchPurpose(
+                Identity.tenantId(),
+                Identity.userId(),
+                id,
+                purpose,
+                new ModelSwitchCommand(
+                        request.modelCode(),
+                        request.credentialMode(),
+                        request.userApiKeyId(),
+                        request.temperature())));
+    }
+
+    /**
+     * 切换对话模型。
+     *
+     * <p>可能返回 1605（历史会话含图片但新模型不支持视觉）。
+     * 契约标「下一条消息生效」，响应里的 {@code effectiveFrom} 固定
+     * {@code NEXT_MESSAGE}，历史消息不会被重算。
+     */
+    @PatchMapping("/{id}/model")
+    public ApiResponse<ModelSwitchView> switchModel(
+            @PathVariable Long id,
+            @Valid @RequestBody ModelSwitchRequest request) {
+        return ApiResponse.ok(modelService.switchChatModel(
+                Identity.tenantId(),
+                Identity.userId(),
+                id,
+                new ModelSwitchCommand(
+                        request.modelCode(),
+                        request.credentialMode(),
+                        request.userApiKeyId(),
+                        request.temperature())));
     }
 }
