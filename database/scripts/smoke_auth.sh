@@ -28,6 +28,21 @@ export DIEWEI_REDIS_PASSWORD="$REDIS_PASSWORD"
 export DIEWEI_JWT_USER_SECRET="$JWT_USER_SECRET"
 export DIEWEI_JWT_ADMIN_SECRET="$JWT_ADMIN_SECRET"
 
+# 开测前清掉所有限流计数键。
+#
+# 不清的后果：auth.register 是 10 次/小时/IP，连跑两轮同一台机器就会在第 2 轮被挡住，
+# 表现为「注册失败 1005」——限流本身工作正常，但整条认证链路的断言全部连锁失败，
+# 看起来像是账号体系坏了。限流状态属于测试夹具，不是业务数据；
+# 只删 diewei:rl: 前缀，不 FLUSHDB（开发库里还有验证码、会话等真实业务键）。
+RL_CLEARED=0
+while read -r k; do
+  [ -z "$k" ] && continue
+  docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DEL "$k" >/dev/null 2>&1
+  RL_CLEARED=$((RL_CLEARED+1))
+done < <(docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning \
+           --scan --pattern 'diewei:rl:*' 2>/dev/null)
+echo "已清理限流键：$RL_CLEARED 个"
+
 java -jar diewei-boot/target/diewei-boot-1.0.0-SNAPSHOT.jar \
   --spring.profiles.active=dev \
   --server.port=$PORT \
@@ -54,10 +69,22 @@ check() { # name expected actual
 }
 
 echo "=== 1 健康检查 ==="
-check "actuator/health" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/actuator/health")"
+# "Started DieweiApplication" 打出后健康端点还有极短的瞬时 503（Web 服务器已接流量，
+# 但就绪探针的下游依赖检查尚未全部完成）。这里最多等 15 秒，而不是把瞬时状态当失败。
+HEALTH=0
+for i in $(seq 1 15); do
+  HEALTH=$(curl -s -o /tmp/_health.json -w '%{http_code}' "$BASE/actuator/health")
+  [ "$HEALTH" = "200" ] && break
+  sleep 1
+done
+check "actuator/health" 200 "$HEALTH"
+if [ "$HEALTH" != "200" ]; then cat /tmp/_health.json; echo; fi
 
 EMAIL="smoke$(date +%s)@example.com"
 PW="SmokePass123"
+# 取脚本开始的 UTC 时刻作为审计行的下界：只校验本次运行产生的行，
+# 不追改历史（第 1 批漏写 request_id 的 39 行属数据修复，不在代码修复范围内）。
+SMOKE_SINCE=$(date -u +'%Y-%m-%d %H:%M:%S')
 
 echo "=== 2 注册 ==="
 BODY=$(curl -s -X POST "$BASE/api/v1/auth/register" -H 'Content-Type: application/json' \
@@ -206,7 +233,42 @@ BODY=$(curl -s -X POST "$BASE/api/v1/auth/refresh" -H 'Content-Type: application
   -d "{\"refreshToken\":\"$REF2\"}")
 check "登出后刷新 1106" "1106" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["code"])' 2>/dev/null)"
 
-echo "=== 23 落库核对 ==="
+echo "=== 23 限流：auth.forgot 5 次/小时/IP，第 6 次必须 429 + Retry-After ==="
+# 每次换一个不存在的邮箱，避开 service 层「同邮箱 60 秒一次」的独立限制，
+# 这样测的就是限流过滤器本身（按 IP 计数），而不是业务侧的冷却。
+#
+# 前置清理：限流计数器活在 Redis 里的 1 小时窗口内，脚本连跑两次时第二轮
+# 一上来就撞上一轮耗光的桶 —— 那是限流正确工作的表现，但会让断言无法复现。
+# 故开测前只删本策略的键（不 FLUSHDB：开发库的 Redis 还有验证码/会话等业务键）。
+docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning \
+  --scan --pattern 'diewei:rl:auth.forgot:*' 2>/dev/null \
+  | while read -r k; do
+      [ -n "$k" ] && docker exec diewei-redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DEL "$k" >/dev/null
+    done
+RL_LAST=""
+RL_CODE=""
+for i in 1 2 3 4 5 6; do
+  RL_OUT=$(curl -s -D /tmp/_rl_hdr.txt -w '\n%{http_code}' -X POST \
+    "$BASE/api/v1/auth/forgot-password" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"rl-probe-$i-$(date +%s%N)@example.com\"}")
+  RL_LAST=$(echo "$RL_OUT" | tail -1)
+  RL_CODE=$(echo "$RL_OUT" | head -n -1 | python3 -c 'import sys,json;print(json.load(sys.stdin)["code"])' 2>/dev/null)
+  if [ "$i" -lt 6 ]; then
+    check "限流第 $i 次放行(code=0)" "0" "$RL_CODE"
+  fi
+done
+check "第 6 次被限流 HTTP 429" "429" "$RL_LAST"
+check "第 6 次错误码 1005" "1005" "$RL_CODE"
+RL_RETRY=$(grep -i '^Retry-After:' /tmp/_rl_hdr.txt | tr -d '\r' | awk '{print $2}')
+if [ -n "$RL_RETRY" ] && [ "$RL_RETRY" -ge 1 ] 2>/dev/null; then
+  echo "PASS  Retry-After 存在且 >=1  (${RL_RETRY}s)"
+  pass=$((pass+1))
+else
+  echo "FAIL  Retry-After 缺失或非法  (${RL_RETRY})"
+  fail=$((fail+1))
+fi
+
+echo "=== 24 落库核对 ==="
 docker exec diewei-postgres psql -U diewei -d diewei -tAc \
   "SELECT 'user='||count(*) FROM app_user WHERE email_normalized=lower('$EMAIL')"
 docker exec diewei-postgres psql -U diewei -d diewei -tAc \
@@ -215,6 +277,28 @@ docker exec diewei-postgres psql -U diewei -d diewei -tAc \
   "SELECT 'audit_rows='||count(*) FROM audit_log WHERE action LIKE 'auth.%'"
 docker exec diewei-postgres psql -U diewei -d diewei -tAc \
   "SELECT 'quota_tx='||count(*) FROM quota_transaction WHERE ref_type='SIGNUP'"
+# AGENTS.md §6.5 要求 request_id 贯穿日志、model_usage、audit_log。
+# 第 1 批漏了这条，历史 39 行全为 NULL —— 这里只查「本次运行产生的行」，
+# 把它钉成回归项（历史行不追溯修改，那属于数据修复而非代码修复）。
+RID_NULL=$(docker exec diewei-postgres psql -U diewei -d diewei -tAc \
+  "SELECT count(*) FROM audit_log WHERE action LIKE 'auth.%' AND request_id IS NULL AND created_at >= '$SMOKE_SINCE'::timestamptz - interval '5 seconds'")
+check "本次审计行 request_id 全部非空" "0" "$RID_NULL"
+
+# V8：会话行必须记下来源。只校验本次运行 Created 的会话，
+# 且只要求 ip_address 非空（UA 可能来自 curl 之外的客户端，某些代理不转发）。
+IP_NULL=$(docker exec diewei-postgres psql -U diewei -d diewei -tAc \
+  "SELECT count(*) FROM user_session WHERE user_id=(SELECT id FROM app_user WHERE email_normalized=lower('$EMAIL')) AND created_at >= '$SMOKE_SINCE'::timestamptz - interval '5 seconds' AND ip_address IS NULL")
+check "本次会话行 ip_address 全部非空" "0" "$IP_NULL"
+
+IP_VALUE=$(docker exec diewei-postgres psql -U diewei -d diewei -tAc \
+  "SELECT coalesce(max(host(ip_address)),'(none)') FROM user_session WHERE user_id=(SELECT id FROM app_user WHERE email_normalized=lower('$EMAIL'))")
+check "会话行 IP 是合法地址而非 unknown 占位" "1" "$([ "$IP_VALUE" != "unknown" ] && [ "$IP_VALUE" != "(none)" ] && echo 1 || echo 0)"
+echo "SAMPLE_IP=$IP_VALUE"
+
+UA_VALUE=$(docker exec diewei-postgres psql -U diewei -d diewei -tAc \
+  "SELECT coalesce(max(user_agent),'(none)') FROM user_session WHERE user_id=(SELECT id FROM app_user WHERE email_normalized=lower('$EMAIL'))")
+check "会话行记录了 User-Agent" "1" "$([ "$UA_VALUE" != "(none)" ] && echo 1 || echo 0)"
+echo "SAMPLE_UA=$UA_VALUE"
 
 kill $PID 2>/dev/null
 wait $PID 2>/dev/null
