@@ -19,15 +19,16 @@
 | R-DLV-01 | 11 批顺序交付，前批问题累积到集成测试爆发 | 集成期返工，交付延期 |
 | R-DLV-04 | 假交付（空目录/静态页/Mock 冒充真实调用） | 验收失效，后期全部重做 |
 
-## 二、当前最紧的三件事（阶段 6 第 6 批开工前）
+## 二、当前最紧的三件事（阶段 6 第 7 批开工前）
 
-1. **R-EXT-01 已关闭，但换来一条新的：`fallback_model_id` 存在而未使用（R-EXT-08）**。第 5 批把网关做完并真打了本机 3425（`http://127.0.0.1:3425`，OpenAI 兼容、无需鉴权、3 个模型），`smoke_chat.sh` 77/77 证明真实出字且 `usage.estimated=false`。但上游失败时**不切备用模型**——`model_provider` 与 `model_definition` 都有 `fallback_model_id` 列，代码里零引用。用户看到的是「对话失败」，而不是「已为你切到备用模型」。契约没要求这个，所以不算缺陷；但它是 R-EXT-02 只能算「部分缓解」的直接原因，且**它决定 `model_usage` 的记账主体**（备用模型的用量记给谁、记给用户还是平台）。第 6 批开工前需定夺：做不做、做在网关层还是 `ChatStreamService` 层。
-2. **记忆抽取的触发时机与成本归属未定（R-ARC-09，新增）**：第 6 批的主体是记忆，而「何时抽」有三种做法——每轮对话后异步抽、会话结束时抽、定时批量抽。三者的差别不是性能，是**记账与体验**：每轮后抽会让一次对话产生 N 次 `MEMORY_EXTRACT` 调用（成本随轮数线性增长且用户看不见），会话结束时抽延迟高但成本可控，定时批量抽最省但记忆会「迟到」。这直接决定第 6 批的 `job` 表设计与 `model_usage` 的 `purpose` 记账口径，**定不下来就要返工**。
-3. **R-ARC-04 额度并发仍未压测**：第 5 批实现了 `reserve → settle/release` 的完整配对（取消、重生成、reaper 三条路径都退预扣，冒烟实测 `reserved=0`），且 `QuotaService` 是乐观锁 + 3 次重试 + 触发器重算 `available_amount`。**但没有任何并发压测**——`smoke_chat.sh` 是串行的。乐观锁在真并发下表现为「大量 0 行更新 → 重试 → 仍失败 → 抛错」，而不是静默算错；这比错账好，但用户会看到偶发失败。第 7 批前应做一次 50 并发的压测，确认 `ck_quota_nonneg` 从未被触发。
+1. **R-EXT-09 本环境没有 embedding 上游，向量化路径未真跑通（新增，第 6 批产生）**。第 6 批把向量化链路从入队到 handler 全部实现，但 3425 网关**没有 embedding 模型**：`POST /v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model [deepseek-v4.1-flash] not found`）。因此 `MemoryVectorizer` 在本环境只能稳定抛 `1509 EMBEDDING_FAILED`——冒烟第 16 节断言「语义检索必须 1509 不是 500」，等于只验证了**失败路径**。第 7 批的知识库检索完全建立在向量之上，开工前必须解决：或找到带 embedding 的上游，或在契约上明确「无向量时的降级检索」（当前没有）。
+2. **R-ARC-04 额度并发仍未压测（连续 5 批未关闭）**：`reserve → settle/release` 配对完整（取消、重生成、reaper 三条路径都退预扣，冒烟实测 `reserved=0`），`QuotaService` 是乐观锁 + 3 次重试 + 触发器重算。**但没有并发压测**——所有冒烟都是串行。第 6 批新增了 `MEMORY_EXTRACT` 每轮入队（D-093），它同样是扣额度的路径，并发面比之前更大。第 7 批前建议做一次 50 并发压测，确认 `ck_quota_nonneg` 从未被触发。
+3. **`ck_async_job_type` 已用满 10 个值，新任务类型必须先上迁移**：第 6 批用 D-095 的载荷分派绕过了这个限制（记忆删除复用 `DELETION`、向量化复用 `EMBEDDING`），但第 7 批的 `DOCUMENT_PARSE` / `MEDIA_CLEANUP` 虽然已在枚举里，**再要新增就得改约束 + 重跑迁移**。同时 `JobType` 的语义已从"任务种类"退化成"任务通道"，`JobType.values()` 不再等于"系统里有多少种任务"——这是 D-095 的已知代价。
 
-> **已关闭 2 条**：①R-EXT-01「模型网关无实现」——`DefaultModelGateway` + `OpenAiCompatibleAdapter` 共 944 行，真实上游调用成功；②R-SEC-02「BYOK 密钥泄露」——加密落库、明文不出接口（`ApiKeyView` 无该字段）、审计只记 hint、`ProviderCredential.toString` 脱敏，三条断言钉住。
-> **已缓解 1 条**：R-EXT-02「上游不可达无降级」——错误映射完整（401/403→1601、402→1602、429→1607、404→1604 不重试、超时→1603、其余→1606）+ 熔断（50%/10 次/20s 半开）+ 指数退避重试，**但无备用模型切换**，故只算部分。
-> **本批已处理**：`contentFormat` 词表漂移（库 `TEXT/MARKDOWN` vs 契约 `MARKDOWN/PLAIN`，只有 MARKDOWN 相交）→ D-090 出口映射 `TEXT→PLAIN`；`user_api_key` 状态语义（库 `ACTIVE/INVALID/DISABLED` vs 契约 `UNVERIFIED/VERIFIED/INVALID`）→ D-088 映射，避免「没测过就显示绿色对勾」；注册赠送额度 500 与实际消耗（一条普通对话 197 token）不匹配 → D-089 改读套餐月额度。
+> **已关闭 2 条（第 6 批）**：①R-EXT-08「`fallback_model_id` 记账主体未定」——D-092 用 `ModelRoute.credentialMode` 区分，备用模型按同一 purpose 解析，BYOK 记用户、平台记平台；②R-ARC-09「记忆抽取时机未定」——D-093 定为每轮结算后异步入队，幂等键绑用户消息。
+> **已新增 1 条**：R-EXT-09「无 embedding 上游，向量化未真跑通」（P1，第 7 批开工前必须解决）。
+> **已缓解 1 条**：R-DLV-04「假交付」——第 6 批的 15 个端点、3 个 handler、`JobQueue` 全部有端到端断言（107 + 32），且 `smoke_worker.sh` 用真实上游的 1509 稳定失败作为重投路径的探针，不存在"实现完成但没跑过"的路径。
+> **另修复 1 条隐性缺陷**：记忆此前**从未注入上下文**（`composeSystemPrompt` 里完全没有注入逻辑），功能是半截的；D-094 + `ChatServiceInjectionRulesTest` 5 用例已钉住。
 
 ## 三、按类别的分布
 
@@ -35,13 +36,13 @@
 | --- | --- | --- |
 | 环境与工具链 | 4 | Flutter/pnpm/psql 缺失、无 macOS |
 | 产品范围与需求 | 4 | 体量过大、范围蔓延、单 Agent 限制、价格未定 |
-| 技术架构 | 10 | 记忆质量、上下文裁剪、流式状态机、并发扣费、pgvector 性能、异步任务、媒体误删、Agent 限额并发（R-ARC-08）、**记忆抽取触发时机（R-ARC-09）**、**备用模型切换缺位（R-EXT-08）** |
+| 技术架构 | 10 | 记忆质量、上下文裁剪、流式状态机、并发扣费、pgvector 性能、异步任务、媒体误删、Agent 限额并发（R-ARC-08）、**无 embedding 上游（R-EXT-09，第 6 批新增）**、备用模型切换缺位（R-EXT-08，记账口径已由 D-092 定，仅切换逻辑未做） |
 | 第三方依赖 | 6 | Provider 差异、ASR/TTS 未定、支付未接、推送无凭据、邮件未接、**对象存储镜像下架（R-EXT-07）** |
 | 安全与合规 | 8 | IDOR、密钥泄露、管理员越权、工具执行、删除不彻底、上传滥用、境内合规、**令牌重放与限流缺位（R-SEC-05）** |
 | 工程与交付 | 6 | 批次累积、文档漂移、串行进度、假交付、DDL 不一致、**生成器单点与契约措辞漂移（R-BLD-03）** |
 | 产品体验 | 3 | 记忆被监视感、待确认阈值、额度耗尽文案 |
 
-**合计 40 条风险**（P0 = 9，P1 = 21，P2 = 10 左右，明细表为准）。
+**合计 41 条风险**（P0 = 9，P1 = 22，P2 = 10 左右，明细表为准）。第 6 批关闭 R-ARC-09 / R-EXT-08 两条、新增 R-EXT-09 一条，合计 40 → 41。
 
 ## 四、复审节奏
 
@@ -68,3 +69,5 @@
 | 阶段 6 第 4 批（缺陷复盘） | `smoke_model.sh` 首轮 `PASS=51 FAIL=6`、单测首轮 1 红，共暴露 4 个问题，**全部在测试自身而非产品代码**：①`psql -t -A -c "... RETURNING id"` 除返回值还会打印命令标签 `INSERT 0 1`，`$( )` 吃两行导致后续 SQL 全语法错，且被 `2>/dev/null` 吞掉——表现是「断言通过」而不是「断言失败」；②`default-property-inclusion: non_null` 下 null 字段不出现在 JSON 里，`d["data"]["x"]` 抛 `KeyError` 被吞成空行，「字段不存在」与「字段为空」在断言里长得一样；③`temperature` 按字符串比 0.30 vs 0.3 永远假；④单测里 lambda 调 `throws Exception` 的方法编译期才发现。**教训：`2>/dev/null` 会把「断言写错」变成「断言通过」——凡是吞掉 stderr 的脚本，必须先证明它在「该失败时」会失败。按字符串比数值则是在测序列化位数，而位数是实现细节，不该被断言钉住。** |
 | 阶段 6 第 5 批 | **关闭 2 条、缓解 1 条、新增 2 条**。**关闭**：①R-EXT-01「模型网关无实现」——`DefaultModelGateway` 249 + `OpenAiCompatibleAdapter` 695（模块 342 → 1686 行），真实打 3425 出字，`usage.estimated=false`；②R-SEC-02「BYOK 密钥泄露」——AES-256-GCM 加密落库、`ApiKeyView` 无 `encryptedKey` 字段、审计只记 hint、`ProviderCredential.toString` 脱敏。**缓解**：R-EXT-02「上游不可达无降级」→ 六类错误码映射 + 熔断 + 指数退避，**但无备用模型切换**故只算部分。**新增**：①R-EXT-08「`fallback_model_id` 存在而未使用」——决定 `model_usage` 记账主体，需用户定夺；②R-ARC-09「记忆抽取触发时机未定」——直接决定第 6 批 `job` 表设计。**仍高 1 条**：R-ARC-04 额度并发（`reserve/settle/release` 三条路径都实现了，但只有串行冒烟，无并发压测）。**另清理 3 处契约漂移**：`contentFormat`（D-090）、`user_api_key` 状态语义（D-088）、注册赠送额度（D-089）。 |
 | 阶段 6 第 5 批（缺陷复盘） | 单测 59 个新增过程中抓出 **3 个真缺陷**（不是测试错）：①**SSE usage 静默丢失**——`parseSseFrame` 收到 `finish_reason` 立即收尾，而官方 OpenAI 的 `stream_options.include_usage` 把 usage 放在 finish 之后的**独立尾帧**（`choices: []`）；本机 3425 恰好塞在终止帧里，所以只有单测造官方格式帧才能暴露，失败用例原文 `usageOnlyFrameIsAttachedToTerminalChunk:152 终止帧必须带 usage ==> expected: not <null>`。**若漏到生产，表现是「计费比实际少一点」——一个没人会主动去查的现象。**②反射辅助方法 `catch (ReflectiveOperationException)` 把 `BizException` 包装成 `IllegalStateException`，导致「游标非法应 1001」「缺幂等键应 1013」永远断言不到真实错误码——须先 `catch (InvocationTargetException)` 再 `cause instanceof RuntimeException re → throw re`。③`contentFormat` 直接透传库值。**冒烟脚本自身另有 3 处假断言**：漏 `-X POST` 致 405→1001（**看到 1001 先确认 HTTP 方法**）、regenerate 契约无 `stream` 字段故必须消费返回票据否则助手永远 PENDING、重复取消按契约是幂等 `code=0` 而非 1303。**工程坑 3 个**：服务运行中 `mvn clean package` 会让 fat jar 懒加载类抛 `ClassNotFoundException` 且 curl 拿 `HTTP=000`（`/proc/PID/fd` 指向 `...jar.original (deleted)`）；改未提交迁移的注释触发 `Migration checksum mismatch for migration version 9`；决策编号第三次冲突（D-080~D-084 已被占用，顺延 D-085~D-089）。**教训：①「测试通过」和「断言指向真实原因」是两件事，反射包装异常会让断言永远为真；②同一份 SSE 协议有两种合法帧序，只按眼前这一种写解析器等于给未来埋雷；③先登记决策编号再写代码注释，否则编号冲突会污染迁移文件的 checksum。** |
+| 阶段 6 第 6 批 | **关闭 2 条、新增 1 条、缓解 1 条**。**关闭**：①R-EXT-08「`fallback_model_id` 记账主体未定」——D-092 用 `ModelRoute` 第 13 分量 `credentialMode`（`PLATFORM`/`BYOK`）区分，备用模型按同一 purpose 解析，BYOK 记用户、平台记平台，`fallback_model_id` 无需参与判定；②R-ARC-09「记忆抽取触发时机未定」——D-093 定为每轮结算后异步入队（`ChatService.settle`），幂等键 `chat:<idempotencyKey>` 绑用户消息，重复结算不重复抽取。**新增**：R-EXT-09「无 embedding 上游，向量化未真跑通」——3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500，`MemoryVectorizer` 只能稳定抛 1509，语义检索只验证了失败路径；第 7 批的知识库检索完全建立在向量之上，**开工前必须解决**。**缓解**：R-DLV-04「假交付」——15 端点 / 3 handler / `JobQueue` 全部有端到端断言（107 + 32），且用真实上游的 1509 稳定失败作为重投路径探针。**另修复隐性缺陷**：记忆此前从未注入上下文（`composeSystemPrompt` 无注入逻辑），D-094 + 5 用例钉住。**仍高 2 条**：R-ARC-04（额度并发，连续 5 批未关闭，本批 D-093 又给每轮对话加了扣额度路径）、R-EXT-02（无备用模型切换，但记账口径已定）。 |
+| 阶段 6 第 6 批（缺陷复盘） | 冒烟多轮 `PASS=49→25→29→32`、单测首轮 1 红，共暴露 **6 个实现缺陷 + 4 个测试自身的假断言**。**实现缺陷（全部真）**：①**XADD 早于事务提交**——`RedisJobQueue.enqueue` 在 `@Transactional` 内就投递，worker 用另一条连接读不到未提交的 `async_job` 行，`findById` 返回 null → 载荷兜底 `"{}"` → 当成不认识的任务 `return`（不抛）→ `markSucceededFromAny` 打不到行 → `ack` 掉消息 → **行永远 PENDING 且永不重投**。实测证据：job 26/27 的 `created_at` 与 worker 处理时刻只差 **18ms / 16ms**；②`memory_version` 一行都不写（`apply` 缺 `writeVersion`），审计链断在起点；③`claimStale` 定义了但**从未被调用**，「失败留在 PEL 等重投」是假注释；④失败后既不 ack 也不重投，消息永久滞留 PEL；⑤`MemoryViews` 遮罩条件写成 `maskContent ? MASK : content`，**列表里所有记忆都变占位符**；⑥`claimStale` 按 `consumerName` 查（默认带 HOSTNAME，重启就换名），回收不到上一世的孤儿。**假断言**：①断言「删除瞬间记忆还在」——worker 与 api 同机几十毫秒就删完，**断言的是设计上不保证的时序**，改完 afterCommit 后从侥幸绿变稳定红；②「worker 日志无 ERROR」把预期的 1509 也算进去；③「抽取失败没进死信」用 DLQ 总长度判，而 DLQ 里是 3 条 EMBEDDING；④契约无 1001 的端点断言 1001。**教训：①异步链路上「断言某事还没发生」天然不可靠，要断可观测的中间产物（队列里有这条任务、`attempts` 到上限）；②事务边界是最容易漏的契约——写端口接口时就要把「何时投递」写进 javadoc，否则每个调用点都可能踩；③「消息被吃掉」是最难查的故障形态：队列空、PEL 空、无死信、无 ERROR，每条线索都干净，真相只藏在 16ms 的时间差里。** |

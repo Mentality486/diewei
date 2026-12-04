@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-04（第 5 批：会话与消息 + SSE 流式 + BYOK + 首个真实上游网关）
-**当前阶段**：阶段 6（模块开发）第 5 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 6 批（记忆与用户认知 + 补做 `POST /personas/generate`；开工前需定夺 §7.0 三条新问题）
+**最后更新**：2026-12-05（第 6 批：记忆与用户认知 + 人格生成 + 异步任务链路）
+**当前阶段**：阶段 6（模块开发）第 6 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 7 批（知识库与媒体 + 真实 JobHandler）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（5/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（6/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -777,6 +777,155 @@ id:8  event:done    {"finishReason":"stop"}
 | R-ARC-04 额度并发 | 部分缓解：乐观锁 + 重试 + 触发器重算。**未压测** |
 | 新增：`AES_MASTER_KEY` 轮换 | 换钥流程未实现（G9） |
 | 新增：SSE 长连接占用 | 10 分钟上限 + 15s 心跳 + 虚拟线程，未在 200 并发下验证 |
+
+---
+
+## 五之九、阶段 6 完成明细（第 6 批：记忆与用户认知 + 人格生成 + 异步任务链路）
+
+> 完成时间：2026-12-05　门禁：`bash database/scripts/gate_stage6_batch6.sh` → `ALL_GATES_PASSED`
+> 验收报告：`docs/05-engineering/STAGE6_BATCH6_ACCEPTANCE_REPORT.md`
+
+### 5i.1 为什么这一批的分量不同
+
+前五批建的是"请求-响应"链路：来一个 HTTP 请求，查库、算、返回。这一批第一次建**异步链路**——请求只负责把活排进队列，真正干活的在另一个进程里。
+
+此前仓库里 `JobQueue` 只有死信一支在用，**全仓没有一个入队生产者**：`WorkerRuntime` 起的 21 个消费循环消费的是一个永远空的队列。所以这一批不是"给已有的异步框架加几个 handler"，而是把整条链路从零建起来，并且第一次真跑就会撞上事务边界的问题（见 5i.5）。
+
+### 5i.2 产出
+
+**15 个端点**（计划 10，实际拆细后 15）：
+
+| 组 | 数量 | 端点 |
+| --- | --- | --- |
+| 记忆 | 7 | `GET/POST /agents/{id}/memories`、`GET/PATCH/DELETE /memories/{id}`、`POST /agents/{id}/memories/search`、`POST /agents/{id}/memories/lock` |
+| 待确认 + 冲突 | 5 | `GET /agents/{id}/memories/pending`、`POST /memories/{id}/confirm`、`POST /memories/{id}/reject`、`GET /agents/{id}/memories/conflicts`、`POST /memories/conflicts/{id}/resolve` |
+| 删除任务 | 3 | `POST /memory-deletion-tasks`、`GET /memory-deletion-tasks/{id}`、`GET /memory-deletion-tasks` |
+| 人格生成 | 1 | `POST /personas/generate`（SSE，补做 D-070 推迟项） |
+
+**新增 48 个 Java 文件 / 6643 行**：
+
+- `diewei-domain` 19 文件 1931 行：`domain/memory/` 8 实体 + 7 Mapper，`domain/system/` `AsyncJob` / `ModelUsage` + 2 Mapper
+- `diewei-application` 8 文件 2647 行：`application/memory/` 6 类（`MemoryService` / `MemoryConfirmService` / `MemoryExtractService` / `MemoryVectorizer` / `MemoryViews` / `MemoryAudit`）+ `PersonaGenerateService` + `ModelUsageRecorder` + test 4 文件 782 行
+- `diewei-api` 12 文件 704 行：3 个 Controller + 8 个 DTO + `PersonaGenerateController`
+- `diewei-worker` 3 文件 812 行：`MemoryExtractJobHandler` / `MemoryEmbeddingJobHandler` / `MemoryDeletionJobHandler`
+- `diewei-security` 1 文件 137 行：`RedisJobQueue`
+- `diewei-common` 1 文件 52 行：`JobQueue` 端口
+
+**改动 8 个已有文件 `+455 / -17`**：`ChatService` +120（记忆注入 + 抽取入队）、`WorkerRuntime` +198（状态机收尾 + PEL 回收 + 失败重投）、`ModelRouteResolver` +68（用途级解析）、`StreamConsumer` +22、`ModelRoute` +20（`credentialMode`）、`ModelDefinitionMapper` +26、`AgentModelConfig` +15、`ApiKeyService` +3。
+
+规模：main **272 文件 / 28294 行**（+44 / +6299），test **19 文件 / 3331 行**（+4 / +782），单测 **196 用例**（+44）。**本批无新增迁移**（仍 10 份）。
+
+### 5i.3 八个决策（D-091~D-098）
+
+| 编号 | 决策 |
+| --- | --- |
+| D-091 | 异步任务的 XADD 必须推迟到事务提交之后（`afterCommit`） |
+| D-092 | 用量记账主体由 `credentialMode` 决定，不靠 `fallback_model_id` 单独判定 |
+| D-093 | 记忆抽取在每轮对话结算后异步入队 |
+| D-094 | 记忆注入上下文的三个约束（只注入已确认非敏感 / 开关关整段不注入 / 失败不阻断对话） |
+| D-095 | 记忆删除复用 `JobType.DELETION` 按载荷分派，不新增 JobType |
+| D-096 | 敏感记忆只遮列表，不遮单条详情 |
+| D-097 | 拒绝待确认记忆置状态，但不写 `deleted_at` |
+| D-098 | 锁定只改 `is_locked`；批量锁整批拒绝 |
+
+### 5i.4 补齐的六个真实缺口（不是新增需求，是本该有而没有的）
+
+| 缺口 | 现象 | 修法 |
+| --- | --- | --- |
+| 记忆从不注入上下文 | 记忆写进去了，对话时完全不用——功能半截 | `ChatService.appendMemories(...)`，注入 `【关于用户的已知事实】` + "不要逐条复述" |
+| `jobQueue` 没有生产者 | 21 个消费循环空转 | `JobQueue` 端口 + `RedisJobQueue` 实现 |
+| `async_job` 状态机无人维护 | 行永远 PENDING | 归 `WorkerRuntime.handleOne` 统一收尾（handler 不自管） |
+| `claimStale` 从未被调用 | "失败留在 PEL 等重投"是假注释 | `consumeLoop` 每 30s 扫一次，`CLAIM_MIN_IDLE=2min` |
+| 失败后不 ack 也不重投 | 消息永久滞留 PEL | `onFailure` = `ack` + `XADD` 重投；次数用尽才进 DLQ |
+| 遮罩条件写错 | **列表里所有记忆都变占位符** | `maskContent && Boolean.TRUE.equals(isSensitive)` |
+
+### 5i.5 本批最硬的一条：XADD 早于事务提交
+
+这是本批唯一一个"不改就整批功能不成立"的缺陷。
+
+`RedisJobQueue.enqueue` 原本在 `insertIgnoreDuplicate` 成功后立刻 `XADD`，而所有调用点都在 `@Transactional` 内。worker 用另一条数据库连接，**看不到未提交的行**。
+
+实测证据（`async_job` 的 `created_at` 与 worker 日志对齐）：
+
+| job | 类型 | `created_at` | worker 处理时刻 | 差值 |
+| --- | --- | --- | --- | --- |
+| 26 | EMBEDDING | `16:13:57.442` | `00:13:57.460` | **18ms** |
+| 27 | DELETION | `16:13:57.503` | `00:13:57.519` | **16ms** |
+
+worker 打印的是：
+
+```
+MemoryEmbeddingJobHandler - 非记忆向量化任务，跳过：jobId=26 target=null
+MemoryDeletionJobHandler  - 非记忆删除任务，跳过：jobId=27 scopeType=null
+```
+
+而库里的 `payload` 是完整 JSON（`payload::text` 直接 psql 查得到）。失败链条：
+
+```
+findById 返回 null → loadPayload 兜底 "{}" → target/scopeType 为 null
+→ 当成不认识的任务 return（不抛） → closeJobAsSucceeded 打不到行（行还没提交）
+→ ack 掉消息 → 事务提交后行留在 PENDING，永远不会被重投
+```
+
+**最阴的地方**：它不是"重试一次就好"，而是**消息被吃掉了**。表面看队列是空的、PEL 是空的、没有死信、日志里连 ERROR 都没有——查"队列有没有问题"的每一条线索都是干净的。真相只在"`created_at` 与处理时刻只差 16ms"这个巧合里。
+
+修复：`afterCommit` 里投递。修复后 `smoke_worker.sh` 从 25/31 直接到 31/31（另 1 条是断言本身错，见下）。
+
+### 5i.6 四个冒烟脚本自身的假断言（第五次复现"测试自身出错"）
+
+| 断言 | 为什么错 |
+| --- | --- |
+| 「删除瞬间记忆还在（异步未跑）」期望 1 | worker 与 api 同机，几十毫秒就删完了。**断言的是设计上不保证的时序**；修完 afterCommit 后从"侥幸绿"变稳定红。改为断言 `async_job` 里存在 `dedup_key='memory-deletion:<id>'` 的 DELETION 行 |
+| 「worker 日志无 ERROR」期望 0 | EMBEDDING 的 `1509` 是**预期失败**（本环境无 embedding 上游），而且正是重投路径生效的证据。改为 `grep ' ERROR ' \| grep -v 'jobType=EMBEDDING'` 期望 0 |
+| 「抽取失败没有进死信」期望 DLQ 长度 0 | DLQ 里有 3 条 EMBEDDING 死信（jobId 36/37/41），没有一条 MEMORY_EXTRACT。改为按 `failedJobType` 精确过滤 |
+| 契约无 1001 的端点断言 1001 | 只有部分端点有参数校验组，按契约逐端点对齐 |
+
+**这一批的教训**：断言"某件事还没发生"的测试，在异步链路上天然不可靠。要断言**可观测的中间产物**（队列里有这条任务、`attempts` 到了上限），不要断言时序窗口。
+
+### 5i.7 门禁与冒烟
+
+| 组 | 内容 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test`（含 ArchUnit AR-01~AR-08） | **196 用例全绿** |
+| 2 | `mvn -o -B clean package -DskipTests` | jar **65027175** 字节 |
+| 3 | 三个生成器 `--check` | 157 接口 / 112 错误码 / 219 schema |
+| 4 | `pnpm build` | 通过 |
+| 5 | `flutter analyze` + `flutter test` | No issues / 2 passed |
+| 6 | `smoke_memory.sh` | **PASS=107 FAIL=0**（22 节） |
+| 7 | `smoke_worker.sh` | **PASS=32 FAIL=0**（8 节） |
+| 8 | 上游 `3425` `/v1/models` | 3 模型；`/v1/embeddings` 404 属已知环境缺口，非门禁失败 |
+
+### 5i.8 真实上游实测（人格生成）
+
+打 `group/never-stuck`（3425 本机网关，无需鉴权）：
+
+```
+data:{"modelCode":"never-stuck","phase":"PERSONA_GENERATE"}
+data:{"identityText":"我是小迭，一个陪你处理事情的工作搭档。…","personalityTraits":["简洁","稳重","务实","耐心","有分寸"],"behaviorRules":["先说结论，需要时再补细节",…]}
+```
+
+`model_usage` 落 1 行 `credential_mode=PLATFORM`，**不扣用户额度**。
+
+### 5i.9 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| M1 | **本环境无 embedding 上游** | 语义检索走 1509，向量真实落库路径未跑通 | 有 embedding 上游的环境补一次真实检索验证（R-EXT-09） |
+| M2 | `model_usage.amount` 恒 `ZERO` | 有记录无金额 | 第 8 批 |
+| M3 | `SCOPE_FULL_ACCOUNT` 删除未实现 | 全账号删除留空 | 第 8 批 |
+| M4 | 抽取只取 8 个候选 | 超长对话可能漏后段事实 | 观察真实分布再调 `MAX_CANDIDATES` |
+| M5 | 额度并发仍无压测 | R-ARC-04 未关闭 | 第 8 批 |
+
+### 5i.10 风险变化
+
+| 风险 | 变化 |
+| --- | --- |
+| **R-EXT-08 `fallback_model_id` 记账主体未定** | ✅ **已关闭**：D-092 用 `credentialMode` 区分，备用模型按同一 purpose 解析即可 |
+| **R-ARC-09 记忆抽取触发时机未定** | ✅ **已关闭**：D-093 定为每轮结算后异步，幂等键绑用户消息 |
+| R-EXT-02 上游不可达无降级 | 保持部分缓解（有错误映射与熔断，仍无 fallback 切换） |
+| R-ARC-04 额度并发 | 保持部分缓解，未压测 |
+| 新增 R-EXT-09 无 embedding 上游 | 向量化真实路径待验证（禁令 10） |
+| 新增：异步任务"叫醒早于提交"类缺陷 | 已由 D-091 钉住契约，后续入队点必须走 `afterCommit` |
 
 ---
 

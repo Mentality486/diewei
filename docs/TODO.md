@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 5 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 6 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -285,19 +285,31 @@
 - [ ] **单用户并发闸是进程内内存计数**（`ChatStreamService.MAX_CONCURRENT_PER_USER=3`）：多实例部署时每实例各限 3 条，用户实际能开 3×N 条。**这是已知的部署约束，不是 bug**，代码注释已写明；换 Redis 计数会引入「实例崩溃后计数不释放」，留到阶段 8 上多实例时再做
 - [ ] **`StaleTurnReaper` 的 5 分钟阈值是经验值**：3425 实测 3~10 秒出完，5 分钟对正常对话绰绰有余；但若接上商业 Provider 后出现极慢推理，可能误判。阈值已做成配置项 `diewei.chat.stale-pending-minutes`
 - [ ] **熔断器参数未压测**：50% 失败率 / 10 次窗口 / 20s 半开 / 最少 2 次请求，全是经验值。阶段 7 做故障注入时校准
-- [ ] **`fallback_model_id` 列存在但未使用**：上游失败时不切备用模型。R-EXT-02 因此只能算「部分缓解」。**是否做、做在哪一层，需用户定夺**（影响 `model_usage` 记账主体）
+- [x] ~~**`fallback_model_id` 列存在但未使用**：上游失败时不切备用模型。R-EXT-02 因此只能算「部分缓解」。**是否做、做在哪一层，需用户定夺**（影响 `model_usage` 记账主体）~~
+  → **已关闭（D-092）**：记账主体由 `ModelRoute.credentialMode` 决定（解析出 BYOK 记用户、解析出平台记平台），备用模型无需单独判定。真实的模型切换逻辑仍留到需要时再做（当前上游可用，无切换需求）。
 - [ ] **`platform_secret` 表在任何迁移里都不存在**：平台 Key 只能走环境变量（`.env.example` 已有 `PLATFORM_*_API_KEY` 注释行）。后台管理批次补表
 - [ ] **`AES_MASTER_KEY` 换钥流程未实现**：密文头已有版本字节（为将来轮换预留），但轮换逻辑未写。换钥后旧密文全解不开，BYOK 用户需重填
 - [ ] **`1612 BYOK_NOT_ENABLED` 仍未真实触发**：FREE 套餐 `features.byok=true`，判定恒通过。套餐体系落地后接入（沿用第 4 批遗留）
 
-### 第 6 批：记忆与用户认知（10 个端点）
+### 第 6 批：记忆与用户认知（实际交付 15 个端点）
 
-- [ ] **记忆 CRUD**：`GET/PATCH/DELETE /api/v1/memories/{id}`（错误码 1401 不存在 / 1404 不可编辑 / 1407 不可删）
-- [ ] **确认与拒绝**：`POST /memories/{id}/confirm`（1405 已确认）、`POST /memories/{id}/reject`
-- [ ] **冲突裁决**：`POST /memories/conflicts/{id}/resolve`（1402 冲突不存在 / 1403 已裁决）
-- [ ] **三种删除粒度**：`POST /memory-deletion-tasks` + `GET .../{id}` + `GET /memory-deletion-tasks`；级联到摘要、向量、媒体、缓存
-- [ ] **`POST /personas/generate`**（D-070 推迟到此批，SSE 流式，7 个错误码含 1611/1310）
-- [ ] **开工前需用户定夺**：记忆抽取的触发时机（每轮后异步 / 会话结束时 / 定时批量）与成本归属——它直接决定 `job` 表设计，见 `PROJECT_PROGRESS.md` §7.0 第 4 条
+- [x] **记忆 CRUD 7 端点**：`GET/POST /agents/{id}/memories`、`GET/PATCH/DELETE /memories/{id}`、`POST /agents/{id}/memories/search`、`POST /agents/{id}/memories/lock`（错误码 1401 不存在 / 1404 不可编辑 / 1406 槽位冲突 / 1407 不可删）
+- [x] **确认与拒绝 5 端点**：`GET /agents/{id}/memories/pending`、`POST /memories/{id}/confirm`（1405 已确认）、`POST /memories/{id}/reject`、`GET /agents/{id}/memories/conflicts`、`POST /memories/conflicts/{id}/resolve`（1402 冲突不存在 / 1403 已裁决）
+- [x] **三种删除粒度 3 端点**：`POST /memory-deletion-tasks` + `GET .../{id}` + `GET /memory-deletion-tasks`；级联到 `memory_source` / `memory_version` / 向量（`SCOPE_FULL_ACCOUNT` 留第 8 批，见 M3）
+- [x] **`POST /personas/generate`**（D-070 推迟项，SSE 流式，真实打 3425 出字）
+- [x] **异步链路从零建起**：`JobQueue` 端口 + `RedisJobQueue` + `async_job` 状态机 + 3 个 JobHandler（抽取 / 向量化 / 删除）
+- [x] **补真实功能缺口**：记忆注入上下文（此前从未注入）、`claimStale` PEL 回收（此前定义了从不调用）、失败重投（此前消息永久滞留 PEL）
+- [x] **开工前两条待决问题已定夺**：`fallback_model_id` 记账（D-092）、记忆抽取触发时机（D-093）
+
+### 阶段 6 第 6 批遗留待决
+
+- [ ] **M1 本环境无 embedding 上游**：3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model not found`）。语义检索走 1509、向量真实落库路径未跑通。**需有 embedding 上游的环境补一次真实检索验证**（R-EXT-09，AGENTS §5 禁令 10）
+- [ ] **M2 `model_usage.amount` 恒 `ZERO`**：有计量记录无金额。第 8 批（订阅/额度/用量）补
+- [ ] **M3 `SCOPE_FULL_ACCOUNT` 删除未实现**：`ck_async_job_type` 也没有 `MEMORY_DELETE`（沿用 D-095 的载荷分派）。第 8 批账号域补
+- [ ] **M4 记忆抽取只取 8 个候选**（`MAX_CANDIDATES=8`）：超长对话可能漏掉后段事实。观察真实分布再调
+- [ ] **M5 额度并发仍无压测**：R-ARC-04 未关闭，与第 8 批一并做
+- [ ] **`ck_async_job_type` 已用满 10 个值**：第 7 批若要新 JobType 必须先上迁移（`DOCUMENT_PARSE` / `EMBEDDING` / `MEDIA_CLEANUP` 已有，够用）
+- [ ] **`JobType` 语义从「任务种类」退化成「任务通道」**（D-095）：查 `JobType.values()` 不再等于"系统里有多少种任务"。若后续分派复杂度上升，考虑加 `payload.kind` 显式字段
 
 ---
 

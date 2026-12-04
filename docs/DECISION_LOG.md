@@ -993,6 +993,97 @@
 
 ---
 
+## D-091 异步任务的 XADD 必须推迟到事务提交之后
+
+- 背景：`RedisJobQueue.enqueue` 原本在 `insertIgnoreDuplicate` 成功后立刻 `XADD`。但所有调用点都在 `@Transactional` 内（`ChatService.settle` 的记忆抽取、`MemoryService` 的新增/编辑/删除、`MemoryConfirmService` 的向量化），worker 是另一条数据库连接。
+- 实测证据：`async_job id=26/27` 的 `created_at` 为 `16:13:57.442` / `16:13:57.503`，worker 处理日志时刻为 `00:13:57.460` / `00:13:57.519`——**只差 16~18ms**。worker 读不到未提交的行：
+  - `MemoryEmbeddingJobHandler - 非记忆向量化任务，跳过：jobId=26 target=null`
+  - `MemoryDeletionJobHandler - 非记忆删除任务，跳过：jobId=27 scopeType=null`
+
+  而库里的 `payload` 是完整 JSON（`payload::text` 用 psql 直接查得到）。失败链条：`findById` 返回 null → `loadPayload` 兜底 `"{}"` → `target/scopeType` 为 null → 当成不认识的任务 `return`（不抛）→ `closeJobAsSucceeded` 打不到行（行还没提交）→ `ack` 掉消息 → **事务提交后行留在 PENDING，永远不会被重投**。同批插入的 `agent_memory id=60` / `memory_deletion_task id=11` 与 job 26/27 的 `created_at` 完全一致，可交叉印证。
+- 决策：`RedisJobQueue.enqueue` 改为在 `TransactionSynchronizationManager.afterCommit` 里 `XADD`；`isSynchronizationActive()` 为假（无事务）时立即投递。回调内必须 `try/catch`——`afterCommit` 抛异常不会回滚业务，但会打断同批其它回调，故只 `log.error("任务已落库但投递失败，等待补偿重投…")`。
+- 为什么不是 `@TransactionalEventListener(AFTER_COMMIT)`：只有一个动作要延迟，为此引入事件类 + 监听器 + 事件发布器不值得；而且事件监听器默认同步执行，失败语义与这里"只记日志"的要求不同。
+- 已钉住：`smoke_worker.sh` 第 6 节（删除任务终态 = SUCCEEDED / 记忆真被软删 / `deletedMemoryCount=1` / 对应 `async_job` 已收尾）。修复前四项全红，修复后全绿。
+- 状态：生效
+
+---
+
+## D-092 用量记账主体由 `credentialMode` 决定，不靠 `fallback_model_id` 单独判定
+
+- 背景：`model_provider` / `model_definition` 都有 `fallback_model_id` 列但代码零引用，它决定 `model_usage` 的记账主体（备用模型的用量记给用户还是平台）。RISK_REGISTER R-EXT-08 曾要求用户定夺。
+- 决策：`ModelRoute` 加第 13 个分量 `credentialMode`（`MODE_PLATFORM="PLATFORM"` / `MODE_BYOK="BYOK"`），由 `ModelRouteResolver` 按"该租户/该 Agent 是否有可用的 BYOK Key"决定；`ApiKeyService` 的路径固定 `BYOK`。`model_usage.credential_mode` 落该值。
+- 理由（用户拍板原话，m12958）："谁的备用模型区分清楚不就知道 记给用户还是平台了"。即**记账主体取决于这把钥匙是谁的**，而不是取决于"这是不是备用模型"。备用模型也按同一 purpose 的绑定解析，解析出 BYOK 就记用户、解析出平台就记平台，`fallback_model_id` 无需参与判定。
+- 配套：`ModelUsageRecorder.record(...)` 对 `tenantId/userId` 做 null 守卫（列 NOT NULL），insert 包 `try/catch` 不让记账失败打断主流程；`amount` 恒 `ZERO`（金额留第 8 批）。
+- 已钉住：`smoke_memory.sh` 第 17 节断言人格生成后 `model_usage` 落 1 行 `credential_mode=PLATFORM` 且**不扣用户额度**。
+- 状态：生效
+
+---
+
+## D-093 记忆抽取在每轮对话结算后异步入队
+
+- 背景：RISK_REGISTER R-ARC-09 要求定夺三种触发时机（每轮后异步 / 会话结束时 / 定时批量），三者对成本可见性与 `job` 表设计影响完全不同。
+- 决策：`ChatService.settle(...)` 在助手消息落库、`message_part` 落库、用量结算之后入队 `JobType.MEMORY_EXTRACT`，`dedupKey = "chat:" + userMessage.getIdempotencyKey()`，优先级 4、`maxAttempts` 3。
+- 理由：①每轮抽取让"记住"的延迟最小，符合产品定义里"随长期交互持续进化"；②幂等键绑用户消息，重复结算（网络重试、regenerate）不会重复抽取；③成本按轮次可归因，`async_job` 与 `model_usage` 都能对上具体对话轮。会话结束时抽会让长会话在结束前什么都不记；定时批量则成本滞后不可见。
+- 已钉住：`smoke_worker.sh` 第 4~5 节（真实对话后 `async_job` 出现 MEMORY_EXTRACT 行 → 抽出 4 条记忆 → 状态 SUCCEEDED → 写了 CREATE 版本快照）。
+- 状态：生效
+
+---
+
+## D-094 记忆注入上下文的三个约束
+
+- 背景：本批之前 `ChatService.composeSystemPrompt` 里**完全没有记忆注入**——记忆写进去了但从不使用，功能是半截的。这是本批补的真实功能缺口，不是新增需求。
+- 决策：新增 `ChatService.appendMemories(StringBuilder, Long tenantId, Long agentId, AgentSetting setting)`，三条硬约束：
+  1. 只注入经用户确认、非敏感、`fact_status=ACTIVE` 的记忆（`AgentMemoryMapper.listInjectable`，上限 `MAX_INJECTED_MEMORIES=20`）；
+  2. `agentSetting.memoryEnabled = false` 时**整段不注入**；
+  3. 读取失败只 `log.warn` 并跳过本轮注入，**绝不阻断对话**。
+- 注入文案带明确边界：`【关于用户的已知事实】` + "以下是你此前记住的、经用户确认的信息，回答时自然地运用，**不要逐条复述**"。
+- 为什么上限 20：注入内容是每轮都要付 token 的固定成本，20 条按 `CONTENT_MAX=1000` 估已接近安全水位；超出的部分靠语义检索按需取，不常驻。
+- 已钉住：`ChatServiceInjectionRulesTest` 5 用例（开关关闭不注入 / 无记忆不注入 / 有记忆追加标题 / 异常不阻断 / 上限 20）。桩用 `Proxy.newProxyInstance` 造，不逐个实现 `BaseMapper` 的 17 个方法。
+- 状态：生效
+
+---
+
+## D-095 记忆删除复用 `JobType.DELETION` 按载荷分派，不新增 JobType
+
+- 背景：`async_job` 的 `ck_async_job_type` 只有 10 个值，**没有 `MEMORY_DELETE`**；加约束要新增迁移并回填存量行。
+- 决策：记忆删除与账号删除共用 `JobType.DELETION`（Stream `stream:user:delete`），按 `payload.scopeType` 分派：`SINGLE_MEMORY` / `MESSAGE_RANGE` 走记忆删除逻辑，其它（含将来的 `FULL_ACCOUNT`）`log.info` 后 `return`。向量化复用 `JobType.EMBEDDING`，按 `payload.target="MEMORY"` 分派，其它 `target` 同理跳过。
+- 理由：分派逻辑本来就必须写（一个 handler 要处理多种 scope），用载荷分派比用类型分派更贴合"同一张表、同一套状态机"。为一个枚举值改 DDL 约束 + 改生成器源数据 + 重跑迁移不划算。
+- 代价（已登记）：`JobType` 的语义从"任务种类"退化成"任务通道"，查 `JobType.values()` 不再等于"系统里有多少种任务"。缓解办法是每个 handler 的 `log.info` 都带上真实分派依据。
+- 已钉住：`smoke_worker.sh` 第 6 节；`MemoryDeletionJobHandler` 的"非记忆删除任务，跳过"日志在冒烟日志里出现过并被断言排除。
+- 状态：生效（`SCOPE_FULL_ACCOUNT` 留给第 8 批）
+
+---
+
+## D-096 敏感记忆只遮列表，不遮单条详情
+
+- 背景：敏感记忆（`is_sensitive=true`）在列表里显示原文会泄露，但详情接口也遮会让人无法确认/编辑自己写的内容。
+- 决策：列表与待确认队列返回 `SENSITIVE_MASK = "[敏感内容已隐藏]"`；单条响应（创建 / 详情 / 编辑 / 确认）返回原文。
+- 理由：遮罩防的是"旁路扫一眼"，不是防本人。用户在自己的详情页看不到自己写的内容，是这个功能不可用，而不是更安全。管理后台侧的遮罩是另一套规则（AGENTS §6 后台"不得渲染记忆正文"），不在此决策范围内。
+- 已钉住：`MemoryViewsRulesTest` 8 用例；`smoke_memory.sh` 第 10 节断言"列表遮、详情不遮"。
+- 状态：生效
+
+---
+
+## D-097 拒绝待确认记忆置状态，但不写 `deleted_at`
+
+- 背景：`reject` 的语义是"这条记忆我不要"，最直接的做法是软删。
+- 决策：置 `confirmation_status=REJECTED` + `fact_status=DELETED`，**不写 `deleted_at`**。
+- 理由：`deleted_at` 是 MyBatis-Plus 的 `@TableLogic` 字段，写上之后该行对所有查询不可见，接口就**返回不了"当前是已拒绝状态"**——用户点拒绝会拿到 404 而不是"已拒绝"，前端无法展示状态。真正的物理/向量清理由删除任务负责（D-095），拒绝只是状态流转。
+- 已钉住：`smoke_memory.sh` 第 11 节（拒绝后 `confirmation_status=REJECTED` 可查，且重复拒绝按幂等返回）。
+- 状态：生效
+
+---
+
+## D-098 锁定只改 `is_locked`，不动 `confirmation_status`；批量锁整批拒绝
+
+- 背景：`POST /agents/{id}/memories/lock` 支持批量（1~50 条）。
+- 决策：①锁定/解锁只写 `is_locked`，不改 `confirmation_status`；②批量中任一条不属于当前租户或不存在，**整批拒绝**，不做部分成功。
+- 理由：①改 `confirmation_status` 会让"用户确认过这条"的记录凭空消失，审计链断掉——而确认状态是记忆可信度的唯一来源；②只锁一半比直接失败更难排查：用户看到 200 却发现有些没锁上，会以为是并发问题。批量语义要么全成要么全不成，与 HTTP 事务语义一致。
+- 已钉住：`MemoryServiceRulesTest` 19 用例含锁定相关分支；`smoke_memory.sh` 第 9 节（锁定后编辑返回 1404）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
