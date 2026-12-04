@@ -46,6 +46,7 @@
 | R-ARC-05 | pgvector 检索在数据量增长后性能下降 | 中 | 中 | P2 | 建 HNSW 索引，按租户/空间过滤前置；分页与 Top-K 上限 | 研发 | 单次检索 > 500ms |
 | R-ARC-06 | 异步任务（解析、Embedding、ASR、TTS、清理、记忆提取）缺少统一重试与死信，失败静默 | 中 | 高 | P1 | 统一 `async_job` + `job_execution_log` + 退避重试 + 后台可见可重试（AC-ADM-07） | 技术负责人 | 出现"上传后永远解析中" |
 | R-ARC-07 | 媒体生命周期清理误删仍在引用的对象 | 低 | 高 | P1 | 删除前查引用（消息/分析结果），软删优先，清理任务只处理"无引用且超期" | 研发 | 用户反馈历史图片打不开 |
+| R-ARC-08 | `agent_limit` 在并发下可被突破：`AgentService.create` 是「先 `countActive` 再插入」两步，而契约 `API_SPEC.md:507` 声称存在的「同一租户 ACTIVE Agent 唯一部分索引」在 DDL 里**不存在**（`V2:41-51` 只有 `ux_agent_user_name` 与 `ux_agent_user_default`） | 中 | 中 | P1 | 第 4 批开工前定夺：新建 V9 补部分唯一索引 `ON agent (tenant_id, user_id) WHERE status = 'ACTIVE' AND deleted_at IS NULL`，或在应用层用 `SELECT ... FOR UPDATE` / 分布式锁串行化创建；V1 限额 1 时表现为「限额失效」，开放多 Agent 后变成计费口径不清 | 研发 | 同一账号并发两次 `POST /agents` 返回两个 201 且库里有两条 `status='ACTIVE'` |
 
 ### D. 第三方与外部依赖
 

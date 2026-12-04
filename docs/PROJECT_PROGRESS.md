@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（2/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（3/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -438,6 +438,56 @@
 
 ---
 
+## 五之四、阶段 6 完成明细（第 3 批：Agent 与人格）
+
+### 5d.1 产出
+
+| 层 | 内容 |
+| --- | --- |
+| domain | `agent` 域五表实体（`Agent`/`AgentPersona`/`AgentPersonaVersion`/`AgentGrowthProfile`/`AgentSetting`/`AgentModelConfig`）+ `ModelDefinition` + `SubscriptionPlan`，7 个 Mapper |
+| application | `AgentService`（CRUD/归档/恢复/删除/成长）、`PersonaService`（读/改/版本列表/回滚）、`AgentTx`（六表同事务）、`JsonArrays`、`PlanResolver` + 9 个 view/command record |
+| api | `AgentController`（11 个映射）+ 3 个请求 DTO |
+| test | `JsonArraysTest`（12）、`AgentPersonaVersionTest`（3） |
+| 脚本 | `smoke_agent.sh`（62 断言）、`gate_stage6_batch3.sh`（五组门禁） |
+
+规模：main **155 文件 / 12215 行**（+34/+2688），test **9 文件 / 1136 行**（+2/+193），单测 **74 用例**（+15），端点 **30 个**（+10）。**本批无需新迁移**。
+
+### 5d.2 六个决策
+
+- **D-068** `change_type` 两套词表（库 `CREATE/USER_EDIT/SYSTEM_ADJUST/ROLLBACK` vs 契约 `GUIDED/MANUAL_EDIT/REGENERATE/ROLLBACK`，交集只有 `ROLLBACK`）：以库为准存库、出口映射。不改 DDL 的理由是 Flyway checksum 与「迁移只增不改」。
+- **D-069** `personality_traits`/`behavior_rules` 在库里是 TEXT、契约是数组：存 JSON 文本。**不能挂 `JsonbStringTypeHandler`**——它用 `Types.OTHER`，TEXT 列会类型不匹配。
+- **D-070** `POST /personas/generate` 推迟到第 6 批。该端点的 `1603`/`1606` 是「上游超时/错误」，无 `ModelGateway` 实现时无法真实产生，只能编造——违反禁令 3 与 10。
+- **D-071** 设默认前必须先清旧默认：`ux_agent_user_default` 的条件是 `deleted_at IS NULL`，而**归档不改 deleted_at**，归档行仍占用索引。
+- **D-072** JSON 数组解码禁用 Jackson 宽容转型：`[1,2,3]` 会被读成 `["1","2","3"]` 并当成人格特质注入 System Prompt。
+- **D-073** `ApiResponse.fail` 必须能带 `data`：此前 `buildWithStatus` 调两参版，`BizException.payload` 被静默丢弃，1103 的 `lockedUntil`、1201 的 `current/limit`、1204 的 expected/actual 全部失效。
+
+### 5d.3 门禁与冒烟
+
+`bash database/scripts/gate_stage6_batch3.sh` → `ALL_GATES_PASSED`（单测 74 / 打包 jar 64674660 字节 / 三个生成器一致 / `pnpm build` 4.88s / `flutter analyze` 零 issue + test 2/2）。
+
+`bash database/scripts/smoke_agent.sh` → **`PASS=62 FAIL=0`**，覆盖 1201/1202/1203/1204/1206/1207/1004/401 与 201，含落库核对 5 表各 1 行。
+
+### 5d.4 四个真实缺陷（三个只有真打库/真跑链路才暴露）
+
+| # | 缺陷 | 根因 | 教训 |
+| --- | --- | --- | --- |
+| 1 | 改人格 500（`ux_persona_version_no` 冲突） | 版本表快照存了「旧值 + 旧版本号」，与创建时写的 v1 撞唯一索引 | 版本表的语义是「vN 长什么样」而非「vN 被谁改成了什么」 |
+| 2 | `[1,2,3]` 被当成三条人格特质 | Jackson `StringDeserializer` 把数字宽容转成字符串 | 单测第一次跑就抓到；容错不等于把脏数据洗白后注入模型 |
+| 3 | 归档后新建 Agent 500（`ux_agent_user_default`） | 归档不改 `deleted_at`，旧默认行仍占用部分唯一索引 | 部分唯一索引的条件要看全，别只看 `status` |
+| 4 | 1201 响应缺 `data.current/limit` | `buildWithStatus` 调 `fail(code,msg)` 两参版，`payload` 被丢 | **断言只验 code 不验 data，等于没验结构化契约**（第 2 批的 1103 `lockedUntil` 因此一直没被发现） |
+
+### 5d.5 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| G1 | `POST /personas/generate` 未实现 | 只能手填人格 | 第 6 批（D-070） |
+| G2 | 并发创建可突破 `agent_limit` | 极端下出现 2 个 ACTIVE | 契约 :507 声称有「ACTIVE 唯一索引」，实际 DDL 没有；需定夺限额语义后补迁移 |
+| G3 | 同名创建撞 `ux_agent_user_name` 会 500 | V1 限额 1，实际碰不到（软删后 deleted_at 非空不拦） | 第 4 批开放多 Agent 前必须改成 1205 |
+| G4 | 成长档案只读 | 统计更新依赖对话链路 | 第 5 批 |
+| G5 | `avatarMediaId` 未校验媒体存在 | 传不存在 id 也能存 | 第 8 批（媒体域） |
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -469,16 +519,16 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）与第 2 批（限流 + 会话安全加固）已完成。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）与第 3 批（Agent 与人格）已完成。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
 | 1 | ✅ 第 1 批 | 认证纵向切片：注册/验证/登录/刷新/登出/找回/重置/改密/会话 + `/me` + 设备，20 个端点 | `API_SPEC.md:127-471` |
 | 2 | ✅ 第 2 批 | 限流（19 条策略全部生效）+ 会话来源（IP/UA）+ 删除契约外的 `GET /me/profile` | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
-| 3 | **第 3 批** | **Agent 域：CRUD + 人格版本与回滚 + 默认 Agent**（开工前需定夺 `POST /personas/generate` 的真实模型依赖） | `API_SPEC.md` agent 段 |
-| 4 | 第 4 批 | 会话与消息 + 流式（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
-| 5 | 第 5 批 | 记忆与知识库 + 向量检索 | `API_SPEC.md` memory/knowledge 段 |
-| 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic/Gemini 协议） | `MODULE_DESIGN.md` §7 |
+| 3 | ✅ 第 3 批 | Agent 域：CRUD + 归档/恢复/软删 + 人格版本与回滚 + 默认 Agent + 成长档案（10 个端点，`POST /personas/generate` 见 D-070） | `API_SPEC.md:473-711` |
+| 4 | **第 4 批** | **Agent 设置与模型配置**（`agent_setting` 的 7 个可调项 + `agent_model_config` 的换模型/BYOK 绑定） | `V2:132-149`、`V4:128-148` |
+| 5 | 第 5 批 | 会话与消息 + 流式（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
+| 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic 协议）+ 补做 `POST /personas/generate`（D-070） | `MODULE_DESIGN.md` §7 |
 | 7 | 第 7 批 | 媒体与异步任务（worker 首次有真实消费者） | `job` 表、Redis Stream |
 | 8 | 第 8 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC | `ADMIN_PAGE_LIST.md` |
 | 9 | 第 9 批 | 订阅与额度后台 + 支付意向 | `API_SPEC.md` subscription 段 |

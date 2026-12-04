@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 2 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 3 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -205,6 +205,30 @@
 - [ ] **演示账号密码是硬编码的 `demo12345678`**：仅开发态数据，由 `make_demo_user.sh` 造；不得用在任何共享环境
 - [ ] **CDP 截图脚本依赖 Windows 侧 Edge 与 9222 端口**：CI 里跑不了，属本地取证工具
 - [ ] **字体只有 400 字重**：将来改用中文粗体需补子集，否则粗体中文会回落其他字体导致混排错位
+
+### 第 3 批：Agent 与人格（10 个端点）
+
+- [x] **domain 层**：`agent` 域五表实体（`Agent`/`AgentPersona`/`AgentPersonaVersion`/`AgentGrowthProfile`/`AgentSetting`/`AgentModelConfig`）+ `ModelDefinition` + `SubscriptionPlan`，7 个 Mapper
+- [x] **`AgentService`**：列表（可按 status 过滤）/详情/创建（六表同事务）/改名与头像/归档/恢复/软删/成长档案
+- [x] **`PersonaService`**：读/改（合并语义 + 乐观锁 1204）/版本列表（游标分页）/回滚（旧内容存成新版本）
+- [x] **`AgentTx`**：`createAgent` 六表同事务；设默认前先 `clearDefault`（D-071）
+- [x] **`JsonArrays`**：TEXT 列装 JSON 数组，解码禁用 Jackson 宽容转型（D-069 / D-072）
+- [x] **`PlanResolver`**：套餐 `agent_limit` 读 `subscription_plan`，查不到回落 FREE
+- [x] **api 层**：`AgentController` 11 个映射 + `AgentCreateRequest`/`AgentUpdateRequest`/`PersonaUpdateRequest`
+- [x] **`ApiResponse.fail` 三参重载**（D-073）：1201 的 `data.current/limit`、1204 的 expected/actual、1103 的 `lockedUntil` 现在真能返回
+- [x] **单测 15 个**：`JsonArraysTest` 12 / `AgentPersonaVersionTest` 3
+- [x] **冒烟 62 条断言全绿**：`database/scripts/smoke_agent.sh`（真跑 PG + Redis）
+- [x] **五组门禁全绿**：`database/scripts/gate_stage6_batch3.sh` → `ALL_GATES_PASSED`
+
+### 阶段 6 第 3 批遗留待决
+
+- [ ] **`POST /personas/generate` 未实现**（D-070）：依赖 `ModelGateway` 真实上游，其错误码 `1603`/`1606` 无上游时无法真实产生。第 6 批与网关一起做
+- [ ] **并发创建可突破 `agent_limit`**：契约 `API_SPEC.md:507` 声称「同一租户 ACTIVE Agent 唯一部分索引」保证幂等，但 DDL **没有这个索引**（只有 `ux_agent_user_name` 与 `ux_agent_user_default`）。先查后插在并发下可建出 2 个。V1 限额 1 时影响可控，第 4 批开放多 Agent 前必须定夺（补迁移或加锁）
+- [ ] **同名创建撞 `ux_agent_user_name` 会 500**：V1 限额 1 时实际碰不到（软删后 `deleted_at` 非空不拦），开放多 Agent 前须改成 1205
+- [ ] **成长档案只读**：`interaction_count`/`memory_count`/`knowledge_doc_count` 依赖对话、记忆、知识库链路更新，本批只读不写
+- [ ] **`avatarMediaId` 未校验媒体存在**：传不存在的 id 也能存进 `agent.avatar_media_id`。媒体域在第 8 批
+- [ ] **`familiar_topics` 只取不写**：`decodeTopics` 按 `weight` 倒序取 `topic`，但无写入方（属成长链路）
+- [ ] **`AgentModelConfig` 只读**：换模型/BYOK 绑定属第 4 批
 
 ---
 

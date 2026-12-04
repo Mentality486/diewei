@@ -748,6 +748,74 @@
 
 ---
 
+## D-068 人格版本 `change_type` 以库为准存库、出口映射成契约词表
+
+- 背景：两套词表冲突。库上 `ck_persona_version_change` 只允许 `CREATE / USER_EDIT / SYSTEM_ADJUST / ROLLBACK`（`database/migrations/V2__agent_and_conversation.sql:92`），而契约 `PersonaVersionDto.changeType` 的枚举是 `GUIDED / MANUAL_EDIT / REGENERATE / ROLLBACK`（`tools/api/api_schemas.py:436`）。两套词表**交集只有 `ROLLBACK`**。
+- 为什么不改 DDL：
+  - 改 `V2` 会让 Flyway `validate-on-migrate` 校验失败，所有已有环境下次启动直接崩。已交付的迁移只增不改（MG-09）。
+  - 新建 V9 改 CHECK 约束也行，但代价是「为一个字符串枚举加一次迁移」，且从此读懂表结构必须同时看 V2 与 V9。
+- 决策：**存库用 DDL 词表，出口处映射**。`AgentPersonaVersion.toContractChangeType()`：`CREATE→GUIDED`、`USER_EDIT→MANUAL_EDIT`、`SYSTEM_ADJUST→REGENERATE`、`ROLLBACK→ROLLBACK`。
+- 未知值原样透传，不返回 null：返回 null 会让 JSON 里 `changeType` 变成 `undefined`，前端按枚举分支渲染直接抛。透传至少能显示原始字符串。
+- 约束：映射只此一处。`AgentPersonaVersionTest` 钉住两件事——四个映射正确；常量必须落在库上 CHECK 允许的集合内（谁若把常量直接改成 `MANUAL_EDIT` 想省掉映射，运行期会被 CHECK 拒绝，测试在编译期就拦住）。
+- 状态：生效
+
+---
+
+## D-069 人格的数组字段存 TEXT 装 JSON，不挂 `JsonbStringTypeHandler`
+
+- 背景：`agent_persona.personality_traits`（`V2:63`）与 `behavior_rules`（`V2:66`）在库里是 **TEXT**，而契约 `PersonaDto` 是 `string[]`。
+- 为什么不能挂 `JsonbStringTypeHandler`：那个 handler 用 `ps.setObject(i, param, Types.OTHER)`，`Types.OTHER` 语义是「让 PG 按目标列类型自行解释」。jsonb 列收到它正常，**TEXT 列收到它会类型不匹配**。它是 jsonb 专用。
+- 决策：存 JSON 数组文本，`JsonArrays` 编解码。写入严格（String 序列化不会失败，失败说明 Jackson 配置被改坏，此时抛异常比写半截 JSON 进库好），读取宽容（解析失败退化为空列表）。
+- 读取容错的边界与理由：这两个字段是「展示与注入 System Prompt 用」的辅助信息，一处脏数据让整个 Agent 详情 500 不值得。**但容错不等于瞎猜**——见 D-072。
+- 状态：生效
+
+---
+
+## D-070 `POST /personas/generate` 推迟到第 6 批，不做假实现
+
+- 背景：契约 :675 定义该端点（问卷答案 → SSE 流式返回人格 JSON），依赖 `ModelGateway`。而 `diewei-gateway` 里 `ModelGateway` **只有接口，无任何实现类**（`gateway/provider/` 只有 `ChatChunk`/`ChatStream`/`ModelProviderAdapter` 三个接口）。
+- 为什么不在本批做：
+  - 该端点的错误码含 `1603`（上游超时 504）与 `1606`（上游错误 502）——没有上游时这两种失败**无法真实产生**，只能编造响应。
+  - 违反质检禁令第 3 条（不用 Mock 冒充真实模型调用）与第 10 条（不编造第三方能力）。
+- 决策：本批只做其余 10 个端点。`generate` 留到第 6 批（模型网关），届时与本批 10 个端点一起验收。
+- 连带影响：用户暂时无法用「问卷生成人格」，只能手填或由客户端本地生成草稿——契约本就规定草稿不落服务端（D-035），所以这条不阻塞「创建 Agent」的主流程。
+- 状态：生效
+
+---
+
+## D-071 设默认 Agent 前必须先清旧默认（归档行仍占用唯一索引）
+
+- 背景：`ux_agent_user_default ON agent (tenant_id, user_id) WHERE is_default AND deleted_at IS NULL`。**归档只改 `status`，不写 `deleted_at`**，所以归档的 Agent 仍然满足索引条件。
+- 缺陷表现：默认 Agent 被归档 → 建新的并设为默认 → `duplicate key value violates unique constraint "ux_agent_user_default"` → 500。首轮冒烟实测命中。
+- 决策：`AgentTx.createAgent` 在 `insert` 之前，若新 Agent 要当默认，先 `clearDefault(tenantId, userId, now)`。两步同一事务。
+- 与之配套的规则：`agent.setIsDefault(countActive(tenantId, userId) == 0)`——**没有活跃 Agent 时新建的就是默认**。归档不算活跃（它腾出了名额），所以新建的会接过默认标记，这也是为什么必须先清旧。
+- 状态：生效
+
+---
+
+## D-072 JSON 数组解码只接受文本节点，禁用 Jackson 的宽容转型
+
+- 背景：`JsonArrays.decode` 原用 `readValue(json, new TypeReference<List<String>>(){})`。Jackson 的 `StringDeserializer` 会**接受数字与布尔并转成字符串**，于是 `[1,2,3]` 被读成 `["1","2","3"]`，**被当成三条人格特质存回去并注入 System Prompt**。
+- 怎么发现的：单测 `JsonArraysTest.decodeGarbageIsEmpty` 第一次跑就失败——`expected: <[]> but was: <[1, 2, 3]>`。这不是假设性风险。
+- 决策：改 `readTree` 后逐项校验 `isTextual()`，非文本元素丢弃；整段不是数组则整段作废。`Snapshot.array()` 同样收紧（快照会被写回人格列，放行数字等于把 `["1","2","3"]` 写进 traits）。
+- 为什么不是「宽容解析更健壮」：这两个字段的内容最终会进 System Prompt。把 `1` 变成特质「1」不是健壮，是**把脏数据洗白后注入模型**。容错的正确定义是「跳过不认识的，而不是猜它想表达什么」。
+- 状态：生效
+
+---
+
+## D-073 `ApiResponse.fail` 必须能带 `data`，失败响应不是只有 code+message
+
+- 背景：`GlobalExceptionHandler.buildWithStatus` 调的是 `ApiResponse.fail(code, msg)` 两参版，`data` 恒为 null。于是 `BizException.payload` 一路传到 handler 后被**静默丢弃**。
+- 影响面（全部失效）：
+  - 第 2 批：`1103 ACCOUNT_LOCKED` 的 `data.lockedUntil`（`ERROR_CODES.md:62` 明确要求，客户端靠它做解锁倒计时）；
+  - 第 3 批：`1201` 的 `data.current/limit`、`1204` 的 expected/actual。
+  客户端只能从 `message` 里正则抠字符串，或者干脆不显示。
+- 为什么第 2 批没发现：冒烟只验了 1103 的 `code`，没验 `data`。**教训：断言只验 code 不验 data，等于没验结构化契约。**
+- 决策：加 `ApiResponse.fail(ErrorCode, String, T)` 三参重载，`buildWithStatus` 改用它。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
