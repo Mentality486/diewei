@@ -163,6 +163,28 @@ diewei:
       audience: ADMIN
       access-ttl: 15m
       refresh-ttl: 7d
+  # 模型网关（GatewayProperties）。
+  # 这里的值只做「缺省兜底」：每个 provider 自己的 timeout_ms / max_retries
+  # 存在 model_provider 表里，模型路由会覆盖它们（null 或负数才落到这里）。
+  gateway:
+    default-timeout-ms: ${DIEWEI_GATEWAY_TIMEOUT_MS:120000}
+    default-max-retries: ${DIEWEI_GATEWAY_MAX_RETRIES:2}
+    retry-backoff-ms: ${DIEWEI_GATEWAY_BACKOFF_MS:300}
+    # 流式请求附加 stream_options.include_usage，让末帧带上真实 token 数。
+    # 少数兼容层不认这个字段会直接 400，那种部署把它置 false 即可。
+    stream-include-usage: ${DIEWEI_GATEWAY_STREAM_USAGE:true}
+    user-agent: ${DIEWEI_GATEWAY_USER_AGENT:diewei-server/1.0}
+    circuit-breaker:
+      failure-rate-threshold: 50
+      minimum-number-of-calls: 10
+      sliding-window-size: 20
+      wait-duration-seconds: 30
+      permitted-calls-in-half-open: 2
+  # BYOK 密钥加密（AesGcmSecretCipher）。
+  # 主密钥只从环境变量读，绝不入库；未配置时 BYOK 端点返回 1612，
+  # 而不是启动失败——平台对话不依赖它。
+  crypto:
+    aes-master-key: ${AES_MASTER_KEY:}
 
 logging:
   level:

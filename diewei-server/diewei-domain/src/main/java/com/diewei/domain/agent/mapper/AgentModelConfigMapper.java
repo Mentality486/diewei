@@ -5,6 +5,7 @@ import com.diewei.domain.agent.entity.AgentModelConfig;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -94,7 +95,7 @@ public interface AgentModelConfigMapper extends BaseMapper<AgentModelConfig> {
      * 「把 key 置空」必须同时把 {@code credential_mode} 改回 {@code PLATFORM}，
      * 一条语句里做完，不能分两步（中间态会撞 CHECK）。
      */
-    @Select("""
+    @Update("""
             UPDATE agent_model_config
             SET credential_mode = 'PLATFORM',
                 user_api_key_id = NULL,

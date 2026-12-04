@@ -11,7 +11,9 @@ import com.diewei.common.port.TokenIssuer;
 import com.diewei.common.util.Emails;
 import com.diewei.common.util.Passwords;
 import com.diewei.domain.billing.entity.CreditRule;
+import com.diewei.domain.billing.entity.SubscriptionPlan;
 import com.diewei.domain.billing.mapper.CreditRuleMapper;
+import com.diewei.domain.billing.mapper.SubscriptionPlanMapper;
 import com.diewei.domain.system.entity.AuditLog;
 import com.diewei.domain.system.entity.MailSendLog;
 import com.diewei.domain.tenant.entity.Tenant;
@@ -70,6 +72,7 @@ public class AuthService {
     private final UserProfileMapper userProfileMapper;
     private final UserSettingMapper userSettingMapper;
     private final CreditRuleMapper creditRuleMapper;
+    private final SubscriptionPlanMapper subscriptionPlanMapper;
     private final ExpiringStore store;
     private final MailSender mailSender;
     private final PasswordHasher passwordHasher;
@@ -83,6 +86,7 @@ public class AuthService {
                        UserProfileMapper userProfileMapper,
                        UserSettingMapper userSettingMapper,
                        CreditRuleMapper creditRuleMapper,
+                       SubscriptionPlanMapper subscriptionPlanMapper,
                        ExpiringStore store,
                        MailSender mailSender,
                        PasswordHasher passwordHasher,
@@ -95,6 +99,7 @@ public class AuthService {
         this.userProfileMapper = userProfileMapper;
         this.userSettingMapper = userSettingMapper;
         this.creditRuleMapper = creditRuleMapper;
+        this.subscriptionPlanMapper = subscriptionPlanMapper;
         this.store = store;
         this.mailSender = mailSender;
         this.passwordHasher = passwordHasher;
@@ -183,17 +188,40 @@ public class AuthService {
     /**
      * 取注册赠送额度。
      *
-     * <p>数值来自 {@code credit_rule}（种子 {@code cr:signup} = 500，见 V6__initial_data.sql:281），
-     * <b>不在代码里写死</b>：运营要调赠送量只能改数据，不该改代码重新发版。
-     * 未配置或规则已停用时不赠送（返回 0），注册仍然成功——契约没规定「必须有赠送」。
+     * <p><b>口径按 D-089 定为「套餐月配额」</b>：注册即刻送的额度取
+     * {@code subscription_plan(FREE).monthly_token_quota}（V6 种子 200000），
+     * 而不是 {@code credit_rule.cr:signup}（V6 种子 500）。
+     *
+     * <p>为什么换口径：500 token 只够一次普通对话（实测一条消息 = 173 输入 + 24 输出），
+     * 新用户第二句话就 402 额度不足，而且第一轮预扣 {@code min(maxOutputTokens, available)}
+     * 会把 500 整段占住，表现为「刚注册就欠费」。同时改套餐档位时新用户额度自动跟着走，
+     * 不再需要二次改数据。{@code cr:signup} 已由 V10 停用，避免两套口径叠加。
+     *
+     * <p>兜底顺序：套餐查不到 → 退回 {@code credit_rule}；两者都没有则不赠送（返回 0），
+     * 注册仍然成功——契约没规定「必须有赠送」。
      */
     private long resolveSignupQuota(Instant now) {
+        long fromPlan = planMonthlyQuota();
+        if (fromPlan > 0) {
+            return fromPlan;
+        }
         CreditRule rule = creditRuleMapper.findActiveByEvent(CreditRule.EVENT_SIGNUP);
         if (rule == null || !rule.isEffective(now)) {
-            log.warn("credit_rule 未配置 cr:signup 或已停用，本次注册不赠送额度");
+            log.warn("套餐与 credit_rule 均未给出注册赠送额度，本次注册不赠送");
             return 0L;
         }
-        return Math.max(0L, rule.amountAsLong());
+        long fromRule = Math.max(0L, rule.amountAsLong());
+        log.warn("套餐未配置月度配额，回退 credit_rule 赠送 {} token", fromRule);
+        return fromRule;
+    }
+
+    /** FREE 套餐的月配额；表里没数据时返回 0（不是异常）。 */
+    private long planMonthlyQuota() {
+        SubscriptionPlan plan = subscriptionPlanMapper.findByCode("FREE");
+        if (plan == null || plan.getMonthlyTokenQuota() == null) {
+            return 0L;
+        }
+        return Math.max(0L, plan.getMonthlyTokenQuota());
     }
 
     // -------------------------------------------------------------- 验证邮箱

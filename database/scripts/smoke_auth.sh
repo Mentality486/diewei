@@ -154,9 +154,15 @@ check "/me code=0" "0" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.
 check "/me 有 user.email" "$EMAIL" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["user"]["email"])' 2>/dev/null)"
 check "/me 有 settings.themeMode" "SYSTEM" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["settings"]["themeMode"])' 2>/dev/null)"
 
-echo "=== 12 额度摘要（注册赠送 500） ==="
-check "/me quota.token.totalGranted=500" "500" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["quota"]["token"]["totalGranted"])' 2>/dev/null)"
-check "/me quota.token.availableAmount=500" "500" "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["quota"]["token"]["availableAmount"])' 2>/dev/null)"
+echo "=== 12 额度摘要（注册赠送 = FREE 套餐月配额，D-089） ==="
+# 期望值从库里读，不写死数字：赠送口径按 D-089 改为 subscription_plan(FREE).monthly_token_quota，
+# 把 200000 硬编码进脚本的话，以后调套餐档位会连带让这条断言失败，而失败原因看起来像「注册没送额度」。
+EXPECT_QUOTA=$(docker exec -i diewei-postgres psql -U diewei -d diewei -t -A \
+  -c "SELECT monthly_token_quota FROM subscription_plan WHERE code='FREE' AND deleted_at IS NULL" 2>/dev/null | head -1)
+check "/me quota.token.totalGranted=FREE 套餐月配额($EXPECT_QUOTA)" "$EXPECT_QUOTA" \
+  "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["quota"]["token"]["totalGranted"])' 2>/dev/null)"
+check "/me quota.token.availableAmount=FREE 套餐月配额" "$EXPECT_QUOTA" \
+  "$(echo "$BODY" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["quota"]["token"]["availableAmount"])' 2>/dev/null)"
 
 echo "=== 13 刷新令牌轮换 ==="
 BODY=$(curl -s -X POST "$BASE/api/v1/auth/refresh" -H 'Content-Type: application/json' \

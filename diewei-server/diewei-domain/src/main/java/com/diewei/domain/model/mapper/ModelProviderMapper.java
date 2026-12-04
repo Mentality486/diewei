@@ -33,4 +33,35 @@ public interface ModelProviderMapper extends BaseMapper<ModelProvider> {
             </script>
             """)
     List<ModelProvider> listByIds(@Param("ids") List<Long> ids);
+
+    /** 按 code 取供应商（BYOK 创建时把请求里的 {@code provider} 翻成 id）。 */
+    @Select("""
+            SELECT * FROM model_provider
+            WHERE code = #{code}
+              AND deleted_at IS NULL
+            """)
+    ModelProvider findByCode(@Param("code") String code);
+
+    /** 按 id 取供应商。 */
+    @Select("""
+            SELECT * FROM model_provider
+            WHERE id = #{id}
+              AND deleted_at IS NULL
+            """)
+    ModelProvider findById(@Param("id") Long id);
+
+    /**
+     * 全部启用的供应商，按 {@code sort_order} 排。
+     *
+     * <p>{@code extra_headers} 与 {@code base_url} 一并取出：组装
+     * {@link com.diewei.gateway.route.ModelRoute} 时要透传额外请求头
+     * （某些兼容层用自定义头传组织 id 或版本号）。
+     */
+    @Select("""
+            SELECT * FROM model_provider
+            WHERE status = 'ENABLED'
+              AND deleted_at IS NULL
+            ORDER BY sort_order ASC, id ASC
+            """)
+    List<ModelProvider> listEnabled();
 }

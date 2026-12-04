@@ -51,7 +51,7 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleAdapter.class);
 
-    /** 与 {@code model_provider.protocol} 的库值对应关系（D-080）。 */
+    /** 与 {@code model_provider.protocol} 的库值对应关系（D-085）。 */
     public static final String DB_PROTOCOL_OPENAI_COMPATIBLE = "OPENAI_COMPATIBLE";
 
     private static final String SSE_DATA_PREFIX = "data:";
@@ -526,6 +526,23 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
         private ChatChunk.Usage lastUsage;
         private String lastFinishReason;
 
+        /**
+         * 推理过程缓存。
+         *
+         * <p>实测 3425 网关的推理模型（如 {@code workbuddy/hy4flash-free}）会先吐
+         * {@code delta.reasoning_content}（思考）再吐 {@code delta.content}（正文）。
+         * 若把两者都当正文拼接，用户看到的第一段是「用户要求三句话介绍杭州西湖，
+         * 我需要保持人格……」——模型的草稿，不是回答。
+         *
+         * <p>所以推理内容一律<b>不直接下发</b>，只缓存；只有整条流一个字正文都没产出时
+         * （max_tokens 太小、思考就吃满了预算）才在终止帧前把它当兜底正文吐出来，
+         * 避免用户面对一片空白。
+         */
+        private final StringBuilder reasoningBuffer = new StringBuilder();
+
+        /** 是否已经见过真正的正文。一旦为 true，推理缓存永久作废。 */
+        private boolean contentSeen;
+
         SseChatStream(InputStream raw, ObjectMapper mapper) {
             this.raw = raw;
             this.reader = new BufferedReader(new InputStreamReader(raw, StandardCharsets.UTF_8));
@@ -534,13 +551,16 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
 
         @Override
         public ChatChunk next() {
-            if (closed.get()) {
-                return null;
-            }
+            // 先看 pending 再看 closed：finishChunk 会在返回兜底正文的同时
+            // 把终止分片塞进 pending 并立刻关闭流，若先判 closed 就永远吐不出终止帧，
+            // 上层会把这个 SSE 连接晾到 10 分钟上限
             if (pending != null) {
                 ChatChunk p = pending;
                 pending = null;
                 return p;
+            }
+            if (closed.get()) {
+                return null;
             }
             try {
                 String line;
@@ -560,8 +580,7 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
                         continue;
                     }
                     if (SSE_DONE.equals(data)) {
-                        closeQuietly();
-                        return ChatChunk.done(lastFinishReason == null ? "stop" : lastFinishReason, lastUsage);
+                        return finishChunk(lastFinishReason == null ? "stop" : lastFinishReason);
                     }
                     ChatChunk chunk = parseSseFrame(data);
                     if (chunk != null) {
@@ -569,8 +588,7 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
                     }
                 }
                 // 上游直接断流（没有 [DONE]）：按当前已知信息收尾，不假装成功
-                closeQuietly();
-                return ChatChunk.done(lastFinishReason == null ? "error" : lastFinishReason, lastUsage);
+                return finishChunk(lastFinishReason == null ? "error" : lastFinishReason);
             } catch (IOException e) {
                 closeQuietly();
                 throw new ModelUpstreamException(ErrorCode.MODEL_UPSTREAM_ERROR,
@@ -603,22 +621,54 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
             JsonNode choice = choices.get(0);
             JsonNode delta = choice.path("delta");
             String text = textOrNull(delta.path("content"));
-            if (text == null) {
-                text = textOrNull(delta.path("reasoning_content"));
+            String reasoning = textOrNull(delta.path("reasoning_content"));
+            if (reasoning != null && !reasoning.isEmpty()) {
+                // 推理内容不进正文（见 reasoningBuffer 注释），只缓存
+                reasoningBuffer.append(reasoning);
             }
             String finish = textOrNull(choice.path("finish_reason"));
             if (finish != null) {
                 lastFinishReason = finish;
             }
             if (text != null && !text.isEmpty()) {
+                contentSeen = true;
                 return new ChatChunk(text, null, null, false);
             }
             if (finish != null) {
-                // 终止帧：把已缓存的 usage 一起带出并标记 last
-                closeQuietly();
-                return ChatChunk.done(finish, lastUsage);
+                // 两种上游的 usage 位置不一样：
+                //   A) 本机 3425 网关把 usage 塞进终止帧本身 → lastUsage 已就绪，立即收尾；
+                //   B) 官方 OpenAI（stream_options.include_usage）把 usage 放在
+                //      finish_reason 之后的独立尾帧（choices: []）→ 此时 lastUsage 还是 null，
+                //      若在此收尾就会把真实用量丢掉、整条消息退化成估算计费。
+                // 所以只在「已经拿到 usage」时提前收尾，否则继续读到 [DONE]/EOF 再收尾。
+                if (lastUsage != null) {
+                    return finishChunk(finish);
+                }
+                return null;
             }
             return null;
+        }
+
+        /**
+         * 生成终止分片。
+         *
+         * <p>若整条流一个正文字符都没有（{@code max_tokens} 太小、思考就吃满了预算），
+         * 先把推理内容当兜底正文吐一帧，再吐终止帧——否则用户点了发送，
+         * 界面上什么都不出现，只有一条 {@code finish_reason=length} 的空消息。
+         */
+        private ChatChunk finishChunk(String reason) {
+            String buffered = reasoningBuffer.toString();
+            reasoningBuffer.setLength(0);
+            if (!contentSeen && !buffered.isEmpty()) {
+                contentSeen = true;
+                // 上游已经结束（终止帧 / [DONE] / 断流三种情形都会走到这里），
+                // 提前 close 不会丢掉 pending 里的终止分片
+                pending = ChatChunk.done(reason, lastUsage);
+                closeQuietly();
+                return new ChatChunk(buffered, null, null, false);
+            }
+            closeQuietly();
+            return ChatChunk.done(reason, lastUsage);
         }
 
         @Override

@@ -5,6 +5,10 @@ import com.diewei.domain.model.entity.UserApiKey;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.Instant;
+import java.util.List;
 
 /**
  * 用户 API Key Mapper（本批只读，见实体类注释）。
@@ -68,4 +72,92 @@ public interface UserApiKeyMapper extends BaseMapper<UserApiKey> {
             """)
     java.util.List<Long> listActiveProviderIds(@Param("tenantId") Long tenantId,
                                                @Param("userId") Long userId);
+
+    /**
+     * 列出该用户的全部 Key（含 INVALID / DISABLED 的）。
+     *
+     * <p>不滤状态：用户需要看到「这把已经失效了」，把它藏起来会让人以为
+     * 自己没存过。按创建时间倒序，新建的在最上面。
+     */
+    @Select("""
+            SELECT id, tenant_id, user_id, provider_id, key_alias, key_last4,
+                   key_version, status, last_verified_at, verify_error,
+                   created_at, updated_at, deleted_at
+            FROM user_api_key
+            WHERE tenant_id = #{tenantId}
+              AND user_id = #{userId}
+              AND deleted_at IS NULL
+            ORDER BY id DESC
+            """)
+    List<UserApiKey> listOfUser(@Param("tenantId") Long tenantId,
+                                @Param("userId") Long userId);
+
+    /** 同一用户在同一个供应商下是否已存在同名 Key（别名冲突直接 1608）。 */
+    @Select("""
+            SELECT count(*) FROM user_api_key
+            WHERE tenant_id = #{tenantId}
+              AND user_id = #{userId}
+              AND provider_id = #{providerId}
+              AND key_alias = #{alias}
+              AND deleted_at IS NULL
+            """)
+    long countByAlias(@Param("tenantId") Long tenantId,
+                      @Param("userId") Long userId,
+                      @Param("providerId") Long providerId,
+                      @Param("alias") String alias);
+
+    /** 探活通过：置 ACTIVE + 记录验证时间，清掉上次的错误说明。 */
+    @Update("""
+            UPDATE user_api_key
+               SET status = 'ACTIVE',
+                   last_verified_at = #{now},
+                   verify_error = NULL,
+                   updated_at = #{now}
+             WHERE id = #{id}
+               AND tenant_id = #{tenantId}
+               AND deleted_at IS NULL
+            """)
+    int markVerified(@Param("id") Long id,
+                     @Param("tenantId") Long tenantId,
+                     @Param("now") Instant now);
+
+    /**
+     * 上游明确拒绝（401/403）：置 INVALID 并记下原因。
+     *
+     * <p>与「网络不通」区分开——后者调这个方法就等于把一个好 Key 判死刑。
+     */
+    @Update("""
+            UPDATE user_api_key
+               SET status = 'INVALID',
+                   verify_error = #{reason},
+                   updated_at = #{now}
+             WHERE id = #{id}
+               AND tenant_id = #{tenantId}
+               AND deleted_at IS NULL
+            """)
+    int markInvalid(@Param("id") Long id,
+                    @Param("tenantId") Long tenantId,
+                    @Param("now") Instant now,
+                    @Param("reason") String reason);
+
+    /**
+     * 软删。
+     *
+     * <p>写 {@code deleted_at} 而不写 {@code status='DISABLED'}：两个字段语义不同，
+     * {@code status} 是「这把钥匙还能不能用」，{@code deleted_at} 是「这行还在不在」。
+     * 删掉的 Key 不应该再出现在任何列表里，也不该再被 BYOK 引用。
+     */
+    @Update("""
+            UPDATE user_api_key
+               SET deleted_at = #{now},
+                   updated_at = #{now}
+             WHERE id = #{id}
+               AND tenant_id = #{tenantId}
+               AND user_id = #{userId}
+               AND deleted_at IS NULL
+            """)
+    int softDelete(@Param("id") Long id,
+                   @Param("tenantId") Long tenantId,
+                   @Param("userId") Long userId,
+                   @Param("now") Instant now);
 }
