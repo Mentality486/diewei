@@ -42,6 +42,90 @@ RATE_POLICIES = {
     "admin.model_test": ("20 次/小时/管理员", "模型连通性测试会真实调用上游"),
 }
 
+# ---------------------------------------------------------------- 限流阈值（结构化）
+#
+# 上面 RATE_POLICIES 的展示串是「给人读的」，但限流器需要的是「能算的」数字：
+# 阈值、窗口秒数、按什么维度计数。把阈值写进中文描述里再由人肉解释，
+# 意味着改阈值要同时改文档、改代码、改测试三处，且没有任何东西能发现漏改。
+#
+# 所以这里补一份结构化定义，并在模块导入时就断言「结构化定义渲染出的文案
+# 与 RATE_POLICIES 的展示串逐字相同」。这样：
+#   * 改阈值只改这一处，展示串由渲染得出（gen_openapi 继续读 RATE_POLICIES）；
+#   * 两者一旦漂移，import 即报错，而不是等某天线上限流数字与文档对不上。
+
+# 窗口秒数 -> 中文单位（只登记项目实际用到的两种）
+_WINDOW_UNIT = {60: "分钟", 3600: "小时"}
+
+# 计数维度 -> 中文
+_SCOPE_UNIT = {"IP": "IP", "USER": "用户", "ADMIN": "管理员"}
+
+
+def _limit(kind, limit, window=None, scope="USER", note=None):
+    """结构化限流定义。
+
+    kind   —— BUCKET（令牌桶）或 CONCURRENCY（并发闸门）
+    limit  —— 阈值（BUCKET 为窗口内允许次数，CONCURRENCY 为并发数）
+    window —— 窗口秒数；CONCURRENCY 为 None
+    scope  —— 计数维度：IP / USER / ADMIN
+    note   —— 附加约束（如账号锁定规则），渲染时接在「；」之后
+    """
+    return {
+        "kind": kind,
+        "limit": limit,
+        "window": window,
+        "scope": scope,
+        "note": note,
+    }
+
+
+RATE_LIMITS = {
+    "auth.register": _limit("BUCKET", 10, 3600, "IP"),
+    "auth.verify": _limit("BUCKET", 20, 3600, "IP"),
+    "auth.login": _limit("BUCKET", 10, 60, "IP", note="同账号连续失败 5 次锁定 15 分钟"),
+    "auth.refresh": _limit("BUCKET", 60, 60, "USER"),
+    "auth.forgot": _limit("BUCKET", 5, 3600, "IP"),
+    "auth.password": _limit("BUCKET", 5, 3600, "USER"),
+    "user.read": _limit("BUCKET", 600, 60, "USER"),
+    "user.write": _limit("BUCKET", 120, 60, "USER"),
+    "chat.send": _limit("BUCKET", 60, 60, "USER"),
+    "chat.stream": _limit("CONCURRENCY", 3, None, "USER", note="实例信号量 150"),
+    "media.upload": _limit("BUCKET", 30, 3600, "USER"),
+    "knowledge.upload": _limit("BUCKET", 30, 3600, "USER"),
+    "memory.search": _limit("BUCKET", 60, 60, "USER"),
+    "usage.read": _limit("BUCKET", 60, 60, "USER"),
+    "admin.read": _limit("BUCKET", 300, 60, "ADMIN"),
+    "admin.write": _limit("BUCKET", 60, 60, "ADMIN"),
+    "admin.login": _limit("BUCKET", 5, 60, "IP", note="连续失败 5 次锁定 15 分钟"),
+    "admin.quota_adjust": _limit("BUCKET", 30, 3600, "ADMIN"),
+    "admin.model_test": _limit("BUCKET", 20, 3600, "ADMIN"),
+}
+
+
+def render_rate_limit(key):
+    """把结构化限流定义渲染成 RATE_POLICIES 的展示串。"""
+    d = RATE_LIMITS[key]
+    scope = _SCOPE_UNIT[d["scope"]]
+    if d["kind"] == "CONCURRENCY":
+        s = "%d 并发/%s" % (d["limit"], scope)
+    else:
+        s = "%d 次/%s/%s" % (d["limit"], _WINDOW_UNIT[d["window"]], scope)
+    if d["note"]:
+        s += "；" + d["note"]
+    return s
+
+
+# 导入即自检：结构化定义与展示串必须逐字一致，且两边键集合相同。
+assert set(RATE_LIMITS) == set(RATE_POLICIES), (
+    "RATE_LIMITS 与 RATE_POLICIES 的键集合不一致："
+    "缺 %s / 多 %s" % (set(RATE_POLICIES) - set(RATE_LIMITS), set(RATE_LIMITS) - set(RATE_POLICIES))
+)
+for _k in RATE_POLICIES:
+    _rendered = render_rate_limit(_k)
+    assert _rendered == RATE_POLICIES[_k][0], (
+        "限流策略 %s 的展示串与结构化定义漂移：\n  展示串  = %r\n  渲染结果= %r"
+        % (_k, RATE_POLICIES[_k][0], _rendered)
+    )
+
 E = lambda **kw: kw  # 仅作可读性占位
 
 

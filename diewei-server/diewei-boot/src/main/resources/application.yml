@@ -138,6 +138,17 @@ diewei:
       - http://127.0.0.1:8082
     allow-credentials: false
     max-age: 600
+  # 限流（RateLimitProperties）。阈值不在这里配，全部来自 RateLimitPolicies
+  # （由 tools/codegen/gen_rate_policies.py 从 tools/api/api_endpoints.py 生成），
+  # 这里只放「要不要开」与「怎么连 Redis」这类部署态开关。
+  rate-limit:
+    enabled: ${DIEWEI_RATE_LIMIT_ENABLED:true}
+    key-prefix: ${DIEWEI_RATE_LIMIT_PREFIX:diewei:rl:}
+    # 只有在可信反向代理（Nginx 覆写 X-Forwarded-For）之后才可置 true。
+    # 客户端可伪造该头，默认信任等于把 IP 维度限流交给攻击者开关。
+    trust-forwarded-for: ${DIEWEI_RATE_LIMIT_TRUST_XFF:false}
+    # Redis 不可用时降级为单实例本地桶。置 false 则 fail-closed（全部拒绝）。
+    local-fallback: ${DIEWEI_RATE_LIMIT_LOCAL_FALLBACK:true}
   jwt:
     issuer: diewei
     clock-skew: 30s

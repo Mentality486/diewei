@@ -5,6 +5,7 @@ import com.diewei.common.api.RequestIdHolder;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.util.Map;
 
 /**
  * 过滤器内直接写错误响应。
@@ -15,8 +16,11 @@ import java.io.IOException;
  *
  * <p>这里手写 JSON 而不是注入 Jackson：过滤器早于 Spring 容器完全就绪（且可能被并发调用），
  * 只写固定四个字段，手写比引入序列化器更可控。
+ *
+ * <p>公开（{@code public}）是因为 {@code ratelimit} 包也要用它——限流的 429 与鉴权的 401
+ * 必须是同一个响应形状，否则客户端要为两种错误写两套解析。
  */
-final class FilterErrorWriter {
+public final class FilterErrorWriter {
 
     private FilterErrorWriter() {
     }
@@ -28,13 +32,26 @@ final class FilterErrorWriter {
      * @param code     错误码
      * @param message  提示文案；{@code null} 用错误码默认文案
      */
-    static void write(HttpServletResponse response, ErrorCode code, String message) throws IOException {
+    public static void write(HttpServletResponse response, ErrorCode code, String message) throws IOException {
+        write(response, code, message, Map.of());
+    }
+
+    /**
+     * 写统一错误响应，并附加响应头。
+     *
+     * @param extraHeaders 额外响应头（如限流的 {@code Retry-After}）；{@code null} 视为空
+     */
+    public static void write(HttpServletResponse response, ErrorCode code, String message,
+                             Map<String, String> extraHeaders) throws IOException {
         if (response.isCommitted()) {
             // 已经有人开始写响应了，再写会抛 IllegalStateException，掩盖真实原因
             return;
         }
         response.setStatus(code.httpStatusValue());
         response.setContentType("application/json;charset=UTF-8");
+        if (extraHeaders != null) {
+            extraHeaders.forEach(response::setHeader);
+        }
         String msg = (message == null || message.isBlank()) ? code.message() : message;
         response.getWriter().write(
                 "{\"code\":\"" + code.code() + "\""
@@ -44,7 +61,7 @@ final class FilterErrorWriter {
     }
 
     /** 写统一错误响应，使用错误码默认文案。 */
-    static void write(HttpServletResponse response, ErrorCode code) throws IOException {
+    public static void write(HttpServletResponse response, ErrorCode code) throws IOException {
         write(response, code, code.message());
     }
 

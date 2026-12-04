@@ -5,7 +5,7 @@ package com.diewei.security.filter;
  *
  * <p>顺序来自 MODULE_DESIGN §4.1：
  * <pre>
- * RequestIdFilter → CorsFilter → AdminOrUserTokenFilter
+ * RequestIdFilter → CorsFilter → ClientInfoFilter → AdminOrUserTokenFilter
  *   → TenantContextFilter → RateLimitFilter → AuthorizationFilter → Controller
  * </pre>
  *
@@ -18,6 +18,15 @@ public final class FilterOrder {
 
     /** 2. 跨域。 */
     public static final int CORS = 20;
+
+    /**
+     * 2.5 客户端来源（IP / User-Agent）落进请求级上下文。
+     *
+     * <p>位置在 Token 之前：登录、注册这两个<b>还没解析出用户</b>的入口也要记录来源，
+     * 而它们恰恰是"账号从哪儿被登录"最该有痕迹的地方。
+     * 排在 CORS 之后是因为预检请求不需要来源信息。
+     */
+    public static final int CLIENT_INFO = 25;
 
     /** 3. Token 解析。 */
     public static final int TOKEN = 30;
