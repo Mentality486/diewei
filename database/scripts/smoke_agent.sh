@@ -58,6 +58,18 @@ fi
 trap 'kill $PID 2>/dev/null' EXIT
 
 pass=0; fail=0
+trap 'reset_agent_limit; kill $PID 2>/dev/null' EXIT
+
+# agent_limit 是本脚本会临时改写的全局状态（第 31/32 节要把它抬到 3 才能并发造多个）。
+# 上一轮若在中途被杀（超时、Ctrl-C、脚本自身 bug），库里会停在 3，本轮第 6 节
+# 「已达上限应 1201」就直接失效，还会连带出「列表 1 条实际 2 条」等一串假失败。
+# 所以开跑先归位，退出时再归位一次——宁可多跑两条 UPDATE，也不要留下串味的库。
+reset_agent_limit() {
+  docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+    "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
+}
+reset_agent_limit
+
 check() { # name expected actual
   if [ "$2" = "$3" ]; then echo "PASS  $1  ($3)"; pass=$((pass+1));
   else echo "FAIL  $1  期望 $2 实际 $3"; fail=$((fail+1)); fi
@@ -375,30 +387,36 @@ docker exec diewei-postgres psql -U diewei -d diewei -q -c \
   "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
 
 echo "=== 32 同名创建应 1205 而不是 500（遗留③） ==="
-# 上一步已建出 3 个（上限仍为 3 时的残留），先删掉两个腾出名额。
-for n in 2 3; do
-  DID=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
-    "SELECT a.id FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
-      WHERE u.email_normalized = lower('$CEMAIL') AND a.name = '并发$n'" 2>/dev/null | tr -d '[:space:]')
-  curl -s -X DELETE "$BASE/api/v1/agents/$DID" -H "$CAUTH" >/dev/null
-done
-# 此时 1 个 ACTIVE、上限 1；把上限临时抬到 3 才能触发「同名但未超限」的路径。
+# 第 31 节那 8 个并发请求里哪 3 个成功是**不确定**的（由锁的获取顺序决定），
+# 所以这里不能写死 name='并发2'——实测踩过：那三个恰好是 1/3/6，写死的名字
+# 查出来是空串，URL 变成 /api/v1/agents/，服务端回 1004，看起来像业务 bug。
+# 改为从库里取「实际建成的那两个」，名字由数据决定。
+NAMES=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT a.id || '|' || a.name FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
+    WHERE u.email_normalized = lower('$CEMAIL') AND a.status = 'ACTIVE' AND a.deleted_at IS NULL
+    ORDER BY a.id LIMIT 2" 2>/dev/null | tr -d '\r')
+KEEP_ID=$(echo "$NAMES" | sed -n '1p' | cut -d'|' -f1 | tr -d '[:space:]')
+KEEP_NAME=$(echo "$NAMES" | sed -n '1p' | cut -d'|' -f2- | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+RENAME_ID=$(echo "$NAMES" | sed -n '2p' | cut -d'|' -f1 | tr -d '[:space:]')
+check "并发测试账号有 2 个可用 Agent" "2" "$(echo "$NAMES" | grep -c '|')"
+# 腾出名额：第 31 节已经用满 3 个 ACTIVE，上限若还是 3，同名创建会先被
+# 1201 拦下——那是「名额」而不是「重名」，测不到 1205。所以抬到 4。
 docker exec diewei-postgres psql -U diewei -d diewei -q -c \
-  "UPDATE subscription_plan SET agent_limit = 3 WHERE code = 'FREE'" >/dev/null 2>&1
+  "UPDATE subscription_plan SET agent_limit = 4 WHERE code = 'FREE'" >/dev/null 2>&1
 BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$CAUTH" -H 'Content-Type: application/json' \
-  -d '{"name":"并发1","identityText":"重名测试"}')
+  -d "{\"name\":\"$KEEP_NAME\",\"identityText\":\"重名测试\"}")
 echo "$BODY"
 check "同名创建 1205" "1205" "$(echo "$BODY" | jget '["code"]')"
 check "同名创建不是 500" "" "$(echo "$BODY" | jget '["code"]' | grep -E '^(500|1099)$')"
-# 改名撞同名同样要 1205。
-CID2=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
-  "SELECT a.id FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
-    WHERE u.email_normalized = lower('$CEMAIL') AND a.name = '并发2'" 2>/dev/null | tr -d '[:space:]')
-docker exec diewei-postgres psql -U diewei -d diewei -q -c \
-  "UPDATE agent SET deleted_at = NULL, status = 'ACTIVE' WHERE id = $CID2" >/dev/null 2>&1
-BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$CID2" -H "$CAUTH" -H 'Content-Type: application/json' \
-  -d '{"name":"并发1"}')
+# 改名撞同名同样要 1205（改名走的是另一条 SQL：updateProfile）。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$RENAME_ID" -H "$CAUTH" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"$KEEP_NAME\"}")
+echo "$BODY"
 check "改名撞同名 1205" "1205" "$(echo "$BODY" | jget '["code"]')"
+# 顺带把「改名成自己的原名」验掉：不能因为撞到自己而误报 1205。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$KEEP_ID" -H "$CAUTH" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"$KEEP_NAME\"}")
+check "改成自己原名应成功" "0" "$(echo "$BODY" | jget '["code"]')"
 docker exec diewei-postgres psql -U diewei -d diewei -q -c \
   "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
 
