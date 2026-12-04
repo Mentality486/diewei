@@ -41,18 +41,16 @@ public class MeController {
         return ApiResponse.ok(meService.me(Identity.tenantId(), Identity.userId()));
     }
 
-    /** 读资料。 */
-    @GetMapping("/profile")
-    public ApiResponse<ProfileView> profile() {
-        return ApiResponse.ok(meService.profile(Identity.userId()));
-    }
-
     /**
      * 更新资料。只传要改的字段；显式 {@code null} 表示清空。
      *
      * <p>空补丁（一个字段都没传）在这里直接放行到 service 后仍会白跑一次 UPDATE，
      * 但不会报错——契约没有声明「空补丁必须 400」，多加一条限制反而会让
      * 客户端的「保存」按钮在用户没改任何东西时弹错。
+     *
+     * <p><b>没有 {@code GET /me/profile} 端点</b>：契约（`tools/api/api_endpoints.py`）
+     * 的资料段只有 4 个端点，读资料走 {@code GET /me}（已含 profile）。
+     * 第 1 批曾多加一个 GET，属实现自行扩张契约，已按「代码对齐契约」删除。
      */
     @PatchMapping("/profile")
     public ApiResponse<ProfileView> updateProfile(@RequestBody ProfilePatch patch) {
