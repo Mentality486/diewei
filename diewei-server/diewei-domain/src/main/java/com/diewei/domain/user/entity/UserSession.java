@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.diewei.domain.system.typehandler.InetStringTypeHandler;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -28,7 +29,7 @@ import java.time.Instant;
  */
 @Getter
 @Setter
-@TableName("user_session")
+@TableName(value = "user_session", autoResultMap = true)
 public class UserSession {
 
     /** 轮换后旧会话的吊销原因。 */
@@ -73,6 +74,26 @@ public class UserSession {
     private Instant revokedAt;
 
     private String revokeReason;
+
+    /**
+     * 签发该会话时的客户端 IP（V8）。
+     *
+     * <p>归属会话而不是设备：一个设备上可能有多次登录，写在设备上会被最后一次覆盖，
+     * 而「这条会话当初是从哪儿来的」正是账号被盗后最需要的那条线索。注销脱敏时清空（D-041）。
+     *
+     * <p>列类型是 {@code inet}，必须挂 {@link InetStringTypeHandler}：String 默认按 VARCHAR 绑定，
+     * PG 会报 {@code column "ip_address" is of type inet but expression is of type character varying}。
+     */
+    @TableField(typeHandler = InetStringTypeHandler.class)
+    private String ipAddress;
+
+    /**
+     * 签发该会话时的 User-Agent（V8，截断至 512）。
+     *
+     * <p>会话列表里只显示设备名时，用户看到两条同名「Chrome」无从判断哪条是别人开的；
+     * UA 能直接回答「这是不是我自己那台机器」。
+     */
+    private String userAgent;
 
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant createdAt;

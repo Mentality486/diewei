@@ -1,6 +1,8 @@
 package com.diewei.application.auth;
 
 import com.diewei.common.api.BizException;
+import com.diewei.common.api.ClientAddresses;
+import com.diewei.common.api.ClientInfoHolder;
 import com.diewei.common.api.ErrorCode;
 import com.diewei.common.port.ExpiringStore;
 import com.diewei.common.port.MailSender;
@@ -365,6 +367,7 @@ public class AuthService {
         session.setAudience(AUDIENCE_USER);
         session.setIssuedAt(now);
         session.setExpiresAt(tokenIssuer.refreshTokenExpiry(now));
+        stampClient(session);
 
         Long sessionId = tx.createSession(session);
         String accessToken = tokenIssuer.issueAccessToken(user.getId(), user.getTenantId(), fingerprint,
@@ -376,6 +379,21 @@ public class AuthService {
         TokenView tokens = new TokenView(accessToken, refresh.plaintext(),
                 (int) tokenIssuer.accessTokenTtlSeconds(), "Bearer");
         return new LoginView(tokens, toView(user));
+    }
+
+    /**
+     * 把本次请求的客户端来源写进会话行（V8）。
+     *
+     * <p>来源由 {@code ClientInfoFilter} 放进请求级上下文，应用层不依赖 spring-web，
+     * 因此这里只读两个字符串。拿不到时留 null——老客户端、脚本直连、单测都没有这个上下文，
+     * 编一个占位值会让「来源未知」和「来源就是这个值」分不开。
+     */
+    private void stampClient(UserSession session) {
+        String ip = ClientInfoHolder.ip();
+        // ip_address 是 INET 列，写 "unknown" 会被 PG 拒成 SQL 语法错误（整条插入失败）。
+        // 取不到地址时只能留 NULL——「来源未知」的真值是 NULL，不是一个叫 unknown 的地址。
+        session.setIpAddress(ClientAddresses.UNKNOWN.equals(ip) ? null : ip);
+        session.setUserAgent(ClientInfoHolder.userAgent());
     }
 
     /**
@@ -456,6 +474,7 @@ public class AuthService {
         newSession.setAudience(AUDIENCE_USER);
         newSession.setIssuedAt(now);
         newSession.setExpiresAt(tokenIssuer.refreshTokenExpiry(now));
+        stampClient(newSession);
 
         Long newSessionId = tx.rotateSession(session.getId(), newSession, now);
 
@@ -622,7 +641,7 @@ public class AuthService {
                     fingerprint,
                     deviceName,
                     platform,
-                    null,
+                    session.getIpAddress(),
                     session.getIssuedAt(),
                     null,
                     currentSessionId != null && currentSessionId.equals(session.getId())));

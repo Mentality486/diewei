@@ -1,43 +1,69 @@
 #!/usr/bin/env bash
-# 在一次性库里按顺序跑 V1~V7，验证 DDL 能一次性执行成功（阶段 3 出口条件的复验）。
-# 用 diewei-pg-verify 容器（55432），库名每次新建，跑完删除。
+# 在一次性容器里空库执行 V1..V8，逐份报 OK/FAIL，并抽查 V8 新增列。
 set -uo pipefail
-cd /home/wangchong/projects/diewei
+cd /home/wangchong/projects/diewei || exit 1
+CONT=diewei-pg-verify
+PORT_DB=55432
+DB=diewei_v8_check
 
-DB=diewei_v7_check
-PSQL="docker exec -i diewei-pg-verify psql -U diewei -v ON_ERROR_STOP=1 -q"
+docker rm -f $CONT >/dev/null 2>&1
+docker run -d --name $CONT -e POSTGRES_PASSWORD=verify -e POSTGRES_DB=$DB \
+  -p $PORT_DB:5432 pgvector/pgvector:pg16 >/dev/null || exit 1
 
-$PSQL -d postgres -c "DROP DATABASE IF EXISTS $DB;" >/dev/null 2>&1
-$PSQL -d postgres -c "CREATE DATABASE $DB;" >/dev/null 2>&1
+# 等的是「目标库可连」，不是「容器进程起来了」：
+# pg_isready 在 initdb 还没建完库时就已经返回 0，此时连库会报 database does not exist。
+for i in $(seq 1 60); do
+  if docker exec $CONT psql -U postgres -d $DB -c 'select 1' >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+docker exec $CONT psql -U postgres -d $DB -c 'select 1' >/dev/null 2>&1 || {
+  echo "FATAL: 验证库 $DB 未就绪"
+  docker logs --tail 20 $CONT
+  docker rm -f $CONT >/dev/null 2>&1
+  exit 1
+}
 
-rc=0
-for f in database/migrations/V*__*.sql; do
-    out=$(docker exec -i diewei-pg-verify psql -U diewei -d "$DB" -v ON_ERROR_STOP=1 -q -f - < "$f" 2>&1)
-    if [ $? -ne 0 ]; then
-        echo "FAIL $(basename "$f")"
-        echo "$out" | tail -20
-        rc=1
-        break
-    fi
+PSQL() { docker exec -i $CONT psql -U postgres -d $DB -v ON_ERROR_STOP=1 -q; }
+
+PSQL <<'SQL' >/dev/null
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+SQL
+
+for f in database/migrations/V*.sql; do
+  if docker exec -i $CONT psql -U postgres -d $DB -v ON_ERROR_STOP=1 -q -f - < "$f" >/tmp/_v8_out.txt 2>&1; then
     echo "OK   $(basename "$f")"
+  else
+    echo "FAIL $(basename "$f")"
+    tail -20 /tmp/_v8_out.txt
+    exit 1
+  fi
 done
 
-if [ $rc -eq 0 ]; then
-    echo "--- email_verified 列 ---"
-    docker exec -i diewei-pg-verify psql -U diewei -d "$DB" -q -c \
-        "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
-          WHERE table_name='app_user' AND column_name='email_verified';"
-    echo "--- mail_send_log 表数 ---"
-    docker exec -i diewei-pg-verify psql -U diewei -d "$DB" -q -c \
-        "SELECT count(*) AS mail_send_log_cols FROM information_schema.columns WHERE table_name='mail_send_log';"
-    echo "--- 表总数 ---"
-    docker exec -i diewei-pg-verify psql -U diewei -d "$DB" -q -t -c \
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"
-    echo "--- ck_mail_log_provider 反例（应为 ERROR） ---"
-    docker exec -i diewei-pg-verify psql -U diewei -d "$DB" -q -c \
-        "INSERT INTO mail_send_log (to_email, mail_type, subject, provider, send_status)
-         VALUES ('a@b.com','VERIFY_EMAIL','t','LOG','SENT');" 2>&1 | tail -3
-fi
+echo "--- V8 列校验 ---"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT column_name||' | '||data_type||' | '||is_nullable FROM information_schema.columns
+   WHERE table_name='user_session' AND column_name IN ('ip_address','user_agent') ORDER BY column_name"
 
-$PSQL -d postgres -c "DROP DATABASE IF EXISTS $DB;" >/dev/null 2>&1
-exit $rc
+echo "--- V8 索引校验 ---"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT indexname FROM pg_indexes WHERE tablename='user_session' ORDER BY indexname"
+
+echo "--- 表/列/约束/索引 规模 ---"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT 'tables='||count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='public' AND c.relkind IN ('r','p')"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT 'columns='||count(*) FROM information_schema.columns WHERE table_schema='public'"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT 'constraints='||count(*) FROM pg_constraint con JOIN pg_class c ON c.oid=con.conrelid
+   WHERE c.relkind='r' AND NOT c.relispartition AND c.relnamespace='public'::regnamespace"
+docker exec $CONT psql -U postgres -d $DB -tAc \
+  "SELECT 'indexes='||count(*) FROM pg_indexes WHERE schemaname='public'
+   AND tablename NOT IN (SELECT c.relname FROM pg_class c WHERE c.relispartition)"
+
+docker rm -f $CONT >/dev/null 2>&1
+echo "ALL_DONE"

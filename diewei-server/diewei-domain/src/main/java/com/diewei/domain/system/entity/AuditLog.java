@@ -3,6 +3,7 @@ package com.diewei.domain.system.entity;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.diewei.domain.system.typehandler.InetStringTypeHandler;
 import com.diewei.domain.system.typehandler.JsonbStringTypeHandler;
 import lombok.Getter;
 import lombok.Setter;
@@ -72,7 +73,16 @@ public class AuditLog {
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String detail;
 
-    /** INET 类型，写字符串即可由 PG 隐式转换。 */
+    /**
+     * 客户端 IP。
+     *
+     * <p><b>不能靠 PG 隐式转换</b>：列类型是 {@code inet}，JDBC 把 Java String 默认按
+     * {@code VARCHAR} 绑定，PG 直接报
+     * {@code column "ip_address" is of type inet but expression is of type character varying}。
+     * 这条错误在阶段 6 第 2 批实测到过，修法是给它挂 {@link InetStringTypeHandler}
+     * （与 {@code jsonb} 用 {@link JsonbStringTypeHandler} 是同一类问题的两个受害者）。
+     */
+    @TableField(typeHandler = InetStringTypeHandler.class)
     private String ipAddress;
 
     private String userAgent;

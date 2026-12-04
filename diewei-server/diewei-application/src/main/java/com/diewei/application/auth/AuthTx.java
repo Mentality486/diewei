@@ -1,5 +1,6 @@
 package com.diewei.application.auth;
 
+import com.diewei.common.api.RequestIdHolder;
 import com.diewei.common.util.Emails;
 import com.diewei.domain.billing.entity.QuotaAccount;
 import com.diewei.domain.billing.entity.QuotaTransaction;
@@ -249,6 +250,13 @@ public class AuthTx {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logAudit(AuditLog entry) {
+        // request_id 统一在这里补，不让每个调用方各写一遍：
+        // AGENTS.md §6.5 要求 requestId 贯穿日志、model_usage、audit_log，
+        // 而调用方（AuthService 的 audit()）在深层私有方法里，拿不到也不该关心入口上下文。
+        if (entry.getRequestId() == null || entry.getRequestId().isBlank()) {
+            String rid = RequestIdHolder.current();
+            entry.setRequestId(rid.isBlank() ? null : rid);
+        }
         try {
             auditLogMapper.insert(entry);
         } catch (RuntimeException ex) {
@@ -264,6 +272,10 @@ public class AuthTx {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logMail(MailSendLog entry) {
+        if (entry.getRequestId() == null || entry.getRequestId().isBlank()) {
+            String rid = RequestIdHolder.current();
+            entry.setRequestId(rid.isBlank() ? null : rid);
+        }
         try {
             mailSendLogMapper.insert(entry);
         } catch (RuntimeException ex) {
