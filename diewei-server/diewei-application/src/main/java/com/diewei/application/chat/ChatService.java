@@ -1,10 +1,13 @@
 package com.diewei.application.chat;
 
 import com.diewei.application.billing.QuotaService;
+import com.diewei.application.usage.ModelUsageRecorder;
 import com.diewei.common.api.BizException;
 import com.diewei.common.api.ErrorCode;
 import com.diewei.common.api.RequestIdHolder;
+import com.diewei.common.enums.JobType;
 import com.diewei.common.enums.MessageStatus;
+import com.diewei.common.port.JobQueue;
 import com.diewei.domain.agent.entity.Agent;
 import com.diewei.domain.agent.entity.AgentPersona;
 import com.diewei.domain.agent.entity.AgentSetting;
@@ -18,6 +21,8 @@ import com.diewei.domain.conversation.mapper.ConversationMapper;
 import com.diewei.domain.conversation.mapper.MessageMapper;
 import com.diewei.domain.conversation.mapper.MessagePartMapper;
 import com.diewei.domain.media.mapper.MediaAssetProbeMapper;
+import com.diewei.domain.memory.entity.AgentMemory;
+import com.diewei.domain.memory.mapper.AgentMemoryMapper;
 import com.diewei.domain.system.entity.AuditLog;
 import com.diewei.domain.system.mapper.AuditLogMapper;
 import com.diewei.gateway.ModelGateway;
@@ -62,6 +67,13 @@ public class ChatService {
     public static final int MAX_IDEMPOTENCY_KEY_LENGTH = 64;
     /** 历史条数上限（列上 CHECK 是 1..200，这里再兜一次）。 */
     private static final int MAX_HISTORY = 200;
+    /**
+     * 单轮注入上下文的记忆条数上限。
+     *
+     * <p>取 20 而不是「全部」：记忆是 LLM 正文里最贵的一段，几百条会直接吃掉
+     * 上下文窗口并稀释人格设定。按 {@code reinforce_count} 排序，超出的自然是最久未被印证的。
+     */
+    private static final int MAX_INJECTED_MEMORIES = 20;
 
     /**
      * 系统提示的行为约束段。
@@ -86,11 +98,14 @@ public class ChatService {
     private final AgentMapper agentMapper;
     private final AgentSettingMapper agentSettingMapper;
     private final AgentPersonaMapper agentPersonaMapper;
+    private final AgentMemoryMapper agentMemoryMapper;
     private final MediaAssetProbeMapper mediaAssetProbeMapper;
     private final ModelRouteResolver routeResolver;
     private final ModelGateway modelGateway;
     private final QuotaService quotaService;
     private final AuditLogMapper auditLogMapper;
+    private final JobQueue jobQueue;
+    private final ModelUsageRecorder usageRecorder;
     private final Clock clock;
 
     public ChatService(ConversationMapper conversationMapper,
@@ -99,11 +114,14 @@ public class ChatService {
                        AgentMapper agentMapper,
                        AgentSettingMapper agentSettingMapper,
                        AgentPersonaMapper agentPersonaMapper,
+                       AgentMemoryMapper agentMemoryMapper,
                        MediaAssetProbeMapper mediaAssetProbeMapper,
                        ModelRouteResolver routeResolver,
                        ModelGateway modelGateway,
                        QuotaService quotaService,
                        AuditLogMapper auditLogMapper,
+                       JobQueue jobQueue,
+                       ModelUsageRecorder usageRecorder,
                        Clock clock) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -111,11 +129,14 @@ public class ChatService {
         this.agentMapper = agentMapper;
         this.agentSettingMapper = agentSettingMapper;
         this.agentPersonaMapper = agentPersonaMapper;
+        this.agentMemoryMapper = agentMemoryMapper;
         this.mediaAssetProbeMapper = mediaAssetProbeMapper;
         this.routeResolver = routeResolver;
         this.modelGateway = modelGateway;
         this.quotaService = quotaService;
         this.auditLogMapper = auditLogMapper;
+        this.jobQueue = jobQueue;
+        this.usageRecorder = usageRecorder;
         this.clock = clock;
     }
 
@@ -308,6 +329,66 @@ public class ChatService {
         if (MessageStatus.COMPLETED.name().equals(status)) {
             // 更新 Agent 的活跃时间与累计消息数（异步失败不影响主流程）
             agentMapper.touchActive(turn.conversation().getAgentId(), now);
+            enqueueMemoryExtract(tenantId, userId, turn.assistantMessage());
+        }
+        // 用量记账：无论成功失败都要记（失败的上游调用也会产生 token 消耗，
+        // 不过滤掉会让「本月用量」比真实账单少一截，第 8 批的用量页就无从对账）。
+        // 记账在 settle 内，因为它同时是 §6.6 里 model_usage 的唯一写入口。
+        usageRecorder.record(tenantId, userId, turn.conversation().getAgentId(),
+                turn.conversation().getId(), assistantId, turn.route(), "CHAT",
+                credentialModeOf(turn.route()), usageOf(promptTokens, completionTokens),
+                false, latencyMs, MessageStatus.COMPLETED.name().equals(status), errorCode);
+    }
+
+    /**
+     * 凭据模式：BYOK 是用户自己付上游，平台模型是平台付（D-091 记账主体）。
+     *
+     * <p>备用模型不再单独判断：{@code ModelRouteResolver} 解析备用模型时
+     * 走的是同一条 BYOK 闸门，解出来的 {@code ModelRoute} 带着用户 Key，
+     * 因此这里判「有没有用户 Key」就已经把「平台备用」与「用户备用」分开了。
+     */
+    private static String credentialModeOf(ModelRoute route) {
+        return route != null && route.isByok()
+                ? ModelUsageRecorder.MODE_BYOK : ModelUsageRecorder.MODE_PLATFORM;
+    }
+
+    /** 把两个 Integer 拼成 recorder 需要的 Usage（估不估算由 recorder 按 null 判断）。 */
+    private static ChatChunk.Usage usageOf(Integer promptTokens, Integer completionTokens) {
+        if (promptTokens == null && completionTokens == null) {
+            return null;
+        }
+        return new ChatChunk.Usage(
+                promptTokens == null ? 0 : promptTokens,
+                completionTokens == null ? 0 : completionTokens, 0, true);
+    }
+
+    /**
+     * 投一次记忆抽取任务（{@code MEMORY_EXTRACT}）。
+     *
+     * <p><b>为什么放在 settle 的最后、且在同一个事务里</b>：这样「消息成功落库」
+     * 与「已登记抽取」是同一次提交——不会出现消息失败但任务已入队（抽出不存在的一轮），
+     * 也不会出现消息成功但任务丢了（记忆永远不更新）。队列在 Redis、任务表在 PG，
+     * 两者不同事务，所以真正的可靠性靠 {@code JobQueue} 的「先落库再 XADD」+ 补偿扫。
+     *
+     * <p><b>为什么吞掉失败</b>：抽取是旁路。用户已经拿到回复，
+     * 因为 Redis 抖动让整次对话变成 500 是明显不对的取舍。
+     * 失败只记 warn——补偿任务（第 8 批的运维接口）会按
+     * {@code ix_async_job_pending} 扫出漏投的行。
+     */
+    private void enqueueMemoryExtract(Long tenantId, Long userId, Message assistantMessage) {
+        try {
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("tenantId", tenantId);
+            payload.put("userId", userId);
+            payload.put("assistantMessageId", assistantMessage.getId());
+            payload.put("conversationId", assistantMessage.getConversationId());
+            payload.put("agentId", assistantMessage.getAgentId());
+            jobQueue.enqueue(JobType.MEMORY_EXTRACT,
+                    "memory-extract:" + assistantMessage.getId(),
+                    JsonSupport.toJson(payload), 3, 3);
+        } catch (RuntimeException e) {
+            log.warn("投递记忆抽取任务失败 messageId={}：{}",
+                    assistantMessage.getId(), e.toString());
         }
     }
 
@@ -432,7 +513,46 @@ public class ChatService {
         if (setting.getExtraPrompt() != null && !setting.getExtraPrompt().isBlank()) {
             sb.append("\n【用户附加要求】\n").append(setting.getExtraPrompt().trim()).append('\n');
         }
+        appendMemories(sb, tenantId, agent.getId(), setting);
         return sb.toString();
+    }
+
+    /**
+     * 把已确认的长期记忆注入系统提示。
+     *
+     * <p>三个取舍：
+     * <ul>
+     *   <li><b>只注入已确认且非敏感的</b>：SQL 口径与 {@code AgentMemory.injectable()} 一致，
+     *       待确认/已拒绝/敏感记忆一律不进上下文（FR-MEM-04）。用户没点头的事实不能当已知条件。</li>
+     *   <li><b>按需关闭</b>：{@code agent_setting.memory_enabled=false} 时整段不注入，
+     *       用户关掉记忆开关就该真的看不见。</li>
+     *   <li><b>失败不阻断对话</b>：记忆是增强，不是前置条件。查询异常只记日志并跳过，
+     *       否则一条记忆表的慢查询会把整个对话变成 500。</li>
+     * </ul>
+     */
+    private void appendMemories(StringBuilder sb, Long tenantId, Long agentId, AgentSetting setting) {
+        if (Boolean.FALSE.equals(setting.getMemoryEnabled())) {
+            return;
+        }
+        List<AgentMemory> memories;
+        try {
+            memories = agentMemoryMapper.listInjectable(tenantId, agentId, MAX_INJECTED_MEMORIES);
+        } catch (RuntimeException e) {
+            log.warn("读取可注入记忆失败，本轮不注入记忆 agentId={}：{}", agentId, e.toString());
+            return;
+        }
+        if (memories == null || memories.isEmpty()) {
+            return;
+        }
+        sb.append("\n【关于用户的已知事实】\n")
+          .append("以下是你此前记住的、经用户确认的信息，回答时自然地运用，不要逐条复述。\n");
+        for (AgentMemory memory : memories) {
+            String content = memory.getMemoryContent();
+            if (content == null || content.isBlank()) {
+                continue;
+            }
+            sb.append("- ").append(content.trim()).append('\n');
+        }
     }
 
     private static void appendList(StringBuilder sb, String title, List<String> items) {

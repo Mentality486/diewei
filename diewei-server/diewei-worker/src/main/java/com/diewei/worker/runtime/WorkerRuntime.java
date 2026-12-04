@@ -9,6 +9,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.stereotype.Component;
 
@@ -45,8 +46,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Docker 的 {@code HEALTHCHECK} 无法用 HTTP 探活。没有心跳时，容器里
  * 「进程活着但消费循环全死了」和「一切正常」在外部看起来完全一样。
  * 心跳键写 Redis，compose 用 {@code redis-cli EXISTS} 判活。
+ *
+ * <p><b>为什么门禁在 {@code diewei.runtime.role=worker} 上（这条是被端到端实测抓出来的）</b>：
+ * 本类原先只有无条件的 {@code @Component}，而 {@code diewei-boot} 的
+ * {@code @SpringBootApplication(scanBasePackages = "com.diewei")} 会扫到 worker 模块，
+ * 于是<b>每个 api 实例也起了 21 个消费循环</b>，与真正的 worker 抢同一条 Stream。
+ * 症状极具迷惑性：api 与 worker 各自 ack 一半消息，任一方 handler 陈旧就把消息投进死信，
+ * 从日志看像是「handler 没注册」，实际是同一队列被两拨进程分食。
+ * {@code application-api.yml} 里早写好了 {@code diewei.runtime.role: api}，
+ * 但此前<b>从未被任何 Java 代码读取</b>，属于死配置——本注解把它变成真正的开关。
  */
 @Component
+@ConditionalOnProperty(name = "diewei.runtime.role", havingValue = "worker")
 public class WorkerRuntime {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerRuntime.class);
@@ -59,6 +70,24 @@ public class WorkerRuntime {
 
     /** 心跳间隔。 */
     private static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(30);
+
+    /**
+     * PEL 回收的扫描间隔。
+     *
+     * <p>取 30s 而不是「每轮都扫」：{@code claimStale} 是两次 Redis 往返
+     * （XPENDING + XCLAIM），而 21 个消费循环都在跑，每轮都扫等于给 Redis
+     * 加 21 × 每秒数次的额外命令，只为盯一件「本来就是异常」的事。
+     */
+    private static final long CLAIM_INTERVAL_MS = 30_000L;
+
+    /**
+     * 判定「该回收」的最小空闲时长。
+     *
+     * <p>必须明显大于单条任务的正常处理时间，否则会把「正在跑」的消息
+     * 从自己手里抢回来重跑。worker 的 handler 里最长的是抽取（一次上游调用，
+     * 本机 40ms、公网可能 30s 级），2 分钟是给公网留的余量。
+     */
+    private static final Duration CLAIM_MIN_IDLE = Duration.ofMinutes(2);
 
     /**
      * 本地心跳文件。容器 healthcheck 读它。
@@ -78,17 +107,20 @@ public class WorkerRuntime {
     private final StreamConsumer consumer;
     private final JobDispatcher dispatcher;
     private final org.springframework.data.redis.core.StringRedisTemplate redis;
+    private final com.diewei.domain.system.mapper.AsyncJobMapper jobMapper;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final java.util.List<Thread> loops = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public WorkerRuntime(WorkerProperties properties, StreamConsumer consumer,
                          JobDispatcher dispatcher,
-                         org.springframework.data.redis.core.StringRedisTemplate redis) {
+                         org.springframework.data.redis.core.StringRedisTemplate redis,
+                         com.diewei.domain.system.mapper.AsyncJobMapper jobMapper) {
         this.properties = properties;
         this.consumer = consumer;
         this.dispatcher = dispatcher;
         this.redis = redis;
+        this.jobMapper = jobMapper;
     }
 
     @PostConstruct
@@ -191,6 +223,7 @@ public class WorkerRuntime {
         String threadName = Thread.currentThread().getName();
         long backoffMs = 200;
         boolean groupReady = false;
+        long nextClaimAt = 0L;
 
         while (running.get()) {
             try {
@@ -198,6 +231,26 @@ public class WorkerRuntime {
                     consumer.ensureGroup(streamKey);
                     groupReady = true;
                     backoffMs = 200;
+                }
+
+                // 先回收 PEL 里的孤儿消息，再读新消息。
+                //
+                // 为什么必须做（此前这段代码根本不存在，「失败留在 PEL 等重投」是句假话）：
+                // handleOne 的失败路径不 ack，消息就留在 PEL 里；但 read() 用
+                // ReadOffset.lastConsumed() 只读「未投递过的新消息」，
+                // 永远不会把 PEL 里的旧条目再拿出来。没有 claimStale 时，
+                // 一次失败 = 这条消息永久卡死（行停在 PENDING，日志里再没有任何痕迹）。
+                if (System.currentTimeMillis() >= nextClaimAt) {
+                    nextClaimAt = System.currentTimeMillis() + CLAIM_INTERVAL_MS;
+                    List<MapRecord<String, Object, Object>> stale =
+                            consumer.claimStale(streamKey, CLAIM_MIN_IDLE);
+                    for (MapRecord<String, Object, Object> record : stale) {
+                        if (!running.get()) {
+                            return;
+                        }
+                        log.info("[{}] 回收 PEL 孤儿消息 id={}", threadName, record.getId());
+                        handleOne(streamKey, record);
+                    }
                 }
 
                 List<MapRecord<String, Object, Object>> records = consumer.read(streamKey);
@@ -237,7 +290,9 @@ public class WorkerRuntime {
     private void handleOne(String streamKey, MapRecord<String, Object, Object> record) {
         JobEnvelope envelope = StreamConsumer.toEnvelope(streamKey, record);
         try {
+            openJob(envelope);
             dispatcher.dispatch(envelope);
+            closeJobAsSucceeded(envelope);
             consumer.ack(streamKey, envelope.recordId());
             log.debug("任务成功 {}", envelope.describe());
         } catch (JobDispatcher.UnsupportedJobTypeException e) {
@@ -245,12 +300,145 @@ public class WorkerRuntime {
             log.error("未注册的任务类型，投死信：{}", envelope.describe());
             consumer.deadLetter(envelope, e);
             consumer.ack(streamKey, envelope.recordId());
+            // 对应的 async_job 也要收尾，否则它会永远 PENDING，
+            // 既让去重索引永久占位，也让用户看到「任务一直在排队」。
+            closeJobAsDeadLetter(envelope, e);
         } catch (Exception e) {
-            // 处理失败：不 ack，留在 PEL 里等 XAUTOCLAIM 重投（与「消费组重投」语义一致）。
-            // 同时写一条死信便于排障，但消息本身不丢。
-            log.error("任务处理失败，保留在 PEL 等待重投：{}", envelope.describe(), e);
-            consumer.deadLetter(envelope, e);
+            onFailure(streamKey, envelope, e);
         }
+    }
+
+    /**
+     * 处理失败：决定「重投一次」还是「判死」。
+     *
+     * <p><b>为什么重投是「ack + 重新 XADD」而不是「不 ack 留在 PEL」</b>：
+     * 不 ack 看起来更省事，但重投要等到 {@code claimStale}（{@link #CLAIM_MIN_IDLE}
+     * 默认 2 分钟）才有下一次机会，而大多数失败是上游抖一下。用航脏的
+     * 「ack 掉再发一条」换来秒级重试，代价是这条消息换了新 id——但 {@code async_job.id}
+     * 不变（载荷里的 jobId 也没变），状态的唯一真相仍是那一行，
+     * 所以换 id 对业务无影响。
+     *
+     * <p><b>为什么死信只在次数用尽时才写</b>：DLQ 的语义是「需要人工介入」。
+     * 第一版每次失败都写死信，把「还会自动重试的失败」也堆进去，
+     * 排障时看到 DLQ 有内容就以为出大事了——真正该处理的死信反而被淹没
+     * （冒烟脚本 {@code 抽取失败没有进死信} 这条断言也因此误报）。
+     */
+    private void onFailure(String streamKey, JobEnvelope envelope, Exception cause) {
+        log.error("任务处理失败：{}", envelope.describe(), cause);
+        boolean retryable = retryOrFailJob(envelope, cause);
+        // 无论重投还是判死，这条消息都必须 ack：不 ack 会让它留在 PEL 里，
+        // 与下面那条新消息一起被消费两遍。
+        consumer.ack(streamKey, envelope.recordId());
+        if (!retryable) {
+            consumer.deadLetter(envelope, cause);
+            return;
+        }
+        republish(streamKey, envelope);
+    }
+
+    /**
+     * 按原字段重新投递一条消息。
+     *
+     * <p>失败只记 error：行仍是 PENDING（{@code markRetry} 刚写的），
+     * 由补偿扫描兜底；这里再抛只会让外层把它当成「这条消息处理失败」，
+     * 而消息已经被 ack 掉了，抛了也没有接收方。
+     */
+    private void republish(String streamKey, JobEnvelope envelope) {
+        try {
+            consumer.publish(streamKey, envelope.fields());
+        } catch (RuntimeException e) {
+            log.error("重投失败，任务留在 PENDING 等补偿 type={} jobId={}：{}",
+                    envelope.jobType(), envelope.jobId(), e.toString());
+        }
+    }
+
+
+    /**
+     * 把任务状态推到终态（成功）。<b>状态机由运行时统一维护，不由 handler 各自维护。</b>
+     *
+     * <p>为什么必须由运行时做（端到端实测抓出来的）：{@code MemoryExtractJobHandler}
+     * 与 {@code MemoryEmbeddingJobHandler} 只调了业务服务、根本没碰 {@code async_job}，
+     * 于是任务永远 {@code PENDING}、{@code attempts} 恒为 0，
+     * 前端轮询永远看到「排队中」。而 handler 各自维护又必然出现「有的 handler 记得、有的忘」，
+     * 所以放在这一处：<b>handler 只负责业务，收尾是运行时的事</b>。
+     */
+    private void closeJobAsSucceeded(JobEnvelope envelope) {
+        Long jobId = envelope.jobId();
+        if (jobId == null) {
+            return;
+        }
+        try {
+            jobMapper.markSucceededFromAny(jobId, null);
+        } catch (RuntimeException e) {
+            // 收尾失败不能反过来把成功的业务判成失败：业务副作用已落库，
+            // 状态没写进去只是让补偿扫描再跑一次（业务侧幂等）。
+            log.warn("任务成功但状态收尾失败 jobId={}：{}", jobId, e.toString());
+        }
+    }
+
+    private void closeJobAsDeadLetter(JobEnvelope envelope, Throwable error) {
+        Long jobId = envelope.jobId();
+        if (jobId == null) {
+            return;
+        }
+        try {
+            jobMapper.markDeadLetter(jobId, truncate(error));
+        } catch (RuntimeException e) {
+            log.warn("写死信状态失败 jobId={}：{}", jobId, e.toString());
+        }
+    }
+
+    /**
+     * 失败后决定「还能重试」还是「该判死」。
+     *
+     * <p>关键点：{@code markRetry} 把行退回 PENDING 且 attempts 未用尽，
+     * 这样重投时还能被 {@code markRunning} 抢到；若直接写 FAILED，
+     * 重投的抢占返回 0，任务就永远卡住（重投形同虚设）。
+     *
+     * @return {@code true} 表示还能重试（行已退回 PENDING，调用方应重投）；
+     *         {@code false} 表示已判死或无法判定，调用方应写死信
+     */
+    private boolean retryOrFailJob(JobEnvelope envelope, Exception cause) {
+        Long jobId = envelope.jobId();
+        if (jobId == null) {
+            // 没有 jobId 就没有行可维护，重投也无从追踪 → 直接进死信
+            return false;
+        }
+        try {
+            int retry = jobMapper.markRetry(jobId, truncate(cause));
+            if (retry > 0) {
+                return true;
+            }
+            jobMapper.markFailed(jobId, truncate(cause));
+            log.warn("任务重试次数用尽，标记 FAILED jobId={}", jobId);
+            return false;
+        } catch (RuntimeException e) {
+            log.warn("写任务失败状态失败 jobId={}：{}", jobId, e.toString());
+            // 状态写不进去时不再重投：否则同一条消息会被无限重发，
+            // 而每次都在这里失败。宁可进死信让人看见。
+            return false;
+        }
+    }
+
+    /** 在 handler 执行前把任务标 RUNNING（让 attempts 正常累计、前端能显示进度）。 */
+    private void openJob(JobEnvelope envelope) {
+        Long jobId = envelope.jobId();
+        if (jobId == null) {
+            return;
+        }
+        try {
+            jobMapper.markRunning(jobId);
+        } catch (RuntimeException e) {
+            log.warn("标记任务执行中失败 jobId={}：{}", jobId, e.toString());
+        }
+    }
+
+    private static String truncate(Throwable error) {
+        String text = error == null ? null : error.toString();
+        if (text == null) {
+            return null;
+        }
+        return text.length() <= 500 ? text : text.substring(0, 500);
     }
 
     private boolean sleep(Duration duration) {

@@ -29,6 +29,21 @@ public class AgentModelConfig {
 
     public static final String PURPOSE_CHAT = "CHAT";
 
+    /** 记忆抽取。走对话模型（库里没有这个 model_type），见 ModelRouteResolver#modelTypeOfPurpose。 */
+    public static final String PURPOSE_MEMORY_EXTRACT = "MEMORY_EXTRACT";
+
+    /** 会话摘要。同样走对话模型。 */
+    public static final String PURPOSE_SUMMARY = "SUMMARY";
+
+    /** 向量化。 */
+    public static final String PURPOSE_EMBEDDING = "EMBEDDING";
+
+    /** 语音转文字。 */
+    public static final String PURPOSE_ASR = "ASR";
+
+    /** 文字转语音。 */
+    public static final String PURPOSE_TTS = "TTS";
+
     public static final String CREDENTIAL_PLATFORM = "PLATFORM";
 
     public static final String CREDENTIAL_BYOK = "BYOK";

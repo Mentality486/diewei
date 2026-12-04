@@ -233,7 +233,8 @@ public class ApiKeyService {
                 provider.getAuthType(), plaintext,
                 provider.getTimeoutMs() == null ? 10_000 : Math.min(provider.getTimeoutMs(), 10_000),
                 0, provider.getSupportsStream() != null && provider.getSupportsStream(),
-                parseHeaders(provider.getExtraHeaders()));
+                parseHeaders(provider.getExtraHeaders()),
+                ModelRoute.MODE_BYOK);
         ModelProviderAdapter.CapabilityProbe probe = modelGateway.probe(probeRoute);
         Instant now = clock.instant();
 

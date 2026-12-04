@@ -69,16 +69,38 @@ public class ModelRouteResolver {
      * @throws BizException 1604 模型不可用 / 1609 Key 不存在 / 1601 Key 不可用
      */
     public ModelRoute resolve(Long tenantId, Long userId, Long agentId, String requestedCode) {
+        return resolveForPurpose(tenantId, userId, agentId, AgentModelConfig.PURPOSE_CHAT, requestedCode);
+    }
+
+    /**
+     * 解析某个用途的路由（第 6 批新增：记忆抽取走 {@code MEMORY_EXTRACT}，向量化走
+     * {@code EMBEDDING}）。
+     *
+     * <p><b>为什么不是新加一个方法各自复制一遍</b>：四源链路的顺序、BYOK 的四道闸、
+     * 协议映射与额外请求头解析，任何一处复制出来都会在下次改规则时漏改一边。
+     * 所以把「用哪个用途的绑定」变成参数，其余逻辑完全共用。
+     *
+     * <p><b>为什么 {@code purpose} 要映射成 {@code model_type}</b>：{@code agent_model_config}
+     * 的用途有 6 种，而 {@code model_definition.model_type} 只有 5 种——{@code SUMMARY}
+     * 与 {@code MEMORY_EXTRACT} 本质都是对话模型，库里没有这两个类型。
+     * 这个映射与 {@code ModelService.PURPOSE_MODEL_TYPE} 必须一致，两处都写死是为了
+     * 不让 application 内部的两个包互相依赖（AR 规则只约束分层，不约束包间，但保持单向更清晰）。
+     *
+     * @param purpose 用途，见 {@link AgentModelConfig}
+     */
+    public ModelRoute resolveForPurpose(Long tenantId, Long userId, Long agentId,
+                                        String purpose, String requestedCode) {
         AgentModelConfig config =
-                modelConfigMapper.findByPurpose(tenantId, agentId, AgentModelConfig.PURPOSE_CHAT);
+                modelConfigMapper.findByPurpose(tenantId, agentId, purpose);
+        String modelType = modelTypeOfPurpose(purpose);
 
         Long modelId;
         if (requestedCode != null && !requestedCode.isBlank()) {
-            // 用户显式点名：按 code 找「可用」模型。findUsableChatByCode 只认平台模型，
+            // 用户显式点名：按 code 找「可用」模型。findUsableByCode 只认平台模型，
             // BYOK 场景要另一条路（findEnabledByCode 不限 is_platform）
             ModelDefinition picked = config != null && AgentModelConfig.CREDENTIAL_BYOK.equals(config.getCredentialMode())
-                    ? modelDefinitionMapper.findEnabledByCode(requestedCode, ModelDefinition.TYPE_CHAT)
-                    : modelDefinitionMapper.findUsableChatByCode(requestedCode);
+                    ? modelDefinitionMapper.findEnabledByCode(requestedCode, modelType)
+                    : modelDefinitionMapper.findUsableByCode(requestedCode, modelType);
             if (picked == null) {
                 throw new BizException(ErrorCode.MODEL_NOT_AVAILABLE,
                         "模型 " + requestedCode + " 不可用");
@@ -87,9 +109,12 @@ public class ModelRouteResolver {
         } else if (config != null && config.getModelId() != null) {
             modelId = config.getModelId();
         } else {
-            ModelDefinition fallback = modelDefinitionMapper.findDefaultChat();
+            ModelDefinition fallback = modelDefinitionMapper.findDefaultByType(modelType);
             if (fallback == null) {
-                throw new BizException(ErrorCode.MODEL_NOT_AVAILABLE, "平台未配置默认对话模型");
+                throw new BizException(ErrorCode.MODEL_NOT_AVAILABLE,
+                        ModelDefinition.TYPE_CHAT.equals(modelType)
+                                ? "平台未配置默认对话模型"
+                                : "平台未配置默认的 " + modelType + " 模型");
             }
             modelId = fallback.getId();
         }
@@ -133,7 +158,11 @@ public class ModelRouteResolver {
                 provider.getTimeoutMs() == null ? 120_000 : provider.getTimeoutMs(),
                 provider.getMaxRetries() == null ? 2 : provider.getMaxRetries(),
                 Boolean.TRUE.equals(provider.getSupportsStream()),
-                extraHeadersOf(provider));
+                extraHeadersOf(provider),
+                // D-091：凭据模式随路由走，它决定这次调用花谁的钱。
+                // 备用模型不单独判断——备用模型也是按同一个 purpose 的绑定解析出来的，
+                // 是 BYOK 就是用户付、是平台模型就是平台付。
+                byok ? ModelRoute.MODE_BYOK : ModelRoute.MODE_PLATFORM);
     }
 
     /**
@@ -169,6 +198,31 @@ public class ModelRouteResolver {
                     keyId, tenantId, e.getMessage());
             throw new BizException(ErrorCode.APIKEY_INVALID, "API Key 无法解密，请重新添加");
         }
+    }
+
+    /**
+     * 用途 → 模型类型。
+     *
+     * <p>6 个用途里只有 4 个能一一对应；{@code SUMMARY} 与 {@code MEMORY_EXTRACT}
+     * 在库里<b>没有</b>对应的 {@code model_type}，它们本质都是对话模型
+     * （{@code model_definition.ck_model_type} 只有 CHAT/EMBEDDING/ASR/TTS/VISION）。
+     * 映射成 CHAT 而不是新造类型：造类型要改 CHECK 约束、要重导 V4、要让运营重新录种子，
+     * 而「摘要与记忆抽取用对话模型」这个事实不会变。
+     *
+     * <p>{@code VISION} 用途不存在——视觉是 CHAT 模型的一种能力（{@code model_capability}），
+     * 不是独立用途，见 D-077。
+     */
+    private static String modelTypeOfPurpose(String purpose) {
+        if (purpose == null) {
+            return ModelDefinition.TYPE_CHAT;
+        }
+        return switch (purpose) {
+            case AgentModelConfig.PURPOSE_EMBEDDING -> ModelDefinition.TYPE_EMBEDDING;
+            case AgentModelConfig.PURPOSE_ASR -> ModelDefinition.TYPE_ASR;
+            case AgentModelConfig.PURPOSE_TTS -> ModelDefinition.TYPE_TTS;
+            // CHAT / SUMMARY / MEMORY_EXTRACT 都走对话模型
+            default -> ModelDefinition.TYPE_CHAT;
+        };
     }
 
     private static ModelProviderAdapter.ProviderProtocol toProtocol(String dbProtocol) {

@@ -3,6 +3,7 @@ package com.diewei.worker.job;
 import com.diewei.worker.config.WorkerProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.PendingMessage;
@@ -38,6 +39,7 @@ import java.util.Map;
  * 已投递未确认的消息由 {@code claimStale} 单独捞回，两件事分开更好排障。
  */
 @Component
+@ConditionalOnProperty(name = "diewei.runtime.role", havingValue = "worker")
 public class StreamConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(StreamConsumer.class);
@@ -119,6 +121,18 @@ public class StreamConsumer {
         redis.opsForStream().acknowledge(streamKey, properties.getConsumerGroup(), recordId);
     }
 
+    /**
+     * 把一条消息按原字段重新写回同一个流（失败重投用）。
+     *
+     * <p>刻意不复用 {@link #deadLetter}：死信是另一个 key、并会附加
+     * {@code failedReason} 等字段，混用会让 DLQ 里出现「其实还会重试」的消息。
+     *
+     * @throws RuntimeException 写失败时原样抛出，由调用方决定记日志还是兜底
+     */
+    public void publish(String streamKey, Map<String, String> fields) {
+        redis.opsForStream().add(streamKey, fields);
+    }
+
     /** 投死信：保留原始字段并附上失败原因。 */
     public void deadLetter(JobEnvelope envelope, Throwable error) {
         Map<String, String> fields = new java.util.LinkedHashMap<>(envelope.fields());
@@ -150,11 +164,15 @@ public class StreamConsumer {
      */
     public List<MapRecord<String, Object, Object>> claimStale(String streamKey, Duration minIdle) {
         try {
-            // pending(key, consumer, Range, count)：没有「按 minIdle 过滤」的重载，
+            // pending(key, group, Range, count)：没有「按 minIdle 过滤」的重载，
             // 只能取全量 PEL 再自己按 elapsed 筛。批大小取 batchSize 的两倍，
             // 免得队首几条刚开始跑的记录占满窗口、把真正该回收的挤出去。
+            //
+            // 刻意用「按组查」而不是「按消费者名查」：consumerName 默认带 HOSTNAME
+            // （容器 id 前缀），重启一次就换名字，按名字查等于只认自己这一世的孤儿，
+            // 上一个容器崩掉时留下的消息永远没人回收。按组查 + claim 改名才是完整闭环。
             PendingMessages pending = redis.opsForStream().pending(streamKey,
-                    Consumer.from(properties.getConsumerGroup(), properties.getConsumerName()),
+                    properties.getConsumerGroup(),
                     org.springframework.data.domain.Range.unbounded(),
                     Math.max(1L, properties.getBatchSize() * 2L));
             if (pending == null || pending.isEmpty()) {

@@ -43,6 +43,32 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinition> {
             """)
     ModelDefinition findDefaultChat();
 
+    /**
+     * 取某类型的平台默认模型（第 6 批新增：{@code EMBEDDING} 用途回落用）。
+     *
+     * <p>与 {@link #findDefaultChat()} 同一套条件，只把 {@code model_type} 变成参数——
+     * {@code ux_model_definition_default ON (model_type)} 保证每种类型各自最多一行默认。
+     *
+     * <p><b>为什么仍然要求 {@code is_platform = TRUE}</b>：默认模型是「不选时用哪个」，
+     * 平台默认必须带平台 Key 才调得通。{@code is_platform = FALSE} 的
+     * {@code text-embedding-3-small}（V6:178）只能由用户 BYOK 后经
+     * {@code agent_model_config.model_id} 显式指过去，不走这条回落路径。
+     *
+     * <p>返回 null 时调用方抛 1604 并说明「平台未配置默认的 X 模型」——
+     * 这比返回一个「有行但调不通」的模型更早暴露部署缺口。
+     */
+    @Select("""
+            SELECT * FROM model_definition
+            WHERE model_type = #{modelType}
+              AND is_default = TRUE
+              AND status = 'ENABLED'
+              AND is_platform = TRUE
+              AND deleted_at IS NULL
+            ORDER BY sort_order, id
+            LIMIT 1
+            """)
+    ModelDefinition findDefaultByType(@Param("modelType") String modelType);
+
     /** 按平台内 code 查可用模型（客户端传入的 modelCode 用它校验）。 */
     @Select("""
             SELECT * FROM model_definition

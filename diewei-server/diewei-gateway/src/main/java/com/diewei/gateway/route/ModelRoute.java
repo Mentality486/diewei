@@ -28,6 +28,10 @@ import java.util.Map;
  * @param maxRetries     该供应商允许的重试次数（0~5）
  * @param supportsStream 是否支持流式
  * @param extraHeaders   额外请求头（来自 {@code model_provider.extra_headers}）
+ * @param credentialMode 凭据归属：{@link #MODE_PLATFORM} 用平台 Key（成本记平台）、
+ *                       {@link #MODE_BYOK} 用用户自己的 Key（成本归用户）。
+ *                       它是<b>记账主体</b>的依据（D-091），所以随路由一起走：
+ *                       「这次调用花谁的钱」是部署语义的一部分，不该由调用方再猜一次
  */
 public record ModelRoute(
         Long modelId,
@@ -41,12 +45,24 @@ public record ModelRoute(
         int timeoutMs,
         int maxRetries,
         boolean supportsStream,
-        Map<String, String> extraHeaders
+        Map<String, String> extraHeaders,
+        String credentialMode
 ) {
+
+    /** 平台凭据：费用由平台承担，计入 {@code model_usage} 的 PLATFORM 行。 */
+    public static final String MODE_PLATFORM = "PLATFORM";
+    /** 用户自有凭据（BYOK）：只记用量不记金额。 */
+    public static final String MODE_BYOK = "BYOK";
 
     /** 规范化：集合字段永不为 null，避免实现类判空。 */
     public ModelRoute {
         extraHeaders = extraHeaders == null ? Map.of() : Map.copyOf(extraHeaders);
+        credentialMode = credentialMode == null ? MODE_PLATFORM : credentialMode;
+    }
+
+    /** 是否用用户自己的 Key。 */
+    public boolean isByok() {
+        return MODE_BYOK.equals(credentialMode);
     }
 
     /** 是否带鉴权（密钥非空且认证方式不是「无」）。 */
@@ -61,6 +77,6 @@ public record ModelRoute(
                 + ", protocol=" + protocol + ", baseUrl=" + baseUrl + ", apiPath=" + apiPath
                 + ", authType=" + authType + ", apiKey=" + (hasCredential() ? "****" : "none")
                 + ", timeoutMs=" + timeoutMs + ", maxRetries=" + maxRetries
-                + ", supportsStream=" + supportsStream + "]";
+                + ", supportsStream=" + supportsStream + ", credentialMode=" + credentialMode + "]";
     }
 }
