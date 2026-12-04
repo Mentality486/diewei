@@ -816,6 +816,49 @@
 
 ---
 
+## D-074 `ModelType` 契约写 `IMAGE`、库写 `VISION`：两个都收，不做映射
+
+- 背景：契约 `api_schemas.py:902` 的 `ModelType` 枚举是 `CHAT/EMBEDDING/ASR/TTS/IMAGE`；DDL `ck_model_type CHECK (model_type IN ('CHAT','EMBEDDING','ASR','TTS','VISION'))`（`V4__model_media_channel_billing.sql:88`）。差一个词，且两边都可能是别人代码里的既定事实。
+- 为什么不改 DDL：改 `V4` 破坏 Flyway checksum，已有环境下次启动失败（MG-09 只增不改）；新建 V9 改 CHECK 的代价是「为一个字符串枚举加一次迁移」，且表结构要成对读两份迁移才能理解。
+- 为什么不改契约：`tools/api/api_schemas.py` 是四份产物的真相源，改它要重生成 + 重 lint；而且 `IMAGE` 对客户端更直白。这是产品措辞问题，不该由后端实现替用户拍板。
+- 决策：`ACCEPTED_MODEL_TYPES` 同时收两个词，查库原样透传；库里没有该类型就返回空列表，不替用户猜近义类型。
+- 已知代价：`?modelType=IMAGE` 与 `?modelType=VISION` 结果相同（都空），客户端可能误以为两者等价。已登记为第 4 批遗留 G3。
+- 状态：生效
+
+---
+
+## D-075 模型能力名出口统一小写
+
+- 背景：库上 `ck_capability_name` 是大写常量（`VISION`/`TOOL_CALL`/`JSON_MODE`），契约 `ModelCapabilityDto.capability` 的说明与示例全是小写（`vision`/`tool_call`/`json_mode`）。
+- 后果（若直接透传大写）：客户端按契约写死 `caps.includes('vision')` 永远 false，表现为「明明支持视觉却提示不支持」，而服务端日志一切正常——最难排查的那类错。
+- 决策：`ModelService.toCapabilityViews` 出口 `toLowerCase(Locale.ROOT)`。写库仍用大写（受 CHECK 约束），只在出口转换。
+- `NONE` 行保留不省略：契约要求客户端能看到「不支持」，而不是在列表里找不到这一行就自己猜。
+- 状态：生效
+
+---
+
+## D-076 模型绑定的 upsert 只更新请求里出现的字段
+
+- 背景：`ModelSwitchRequest` 只有 `modelCode`/`credentialMode`/`userApiKeyId`/`temperature` 四个字段，而 `agent_model_config` 还有 `maxOutputTokens`/`fallbackModelId`。
+- 若沿用「实体整体 update」：换一次模型会静默清空用户之前配的备用模型与输出上限，而响应里根本没有这两个字段，用户无从发现——直到主模型故障、降级失效时才暴露。
+- 决策：`AgentModelConfigMapper.upsertSwitch` 的 `DO UPDATE` 只写这 4 列 + `updated_at`；`maxOutputTokens`/`fallbackModelId` 保持原值，留给后续批次专门的写入路径。
+- 附带约束：`ON CONFLICT (agent_id, purpose) WHERE deleted_at IS NULL` 必须**逐字**匹配那个部分唯一索引，漏写 `WHERE` 会报 `there is no unique or exclusion constraint matching the ON CONFLICT specification`。
+- 另一条：PG 的 `DO UPDATE` 无条件执行，值没变也返回 1，**返回行数不能用来判断「是否真实变更」**。
+- 状态：生效
+
+---
+
+## D-077 `1605` 的判定查 `message_part` 而非 `message.content`
+
+- 背景：契约 `ERROR_CODES.md:137` — `1605 MODEL_LACKS_VISION`「会话含图片但所选模型 supports_image=false」。要回答的是「这个 Agent 的历史里有没有过图片」。
+- 为什么不看 `message.content`：它是文本聚合，图片在里面只剩 `[图片]` 占位符；按占位符判断既会漏（不同前端占位符不一致）又会误（用户正文里打了「[图片]」三个字）。
+- 为什么不建 conversation/message 实体：第 5 批才做整套会话读写，现在建一半比不建更难接手。用单方法 Mapper `ConversationImageProbeMapper.countImageParts(tenantId, agentId)` 只查这一件事。
+- SQL 必须带 `tenant_id` 关联（`message` 主键是 `(id, tenant_id)`，`message_part` 通过复合外键关联）：只按 `message_id` 关联会让别的租户的图片把本租户的 Agent 判成「有图」。
+- 配套：`MODEL_LACKS_VISION` 的 payload 带 `availableVisionModels`（只列平台可用的视觉模型，不推用户没配 Key 的 BYOK 模型——推了也切不过去）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

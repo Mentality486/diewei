@@ -153,16 +153,18 @@ diewei/
 
 ## 10. 当前状态速查
 
-- 当前阶段：**阶段 6 第 3 批（Agent 与人格）完成，等待用户审核**
-- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份（v1.2，随 V8 重导：64 表 / 869 字段 / 310 约束 / 139 索引）、`docs/04-api/` 5 份、`docs/05-engineering/` 6 份、`database/migrations/` **8 份**、`tools/api/` + `tools/codegen/`（3 个生成器）、根目录 5 份治理文档
-- 已落地三端工程：`diewei-server/`（9 Maven 模块 / main 155 文件 12215 行 / test 9 文件 1136 行 / 单测 74 用例）、`diewei-admin-web/`（Vue3，8 页）、`diewei-app/`（Flutter，3 页 + web 平台）、`docker/`（compose + Dockerfile）
-- **阶段 6 已实现 30 个端点**：认证 13（register / verify-email / resend-verification / login / refresh / logout / forgot-password / reset-password / PUT password / GET sessions / DELETE sessions/{id} / DELETE sessions）+ 资料 4（GET /me、PATCH /me/profile、GET /me/settings、PATCH /me/settings）+ 设备 3（POST /devices、GET /devices、DELETE /devices/{id}）+ **Agent 10**（GET/POST /agents、GET/PATCH/DELETE /agents/{id}、POST /agents/{id}/archive|restore、GET/PUT /agents/{id}/persona、GET /agents/{id}/persona/versions、POST .../versions/{versionNo}/rollback、GET /agents/{id}/growth）
+- 当前阶段：**阶段 6 第 4 批（Agent 设置与模型配置）完成，等待用户审核**
+- 已完成：`docs/01-product/` 9 份、`docs/02-architecture/` 9 份、`docs/03-database/` 6 份（v1.2，随 V8 重导：64 表 / 869 字段 / 310 约束 / 139 索引）、`docs/04-api/` 5 份、`docs/05-engineering/` 7 份、`database/migrations/` **8 份**、`tools/api/` + `tools/codegen/`（3 个生成器）、根目录 5 份治理文档
+- 已落地三端工程：`diewei-server/`（9 Maven 模块 / main 172 文件 13792 行 / test 10 文件 1362 行 / 单测 82 用例）、`diewei-admin-web/`（Vue3，8 页）、`diewei-app/`（Flutter，3 页 + web 平台）、`docker/`（compose + Dockerfile）
+- **阶段 6 已实现 34 个端点**：认证 13（register / verify-email / resend-verification / login / refresh / logout / forgot-password / reset-password / PUT password / GET sessions / DELETE sessions/{id} / DELETE sessions）+ 资料 4（GET /me、PATCH /me/profile、GET /me/settings、PATCH /me/settings）+ 设备 3（POST /devices、GET /devices、DELETE /devices/{id}）+ **Agent 10**（GET/POST /agents、GET/PATCH/DELETE /agents/{id}、POST /agents/{id}/archive|restore、GET/PUT /agents/{id}/persona、GET /agents/{id}/persona/versions、POST .../versions/{versionNo}/rollback、GET /agents/{id}/growth）+ **模型 4**（GET /models、GET /agents/{id}/model-configs、PATCH /agents/{id}/model-configs/{purpose}、PATCH /agents/{id}/model）
 - 阶段 6 第 2 批（`bash database/scripts/gate_stage6_batch2.sh`）：**19 条限流策略全部生效**（Lua 令牌桶 + 本地降级）、会话来源（IP/UA）落库、单测 59 用例、`mvn clean package` jar 61.6MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_auth.sh` **48/48 断言通过**（含 `429 + 1005 + Retry-After: 720s`）
 - 已可演示：**端到端跑通并有截图证据**。`bash database/scripts/start_demo.sh`（后端 8080 + 自检）→ `bash database/scripts/build_web.sh`（含 analyze/test）→ `bash database/scripts/serve_web.sh`（前端 8081）→ 浏览器 <http://localhost:8081> 用 `demo@diewei.local` / `demo12345678` 登录（账号由 `make_demo_user.sh` 造）。截图由 `bash database/scripts/shot_login.sh` 驱动无头 Edge 产出到 `docs/05-engineering/assets/`
 - **演示链路两个必知前提**（都真实踩过）：①Docker 端口转发会坏——容器 `healthy` 但宿主端口在 SSL 协商阶段被直接关闭，后端报 `PSQLException` + `Caused by: java.io.EOFException`（**区别于「连接被拒绝」**），修法 `docker compose up -d --force-recreate postgres redis minio`；②浏览器是 Windows 进程，其 `127.0.0.1` 是 Windows 回环，转发坏掉时 WSL 内 `curl` 通而浏览器 `ERR_CONNECTION_REFUSED`
 - **Web 端中文字体必须随包**：CanvasKit 不读系统字体，缺字形会联网抓 `fonts.gstatic.com`（本机实测不可达）→ 个别汉字变方框。已用 `diewei-app/assets/fonts/DieweiSans.ttf`（Droid Sans Fallback 子集，1.0MB / 12845 字形，覆盖 GB2312 全集）+ `AppTheme.fontFamily` 解决
 - 阶段 6 第 3 批（`bash database/scripts/gate_stage6_batch3.sh`）：Agent 域 10 端点、人格版本与回滚、默认 Agent、成长档案只读；单测 74 用例、`mvn clean package` jar 61.7MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_agent.sh` **62/62 断言通过**
-- 未开始：阶段 6 第 4~11 批（第 4 批＝Agent 设置与模型配置；`POST /personas/generate` 已按 D-070 推迟到第 6 批与模型网关一起做）
+- 阶段 6 第 4 批（`bash database/scripts/gate_stage6_batch4.sh`，六组）：模型目录 + Agent 用途级模型绑定（CHAT 走视觉能力校验 1605、五种辅助用途、BYOK 四道校验）；单测 82 用例、`mvn clean package` jar 64.7MB、三个生成器 `--check`、`pnpm build`、`flutter analyze`+`test` 全绿；冒烟 `bash database/scripts/smoke_model.sh` **57/57 断言通过**
+- 未开始：阶段 6 第 5~11 批（第 5 批＝会话与消息 + 流式 + `user_api_key` 四端点；`POST /personas/generate` 已按 D-070 推迟到第 6 批与模型网关一起做）
+- **第 5 批开工前需用户定夺三条**：①`ModelGateway` 是接真实供应商还是先做「协议适配 + 错误映射」骨架（`grep -rn 'implements ModelGateway'` 至今为空，任何「能对话」的演示都属假交付）；②`agent_setting` 七个可调项**契约里没有端点**，要不要先改 `tools/api/` 补；③`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案（`application.yml` 里完全没有该配置，BYOK 分支当前不可达）
 - 阻塞项：无（用户确认是唯一门禁）；**AC-P5-09「api/worker 镜像构建」仍未完成**，阶段 7 前必须补
 - 环境缺口：Android SDK 未装（仅打包 APK 需要）；无 sudo 权限；无 Chrome（用 Edge + CDP 截图）
 - **接口契约真相源**：`docs/04-api/` 四份文档由 `tools/api/gen_openapi.py` 生成，**禁止手工编辑**；改接口必须改源数据后重跑，并用 `--check` 验证

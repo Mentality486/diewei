@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 3 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 4 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -228,7 +228,32 @@
 - [ ] **成长档案只读**：`interaction_count`/`memory_count`/`knowledge_doc_count` 依赖对话、记忆、知识库链路更新，本批只读不写
 - [ ] **`avatarMediaId` 未校验媒体存在**：传不存在的 id 也能存进 `agent.avatar_media_id`。媒体域在第 8 批
 - [ ] **`familiar_topics` 只取不写**：`decodeTopics` 按 `weight` 倒序取 `topic`，但无写入方（属成长链路）
-- [ ] **`AgentModelConfig` 只读**：换模型/BYOK 绑定属第 4 批
+- [x] ~~**`AgentModelConfig` 只读**~~ → 第 4 批已补写路径
+
+### 第 4 批：Agent 设置与模型配置（4 个端点）
+
+- [x] **domain 层**：`ModelCapability` / `ModelProvider` / `UserApiKey` 三个实体与 Mapper（`ModelProvider.extraHeaders` 挂 `JsonbStringTypeHandler`）
+- [x] **`ModelDefinitionMapper` 扩展**：`listUsable`（平台可用，按类型过滤）/`findUsableByCode`/`findEnabledByCode`（BYOK 分支，不限 `is_platform`）/`listEnabledByProviders`（纯 BYOK 模型）/`listByIds`
+- [x] **`AgentModelConfigMapper` 扩展**：`listOfAgent` / `upsertSwitch`（`DO UPDATE` 只写 4 个请求字段，D-076）/ `detachApiKey`（置空 Key 时同语句改回 PLATFORM，避免撞 `ck_agent_model_byok`）
+- [x] **`ConversationImageProbeMapper`**：`countImageParts(tenantId, agentId)`，供 `1605` 判定（D-077）
+- [x] **`ModelService`**（约 460 行）：`listModels` / `listConfigs` / `switchPurpose` / `switchChatModel` + BYOK 四道校验 + 能力判定只读 `model_capability`
+- [x] **`AgentTx.upsertModelConfig`**：绑定与审计同事务（与登录失败的 `REQUIRES_NEW` 相反，理由见 D-077 段）
+- [x] **api 层**：`ModelController`（`GET /api/v1/models`）+ `ModelSwitchRequest` + `AgentController` 三个新端点
+- [x] **能力名出口小写**（D-075）+ `NONE` 行保留
+- [x] **单测 8 个**：`ModelServiceRulesTest`（用途映射 / 能力可用性 / 温度 / 凭据模式三态 / 类型过滤）
+- [x] **冒烟 57 条断言全绿**：`database/scripts/smoke_model.sh`（含直插库造带图消息验 1605）
+- [x] **六组门禁全绿**：`database/scripts/gate_stage6_batch4.sh` → `ALL_GATES_PASSED`
+
+### 阶段 6 第 4 批遗留待决
+
+- [ ] **BYOK 只做绑定校验，无法真实调用**：`user_api_key.encrypted_key` 的解密链路（`AES_MASTER_KEY`）完全没有接入——`application.yml` 里没有该配置项，`docker/.env` 的 `AES_MASTER_KEY` 没有任何代码读取。第 6 批（模型网关）必须一起做
+- [ ] **`user_api_key` 无 CRUD 端点**：契约有 `GET/POST/PATCH/DELETE /api/v1/user/api-keys` 四个端点，属第 5 批。没有创建路径，BYOK 分支实际不可达
+- [ ] **`modelType=IMAGE` 与 `VISION` 返回相同结果（都空）**（D-074）：契约写 `IMAGE`、库写 `VISION`，两边都收但不做映射，客户端可能误以为两者等价。需产品侧定夺统一用哪个词
+- [ ] **辅助用途的 `maxOutputTokens`/`fallbackModelId` 无写入路径**：`agent_model_config` 有这两列，但契约的 `ModelSwitchRequest` 不含，当前只能保持默认 NULL
+- [ ] **`agent_setting` 仍无读写端点**：温度/最大输出/上下文条数/记忆开关/知识库开关/TTS/额外提示词七个可调项，用户改不了。**契约本就没有该端点**，按禁令 9 不擅自加；需用户定夺是先改契约补端点，还是接受「温度只能经模型入口设」
+- [ ] **`1612 BYOK_NOT_ENABLED` 未使用**：V6 种子的 FREE 套餐 `features.byok=true`，判定恒通过。待套餐体系落地后接入
+- [ ] **R-SEC-02 的新待确认点：`UserApiKey.getEncryptedKey()` 目前无调用方**：第 5 批接入解密时必须确认它不会出现在任何响应体（`toString`/JSON 序列化/日志）。当前三个查询路径（`findOwned`/`countActive`/`listActiveProviderIds`）都没有泄露面
+- [ ] **并发创建仍可突破 `agent_limit`**（沿用第 3 批，见 `RISK_REGISTER` R-ARC-08）：本批不涉及创建，未修
 
 ---
 

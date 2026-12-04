@@ -19,14 +19,14 @@
 | R-DLV-01 | 11 批顺序交付，前批问题累积到集成测试爆发 | 集成期返工，交付延期 |
 | R-DLV-04 | 假交付（空目录/静态页/Mock 冒充真实调用） | 验收失效，后期全部重做 |
 
-## 二、当前最紧的三件事（阶段 6 第 4 批开工前）
+## 二、当前最紧的三件事（阶段 6 第 5 批开工前）
 
-1. **`agent_limit` 在并发下可被突破**（第 3 批新暴露）：`AgentService.create` 是「先 `countActive` 再插入」两步。契约 `API_SPEC.md:507` 声称「同一租户 ACTIVE Agent 唯一部分索引」保证幂等，但**这个索引在 DDL 里不存在**（`V2:41-51` 只有 `ux_agent_user_name` 与 `ux_agent_user_default`）。同一账号并发两次创建即可建出 2 个 ACTIVE Agent。V1 限额 1 时影响是「限额失效」，第 4 批开放多 Agent 后会变成「计费口径不清」。要么补一条部分唯一索引（新迁移 V9），要么在应用层加锁——**必须在第 4 批开工前定夺**。
-2. **额度并发扣减（R-ARC-04）**：`QuotaAccountMapper` 的四个方法已用「显式 `WHERE version_no = ?` + `version_no + 1`」实现乐观锁，但**只有注册赠送这一条路径真跑过**。`reserve → settle` 的真并发（流式对话）在第 5 批，届时必须用并发压测验证 `ck_quota_nonneg` 从未被触发（若靠约束兜底，说明应用层闸门漏了）。
-3. **R-EXT-01 模型网关无实现**：D-070 已把 `POST /personas/generate` 推迟到第 6 批，第 4 批（Agent 设置与模型配置）只读 `model_definition`、不调上游，所以**第 4 批不会被它挡住**；但第 5 批的对话与流式一定撞上，第 6 批必须交付网关。在此之前 `grep 'implements ModelGateway'` 仍为空，任何声称「能对话」的演示都属假交付（禁令 3）。
+1. **R-EXT-01 模型网关无实现——第 5 批必撞，且是本项目当前唯一「做不下去」的硬阻塞**：`grep -rn 'implements ModelGateway' diewei-server` 仍为空。第 4 批（Agent 设置与模型配置）靠「只读 `model_definition`、不调上游」绕开了它，第 5 批的对话与流式**绕不开**：SSE 五事件、`1603`(504 上游超时)/`1606`(502 上游错误)/`1611`(503 熔断) 三个错误码在无上游时无法真实产生。开工前必须定夺：接真实供应商（需 Key 与出网）还是先做「协议适配 + 错误映射」骨架（能验错误码映射，但不产生真实回复，且必须明文标注不是真调用，禁令 3/10）。
+2. **额度并发扣减（R-ARC-04）**：`QuotaAccountMapper` 的 `grant/reserve/settle/release` 已用「显式 `WHERE version_no = ?` + `version_no + 1`」实现乐观锁，但**只有注册赠送（`grant`）这一条路径真跑过**（第 1 批冒烟 `quota_tx=5`）。`reserve → settle` 的真并发在第 5 批流式对话，届时必须用并发压测验证 `ck_quota_nonneg` 从未被触发——若靠约束兜底，说明应用层闸门漏了。
+3. **`user_api_key` 无 CRUD 端点 + `AES_MASTER_KEY` 未接入**：契约有四个 api-keys 端点，属第 5 批。当前 `application.yml` 里**完全没有** aes/master 配置项，`docker/.env` 的 `AES_MASTER_KEY` 没有任何代码读取。没有创建 Key 的路径，第 4 批做的 BYOK 绑定校验**实际不可达**；接入解密链路时还必须确认 `encrypted_key` 不出现在任何响应（R-SEC-02）。
 
-> **已消除**：限流缺位（第 2 批完成，19 条策略生效并有 429 验证）；会话来源不可追溯（V8 落地，R-SEC-05 关闭）。
-> **本批已处理**：R-EXT-01 对第 3 批的阻塞 → D-070 明确推迟并给出理由，不编造上游行为。
+> **已消除**：限流缺位（第 2 批完成，19 条策略生效并有 429 验证）；会话来源不可追溯（V8 落地）；「`agent_limit` 并发可突破」对第 4 批的阻塞（第 4 批不涉及创建，风险仍在但未恶化，见 R-ARC-08）。
+> **本批已处理**：契约 `ModelType` 的 `IMAGE`/`VISION` 漂移 → D-074 两个都收不臆造映射；能力名大小写漂移 → D-075 出口统一小写；`upsert` 会静默清空 `maxOutputTokens`/`fallbackModelId` → D-076 只写请求字段。
 
 ## 三、按类别的分布
 
@@ -63,3 +63,5 @@
 | 阶段 6 演示拉通（非新批次） | 用户问「能跑起来演示吗」，真跑了端到端并修掉 2 个**只在 Web 端出现**的缺陷：①CanvasKit 不读系统字体、缺字形时联网抓 `fonts.gstatic.com`（实测不可达）→ 零星汉字变方框，D-066 随包发布 1.0MB 子集字体解决；②Web 产物默认后端地址是 Android 模拟器的 `10.0.2.2`，浏览器里不存在 → 请求压根没发出、服务端无日志，D-067 改为按页面推导。**已缓解 1 条**：R-EXT-06「Web 端渲染/字体/地址推导缺乏验证手段」→ 现有一套 CDP 驱动脚本可随时截图取证。**新增 1 条 P2**：Docker Desktop 的端口转发可能失效（容器 `healthy` 但宿主端口 SSL 协商即被断开，后端报 `EOFException` 而非「连接被拒绝」），非代码问题、无法从仓库内根治，只能登记现象与 `--force-recreate` 的处置方式——影响面是所有本地演示与阶段 7 E2E。**教训：编译通过 + 单测通过 + 接口 200 ≠ 用户能看见，前端产物必须真用浏览器走一遍。** |
 | 阶段 6 第 3 批 | **已缓解 1 条**：R-EXT-01「模型网关无实现」对第 3 批的阻塞 → D-070 明确把 `POST /personas/generate` 推迟到第 6 批，理由是其错误码 `1603`/`1606` 是上游失败、无上游时无法真实产生，硬做只能是编造（禁令 3 + 禁令 10）。**新增 1 条 P1**：`agent_limit` 并发可突破——契约声称的「ACTIVE 唯一部分索引」在 DDL 中不存在，先查后插在并发下失效；V1 限额 1 时表现为限额失效，开放多 Agent 前必须定夺（补 V9 部分唯一索引或应用层加锁）。**新增 1 条 P2**：`ApiResponse.fail` 长期只有两参版，导致 `BizException.payload` 被静默丢弃（1103 `lockedUntil`、1201 `current/limit`、1204 expected/actual 全部不生效）——D-073 已修，教训是「断言只验 code 不验 data 等于没验结构化契约」。**仍高 2 条**：R-ARC-04（额度并发）、R-EXT-01（网关，第 5 批会撞）。 |
 | 阶段 6 第 3 批（缺陷复盘） | 冒烟首轮 `PASS=39 FAIL=23` + 单测首轮 1 红，共暴露 4 个缺陷，均已修并回填：①人格版本表把**旧值的版本号**写进快照，与创建时的 v1 撞 `ux_persona_version_no`——版本表的语义是「vN 长什么样」而非「vN 被谁改成了什么」；②`[1,2,3]` 被 Jackson 宽容转型读成 `["1","2","3"]` 并存回人格列（会注入 System Prompt）——容错的正确定义是「跳过不认识的，而不是猜它想表达什么」；③归档不改 `deleted_at`，归档的默认 Agent 仍占用 `ux_agent_user_default`，新建默认时 500；④`buildWithStatus` 调两参 `fail`，`payload` 丢弃。**教训：部分唯一索引的 `WHERE` 条件要看全，别只看 `status`。** |
+| 阶段 6 第 4 批 | **无新增风险条目**（本批是纯增量读接口 + 一次 upsert，未引入新外部依赖、未改 DDL、未触碰上游）。**已消解 2 处契约漂移**：①`ModelType` 契约 `IMAGE` vs 库 `VISION` → D-074 两个都收、原样透传、不臆造映射，代价是两种过滤返回相同空列表（登记为遗留 G3）；②能力名库上大写 vs 契约小写 → D-075 出口统一小写，否则客户端 `caps.includes('vision')` 永远 false 且服务端日志无异常。**已预防 1 条资金口径问题**：`ModelSwitchRequest` 只有 4 个字段，若沿用实体整体 update 会静默清空 `maxOutputTokens`/`fallbackModelId` → D-076 的 `DO UPDATE` 只写请求字段。**仍高 3 条**：R-EXT-01（网关，第 5 批必撞且已升级为「最紧」第 1 条）、R-ARC-04（额度并发）、R-ARC-08（`agent_limit` 并发，本批未恶化）。**另在 R-SEC-02 上新增一个待确认点**：`UserApiKey.getEncryptedKey()` 现已存在但无调用方，第 5 批接入解密链路时必须确认它不出现在响应/日志。 |
+| 阶段 6 第 4 批（缺陷复盘） | `smoke_model.sh` 首轮 `PASS=51 FAIL=6`、单测首轮 1 红，共暴露 4 个问题，**全部在测试自身而非产品代码**：①`psql -t -A -c "... RETURNING id"` 除返回值还会打印命令标签 `INSERT 0 1`，`$( )` 吃两行导致后续 SQL 全语法错，且被 `2>/dev/null` 吞掉——表现是「断言通过」而不是「断言失败」；②`default-property-inclusion: non_null` 下 null 字段不出现在 JSON 里，`d["data"]["x"]` 抛 `KeyError` 被吞成空行，「字段不存在」与「字段为空」在断言里长得一样；③`temperature` 按字符串比 0.30 vs 0.3 永远假；④单测里 lambda 调 `throws Exception` 的方法编译期才发现。**教训：`2>/dev/null` 会把「断言写错」变成「断言通过」——凡是吞掉 stderr 的脚本，必须先证明它在「该失败时」会失败。按字符串比数值则是在测序列化位数，而位数是实现细节，不该被断言钉住。** |

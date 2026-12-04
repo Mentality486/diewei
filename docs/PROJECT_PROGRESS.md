@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（3/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（4/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -488,6 +488,57 @@
 
 ---
 
+## 五之五、阶段 6 完成明细（第 4 批：Agent 设置与模型配置）
+
+### 5e.1 产出
+
+| 层 | 内容 |
+| --- | --- |
+| domain | `ModelCapability` / `ModelProvider` / `UserApiKey` 三个实体与 Mapper；`ModelDefinitionMapper` 扩展（`listUsable`/`findUsableByCode`/`findEnabledByCode`/`listEnabledByProviders`/`listByIds`）；`AgentModelConfigMapper` 扩展（`listOfAgent`/`upsertSwitch`/`detachApiKey`）；新增 `ConversationImageProbeMapper` |
+| application | `ModelService`（约 460 行）+ 7 个 view record（`ModelView`/`ModelCapabilityView`/`ModelListView`/`ModelConfigView`/`ModelConfigListView`/`ModelSwitchView`/`ModelSwitchCommand`）；`AgentTx.upsertModelConfig` |
+| api | `ModelController`（`GET /api/v1/models`）、`ModelSwitchRequest`、`AgentController` 三个新端点 |
+| test | `ModelServiceRulesTest`（8） |
+| 脚本 | `smoke_model.sh`（57 断言）、`gate_stage6_batch4.sh`（六组门禁） |
+
+规模：main **172 文件 / 13792 行**（+17/+1577），test **10 文件 / 1362 行**（+1/+226），单测 **82 用例**（+8），端点 **34 个**（+4）。**本批无需新迁移**。
+
+### 5e.2 四个决策
+
+- **D-074** 契约 `ModelType` 写 `IMAGE`、库上 `ck_model_type` 写 `VISION`：两个都收、查库原样透传，不臆造映射。改 DDL 会破坏 Flyway checksum；改契约要重生成四份产物且属于产品措辞，不该由后端拍板。代价是 `?modelType=IMAGE` 与 `?modelType=VISION` 结果相同（都空）。
+- **D-075** 能力名出口统一小写：库上是大写常量（`VISION`），契约示例是小写（`vision`）。客户端按契约写死 `caps.includes('vision')`，收大写永远 false，表现是「明明支持视觉却提示不支持」而服务端日志全正常。`NONE` 行保留不省略。
+- **D-076** 模型绑定的 upsert 只写请求里出现的 4 个字段：`ModelSwitchRequest` 没有 `maxOutputTokens`/`fallbackModelId`，实体整体 update 会静默清空用户配的备用模型与输出上限，而响应里没这两个字段、用户无从发现。另：`ON CONFLICT ... WHERE deleted_at IS NULL` 必须逐字匹配部分唯一索引；PG 的 `DO UPDATE` 无条件返回 1，**行数不能判断是否真实变更**。
+- **D-077** `1605` 的判定查 `message_part.part_type='IMAGE'` 而非 `message.content`（后者图片只剩占位符，既会漏又会误）；SQL 必须带 `tenant_id` 关联，否则别的租户的图片会把本租户 Agent 判成「有图」；payload 只推平台可用的视觉模型。
+
+### 5e.3 门禁与冒烟
+
+`bash database/scripts/gate_stage6_batch4.sh` → `ALL_GATES_PASSED`（单测 82 / 打包 jar 64707160 字节 / 三个生成器一致 / `pnpm build` 4.70s / `flutter analyze` 零 issue + test 2/2 / 冒烟 57 条）。
+
+`bash database/scripts/smoke_model.sh` → **`PASS=57 FAIL=0`**，覆盖 1202/1203/1601/1604/1605/1609/1001/401 与 201，落库核对 `model_config_rows=3` / `chat_model=claude-sonnet-4` / `audit_model=11`。
+
+### 5e.4 三个「假通过」（缺陷都在测试自身，不在产品代码）
+
+| # | 缺陷 | 根因 | 教训 |
+| --- | --- | --- | --- |
+| 1 | 「直插带图消息」计数恒 0 | `psql -t -A -c "... RETURNING id"` 除返回值还打印命令标签 `INSERT 0 1`，`$( )` 吃两行 → 后续 SQL 语法错，且被 `2>/dev/null` 吞掉 | **`2>/dev/null` 会把「断言写错」变成「断言通过」**；`psql` 取值必须 `| head -1` |
+| 2 | 「字段不存在」与「字段为空」测不出差别 | `default-property-inclusion: non_null`，null 字段不出现在 JSON 里，`d["data"]["maxOutputTokens"]` 抛 `KeyError` 被吞成空行 | 断言取值器必须把异常显式打成 `None`，否则那条断言永远测不出东西 |
+| 3 | `temperature` 比较永远假 | 库里 `NUMERIC(3,2)` 存 0.30 → BigDecimal 序列化成 `0.30`，Python `json` 解析成 float `0.3` | 按字符串比是在测「序列化位数」而不是测值——**位数是 Jackson 的实现细节，不该被断言钉住** |
+
+### 5e.5 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| G1 | BYOK 只做绑定校验，**无法真实调用** | 绑上 Key 也走不通上游 | 第 6 批（需 `AES_MASTER_KEY` 与 `platform_secret`） |
+| G2 | `user_api_key` 无 CRUD 端点 | 用户没有途径创建 Key，BYOK 分支实际不可达 | 第 5 批（api-keys 四个端点） |
+| G3 | `modelType=IMAGE` 与 `VISION` 返回相同结果（都空） | 客户端可能误以为两者等价 | 待契约与 DDL 统一后收紧（D-074） |
+| G4 | 辅助用途的 `maxOutputTokens`/`fallbackModelId` 无写入路径 | 库里可配，接口配不了 | 后续批次（Agent 设置） |
+| G5 | `agent_setting` 仍无读写端点 | 温度/上下文条数/记忆开关用户改不了 | **契约本就没有该端点**，不擅自加（禁令 9），见验收报告 §9.2 |
+| G6 | `1612 BYOK_NOT_ENABLED` 未使用 | 套餐 `features.byok` 全开，判定无意义 | 套餐体系批次 |
+| G7 | 并发创建仍可突破 `agent_limit`（沿用第 3 批） | 极端下 2 个 ACTIVE Agent | 见 R-ARC-08 |
+
+**R-SEC-02 的新待确认点**（不是新风险条目）：`UserApiKey.getEncryptedKey()` 已存在但本批无任何调用方；第 5 批接入解密链路时必须确认它不出现在响应体、`toString`、日志里。当前 `findOwned`/`countActive`/`listActiveProviderIds` 三个查询路径都没有泄露面。
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -519,15 +570,15 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）与第 3 批（Agent 与人格）已完成。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）与第 4 批（Agent 设置与模型配置）已完成。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
 | 1 | ✅ 第 1 批 | 认证纵向切片：注册/验证/登录/刷新/登出/找回/重置/改密/会话 + `/me` + 设备，20 个端点 | `API_SPEC.md:127-471` |
 | 2 | ✅ 第 2 批 | 限流（19 条策略全部生效）+ 会话来源（IP/UA）+ 删除契约外的 `GET /me/profile` | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
 | 3 | ✅ 第 3 批 | Agent 域：CRUD + 归档/恢复/软删 + 人格版本与回滚 + 默认 Agent + 成长档案（10 个端点，`POST /personas/generate` 见 D-070） | `API_SPEC.md:473-711` |
-| 4 | **第 4 批** | **Agent 设置与模型配置**（`agent_setting` 的 7 个可调项 + `agent_model_config` 的换模型/BYOK 绑定） | `V2:132-149`、`V4:128-148` |
-| 5 | 第 5 批 | 会话与消息 + 流式（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
+| 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验），4 个端点 | `V2:132-149`、`V4:28-150` |
+| 5 | **第 5 批** | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
 | 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic 协议）+ 补做 `POST /personas/generate`（D-070） | `MODULE_DESIGN.md` §7 |
 | 7 | 第 7 批 | 媒体与异步任务（worker 首次有真实消费者） | `job` 表、Redis Stream |
 | 8 | 第 8 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC | `ADMIN_PAGE_LIST.md` |
@@ -535,6 +586,12 @@
 | 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
 | — | 跨批 | `docker build` 打通 api/worker（AC-P5-09）；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
+
+### 7.0 第 5 批开工前需定夺（三条，均需用户拍板）
+
+1. **`ModelGateway` 的实现范围**：接一个真实供应商（DeepSeek 有公开 API，但需要 Key 与出网），还是先只做「协议适配 + 错误映射」骨架、由配置决定是否真发请求？后者能验证 `1603`/`1606`/`1611` 的映射，但**不产生真实回复**。
+2. **`agent_setting` 是否补端点**（第 4 批遗留 G5）：契约里没有该端点。补就要先改 `tools/api/` 源数据再重生成四份产物；不补则温度只能经 `PATCH /agents/{id}/model` 写到 `agent_model_config`（与 `agent_setting.temperature` 是两列，语义不同）。
+3. **`user_api_key` 的 CRUD 与 `AES_MASTER_KEY` 接入方案**：BYOK 要能用必须先有建 Key 的路径；当前 `application.yml` 里**完全没有** aes/master 相关配置，`docker/.env` 的 `AES_MASTER_KEY` 也没被任何代码读取。
 
 ### 7.1 阶段 6 单批 DoD（每批都按这个过）
 
