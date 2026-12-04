@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 1 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 2 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -158,11 +158,35 @@
 - [ ] **`api`/`admin`/`worker` 中 `admin`/`worker` 仍无纵向切片**
 - [ ] `MeService.byokAllowed()` 恒返回 `true`：真判定要读 `system_config.quota.byok_priority` 与套餐 `features.byok`，本批无 ConfigService
 - [ ] `SubscriptionView.planName` 用 `planCode` 顶替：未引 `subscription_plan` 实体
-- [ ] `SessionView.ipAddress` 恒 null：`user_session` 表无 IP 列，契约标可选
+- [x] ~~`SessionView.ipAddress` 恒 null~~ → **第 2 批已补**：V8 给 `user_session` 增 `ip_address`/`user_agent`，端到端接通（D-065）
 - [ ] `LoginResponse.agent` 恒 null：默认 Agent 在阶段 6 第 3 批才有
-- [ ] **限流未实现**：`FilterOrder.RATE_LIMIT` 有占位常数，`RATE_POLICIES` 19 项尚未落到过滤器
+- [x] ~~**限流未实现**~~ → **第 2 批已完成**：19 条策略全部生效，429 + `Retry-After` 真跑验证（D-064）
+- [x] ~~`GET /api/v1/me/profile` 越出契约~~ → **第 2 批已删除**（契约资料段只有 4 个端点，`OPENAPI.yaml:787` 下只有 `patch:`）
 - [ ] **`mail_send_log` 只写不读**：无查询接口（后台 A-110 审计页在阶段 6 后台批）
 - [ ] 生产态 `MailSender.isDeliverable()` 返回 false，需在启动时校验并阻断（D-010），尚未接线
+
+### 第 2 批：限流 + 会话安全加固
+
+- [x] **`RATE_LIMITS` 结构化定义**（19 条）+ `render_rate_limit()`，模块 import 期逐字比对原展示串
+- [x] **`gen_rate_policies.py`** 生成 `RateLimitPolicies.java`（19 策略 / 155 路由）+ `--check` 门禁
+- [x] **Redis Lua 令牌桶**：`TIME` 取时、`%.6f` 精度、时钟不回退、`PEXPIRE` 自动回收
+- [x] **本地降级**：Redis 不可用时切进程内桶，10 秒冷却；`local-fallback=false` 可转 fail-closed
+- [x] **`RateLimitFilter`**：位于 Token 之后、Authorization 之前；USER/ADMIN/IP 三种主体；429 + `Retry-After`
+- [x] **V8 迁移**：`user_session` 增 `ip_address`/`user_agent` + `ix_user_session_user_issued`（30 行）
+- [x] **`ClientAddresses` + `ClientInfoHolder` + `ClientInfoFilter`**：IP 解析与 UA 截断的唯一实现，限流与会话共用
+- [x] **`InetStringTypeHandler`**：`inet` 列以 `Types.OTHER` 绑定（`AuditLog` 原注释「隐式转换」是错的）
+- [x] **单测 28 个**：`RateLimitPoliciesTest` 7 / `RateLimitFilterTest` 12 / `ClientAddressesTest` 9
+- [x] **冒烟 48 条断言全绿**：新增 429 + `Retry-After` + 会话 IP/UA 落库
+- [x] **五组门禁全绿**（`database/scripts/gate_stage6_batch2.sh` → `ALL_DONE`）
+- [x] **审计 `request_id` 补全**：`AuthTx.logAudit`/`logMail` 统一补，实测 0 条缺失
+
+### 阶段 6 第 2 批遗留待决
+
+- [ ] **`chat.stream` 的 3 并发未实现**：需要「占用 + 释放」生命周期，过滤器既拿不到流结束时刻也无法在断连时归还，留对话批次随 SSE 一起做
+- [ ] **实例级信号量 150 未实现**：同上；见 `RISK_REGISTER` R-DLV-02
+- [ ] **限流主体在令牌解析失败时回落 IP**：NAT 后多用户共用一个桶（可接受，未认证请求本就该按 IP）
+- [ ] **本地降级桶无跨实例一致性**：Redis 故障期阈值放大 N 倍，生产需监控 Redis 可用性
+- [ ] **存量会话 IP/UA 为 NULL 且无法补**：MG-L08 已登记，契约本就可选
 
 ---
 

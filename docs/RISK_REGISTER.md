@@ -19,11 +19,13 @@
 | R-DLV-01 | 11 批顺序交付，前批问题累积到集成测试爆发 | 集成期返工，交付延期 |
 | R-DLV-04 | 假交付（空目录/静态页/Mock 冒充真实调用） | 验收失效，后期全部重做 |
 
-## 二、当前最紧的三件事（阶段 6 第 2 批开工前）
+## 二、当前最紧的三件事（阶段 6 第 3 批开工前）
 
-1. **限流（R-SCP-01 的放大器）**：`RATE_POLICIES` 19 项策略已写进契约与 `api_endpoints.py`，但 `RateLimitFilter` 尚未实现，`FilterOrder.RATE_LIMIT` 目前只是占位常数。认证端点（登录 10 次/分钟 + 5 次锁、重发验证码 5 次/小时）在**没有限流的前提下**已通过冒烟——这意味着一台机器可以在 1 分钟内无条件跑完全部密码字典尝试的前 N 次。这是第 1 批遗留的最大安全缺口，第 2 批必须先补。
-2. **额度并发扣减（R-ARC-04）**：`QuotaAccountMapper` 的 `grant/reserve/settle/release` 已用「显式 `WHERE version_no = ?` + `version_no + 1`」实现乐观锁，但**只有注册赠送这一条路径真跑过**。`reserve → settle` 的真并发（流式对话）要等第 4 批，届时必须用并发压测验证 `ck_quota_nonneg` 从未被触发（若靠约束兜底，说明应用层闸门漏了）。
+1. **额度并发扣减（R-ARC-04）**：`QuotaAccountMapper` 的 `grant/reserve/settle/release` 已用「显式 `WHERE version_no = ?` + `version_no + 1`」实现乐观锁，但**只有注册赠送这一条路径真跑过**。`reserve → settle` 的真并发（流式对话）要等第 4 批，届时必须用并发压测验证 `ck_quota_nonneg` 从未被触发（若靠约束兜底，说明应用层闸门漏了）。
+2. **R-EXT-01 模型网关无实现**：第 3 批的 `POST /personas/generate` 是第一个必须真调模型的功能，而 `grep 'implements ModelGateway'` 至今为空。要么先把网关与 Provider 配置做出来，要么在批次开工前明确降级方案——不能靠「先写个假实现」蒙过去（`AGENTS.md §5` 禁令 3）。
 3. **R-EXT-05 邮件通道**：`mail_send_log`（D-057）让「未接入 SMTP」变得**可审计**，风险从「不可观测」降为「可观测但未解决」。生产上线前仍必须接真实 SMTP，且要在启动时用 `MailSender.isDeliverable()` 阻断（D-010 的接线尚未做）。
+
+> **已消除**：限流缺位（第 2 批完成，19 条策略生效并有 429 验证）；会话来源不可追溯（V8 落地，R-SEC-05 关闭）。
 
 ## 三、按类别的分布
 
@@ -55,3 +57,5 @@
 | 阶段 4 | 无新增 P0。**已缓解 2 条**：①「文档漂移」→ D-042 单一事实源 + `--check` 机械判定，CI 可拦；②「错误码体系失控」→ D-043 双向校验 + 跨文档核对（实测名字不匹配 0 处）。**仍高 1 条**：SSE 在弱网真机的断线续传行为未经验证，阶段 7 必须专测。**新增 1 条 P2**：`tools/api/` 生成器成为单点，若源数据结构腐化则四份产物同时失真——缓解手段是 `--check` 与每次生成后的双工具 lint，非阻断 |
 | 阶段 6 第 1 批 | **关闭 2 条**：①「`app_user`/`PENDING`/`1105` 三方互斥」（R-DB-01）→ D-056 用独立 `email_verified` 列定夺，V7 迁移 + 登录判定 + 冒烟三方对齐；②「DDL 不一致」的部分表现 → `V7` 只增不改 + `DATA_DICTIONARY` 从 `pg_catalog` 重导（64 表/867 字段/310 约束/138 索引全部有实测出处）。**已缓解 1 条**：R-EXT-05「邮件通道未接入」→ D-057 `mail_send_log` 让发送与跳过都可审计，风险从「不可观测」降为「可观测未解决」。**仍高 2 条**：①R-SEC-05 限流未实现（`RateLimitFilter` 是空占位），认证端点当前无语义限流；②R-ARC-04 额度并发只在注册赠送路径真跑过。**新增 2 条 P2**：①`PatchField.Deserializer` 依赖 Jackson 的 `getAbsentValue` 钩子（版本升级需回归 PATCH 三态，已有单测兜底）；②`AuthService` 单类 727 行，含 12 个公开方法与 10 个私有方法，后续把消息/媒体批的鉴权请求也塞进来会失控——缓解是每批结束复核行数 |
 | 阶段 6 第 1 批（缺陷复盘） | 冒烟首轮 `PASS=4 FAIL=32` 暴露 3 个**只有真跑 PG 才会出现**的缺陷，均已修并回填本表：①Lombok `getEmailVerified()` 与手写 `isEmailVerified()` 造成 MyBatis `Illegal overloaded getter method`——实体**全部映射**失效；②`audit_log.detail` 与 `user_setting.extra` 是 jsonb，绑 `String` 报 `column is of type jsonb but expression is of type character varying`；③`PatchField` 只重写 `getNullValue` 导致「不传」被当成「清空」。**教训：编译通过 + 单测通过 ≠ 可跑，涉及 ORM 映射与字段类型的地方必须真打一次库。** |
+| 阶段 6 第 2 批 | **关闭 2 条**：①R-SEC-05「限流缺位」→ D-064 从契约源数据生成策略表 + Lua 令牌桶，19 条策略全部生效，冒烟第 6 次请求实测 `429 + 1005 + Retry-After: 720s`；②R-SEC-05 的「会话来源不可追溯」→ D-065 V8 两列 + 端到端接通，会话列表实测返回真实 IP 与 UA。**已缓解 1 条**：R-BLD-03「生成器单点」→ 新增的 `gen_rate_policies.py` 也带 `--check`，且 `RATE_LIMITS` 与展示串在 import 期逐字自检，漂移在启动前就失败。**新增 1 条 P2**：`X-Forwarded-For` 误配为 `trust-forwarded-for=true` 会让 IP 维度策略失效——已默认 false 并在 javadoc/D-064 写明前提，缓解是可观测（`RateLimitFilter` 拒绝日志里带主体）。**仍高 2 条**：R-ARC-04（额度并发只在注册路径跑过）、R-EXT-01（模型网关无实现，第 3 批会撞上）。 |
+| 阶段 6 第 2 批（缺陷复盘） | 冒烟从 36→48 条后暴露 4 个缺陷：①`audit_log.request_id` **39/39 全为 NULL**，违反 `AGENTS.md §6.5`；②`inet` 列绑 `String` 报 `column "ip_address" is of type inet but expression is of type character varying`，且 `AuditLog` 原注释「写字符串即可由 PG 隐式转换」**本身就是错的**；③迁移没跑——jar 打于 09:51、V8 建于 09:58，测的是上一版 schema；④限流计数跨运行累积导致第二轮必败。**教训：①`jsonb` 与 `inet` 是同一类问题的两个受害者，凡非文本列都要显式 TypeHandler；②改完迁移必须重新打包再冒烟。** |

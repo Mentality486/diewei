@@ -3,14 +3,14 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | DW-DB-DICT-001 |
-| 版本 | v1.1（阶段 6 第一批随 V7 重导，D-056） |
-| 状态 | 阶段 3 交付物 · 待用户审核（v1.1 增量同步 V7） |
+| 版本 | v1.2（阶段 6 第二批随 V8 重导） |
+| 状态 | 阶段 3 交付物 · 待用户审核（v1.2 增量同步 V8） |
 | 数据来源 | **由空库真实迁移后从 `pg_catalog` 导出**，非手写 |
 | 导出脚本 | [`database/scripts/dump_meta.sql`](../../database/scripts/dump_meta.sql)（可复现，见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4） |
 | 上游 | [PRD.md](../01-product/PRD.md) §7、[ARCHITECTURE.md](../02-architecture/ARCHITECTURE.md) §14、[DATA_FLOW.md](../02-architecture/DATA_FLOW.md) §11 |
 | 下游 | 阶段 4 API 字段定义、阶段 6 实体类与 Mapper |
 
-> **本文件的数字不是估算。** 全部 64 张表 / 867 个字段 / 310 个约束 / 138 个非约束索引，均由 `database/migrations/V1`~`V7` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
+> **本文件的数字不是估算。** 全部 64 张表 / 869 个字段 / 310 个约束 / 139 个非约束索引，均由 `database/migrations/V1`~`V8` 在同一台 PostgreSQL 16.16 + pgvector 0.8.7 上执行成功后，从系统目录查询导出。复现命令见 [MIGRATION_PLAN.md](MIGRATION_PLAN.md) §4。
 >
 > 计数口径（三档，都真实，只是粒度不同）：
 >
@@ -23,6 +23,8 @@
 > 第三档最小的原因：PG 在父表是分区表时，会把子表上的外键**展开**成指向每个分区的一份副本。例如 `message_part` 只声明了 1 个 `fk_message_part_message`，但库里多了 16 个 `message_part_message_id_tenant_id_fkey*`（`conparentid = 17492`、`conislocal = false`），分别指向 `message_p0`…`p15`。全库这样的内部副本共 48 个。**写 DDL 时只需声明逻辑外键，副本由 PG 自动维护，不要手写。**
 >
 > **v1.1 增量（V7）**：`app_user` 增列 `email_verified`（+1 列 / +1 索引）；新增表 `mail_send_log`（+1 表 / +12 列 / +4 约束 / +2 索引）。表数 63→64、字段 854→867、约束 306→310、索引 135→138。V7 的动机与取舍见 [DECISION_LOG](../DECISION_LOG.md) D-056。
+>
+> **v1.2 增量（V8）**：`user_session` 增列 `ip_address`（`inet`）与 `user_agent`（`varchar(512)`），并补索引 `ix_user_session_user_issued`。字段 867→869、索引 138→139，表数与约束数不变。动机：契约 `SessionDto.ipAddress` 一直返回 null，而「这条登录从哪儿来」是账号被盗后用户唯一能核对的线索。取不到地址时必须写 NULL 而不是 `'unknown'`——`inet` 列不接受该字符串，整条会话插入都会失败（详见 `ClientAddresses.UNKNOWN`）。
 
 ---
 
@@ -72,7 +74,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 3 | `user_profile` | user_profile | 用户与认证域 | 普通表 | 13 | 3 | 1 | 用户资料，1:1 于 app_user；资料是 Agent 认知用户的来源之一 |
 | 4 | `user_setting` | user_setting | 用户与认证域 | 普通表 | 17 | 7 | 1 | 用户设置，1:1 于 app_user |
 | 5 | `user_device` | user_device | 用户与认证域 | 普通表 | 14 | 4 | 2 | 用户设备。多端设计，V1 只启用 ANDROID/IOS |
-| 6 | `user_session` | user_session | 用户与认证域 | 普通表 | 14 | 6 | 4 | 登录会话。管理员会话也落此表（audience=ADMIN，tenant_id 为 NULL） |
+| 6 | `user_session` | user_session | 用户与认证域 | 普通表 | 16 | 6 | 5 | 登录会话。管理员会话也落此表（audience=ADMIN，tenant_id 为 NULL）；`ip_address`/`user_agent` 为 V8 新增 |
 | 7 | `role` | role | 用户与认证域 | 普通表 | 8 | 1 | 1 | 管理员角色（平台级）。第一阶段固定 6 个内置角色，端用户不使用 RBAC |
 | 8 | `permission` | permission | 用户与认证域 | 普通表 | 9 | 2 | 2 | 权限点（平台级）。后台按钮级 v-permission 的数据源 |
 | 9 | `role_permission` | role_permission | 用户与认证域 | 普通表 | 6 | 3 | 1 | 角色-权限关联；由 PermissionEvaluator 读取 |
@@ -132,7 +134,7 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | 63 | `audit_log` | audit_log | 系统与运维域 | 分区表 | 17 | 4 | 6 | 审计日志，只追加（PRD §7 第 4 条）。按 created_at 月分区。账号注销后脱敏保留 3 年（D-041） |
 | 64 | `mail_send_log` | mail_send_log | 系统与运维域 | 普通表 | 12 | 4 | 2 | 出站邮件记录（V7 新增，D-056）。不含验证码/重置链接明文；provider=LOG 时 send_status 只能是 SKIPPED |
 
-**合计：64 张表（其中分区表 4 张）、867 个字段、310 个约束、138 个非约束索引。**
+**合计：64 张表（其中分区表 4 张）、869 个字段、310 个约束、139 个非约束索引。**
 
 > 上表「约束」列按"设计语义"计：分区子表继承的约束副本不计入，同一子表指向同一父表的多份外键（如 `message_part` 对 16 个 `message_p*` 分区各有一份 `message_part_message_id_tenant_id_fkey*`）也只算一条。若按 `pg_constraint` 原始对象数，则是 605。
 
@@ -267,6 +269,8 @@ PRD §7 与全部产品文档以 **逻辑名 `user`** 表述用户表；由于 `
 | `created_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` |  |
 | `deleted_at` | `timestamp with time zone` | 是 | — |  |
+| `ip_address` | `inet` | 是 | — | 签发该会话时的客户端 IP（V8）。注销脱敏时清空（D-041） |
+| `user_agent` | `character varying(512)` | 是 | — | 签发该会话时的 User-Agent（V8）。会话列表用它区分同名设备 |
 
 #### `role`
 

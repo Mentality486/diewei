@@ -667,6 +667,50 @@
 
 ---
 
+## D-064 限流阈值从契约源数据生成 Java 策略表，Lua 令牌桶 + 本地降级
+- 日期：2026-12-04
+- 阶段：阶段 6（第二批）
+- 类型：安全 / 架构
+- 决策：
+  1. `tools/api/api_endpoints.py` 新增结构化 `RATE_LIMITS`（19 条，`kind/limit/window/scope/note`），并用 `render_rate_limit()` 从结构化数据渲染出原有的展示串。模块 import 时断言两者逐字一致，漂移即报错。
+  2. 新增 `tools/codegen/gen_rate_policies.py`，从 `RATE_LIMITS` + `ENDPOINTS` 生成 `diewei-security/.../ratelimit/RateLimitPolicies.java`（策略表 + 155 条路由映射），带 `--check` 门禁，与 `ErrorCode.java` 同一套机制（D-049 的延伸）。
+  3. `RateLimiter` 用 Redis Lua 脚本实现令牌桶；Redis 不可用时降级为进程内本地桶（`RateLimitProperties.localFallback` 默认 true），降级窗口 10 秒内不再尝试 Redis。
+  4. `RateLimitFilter` 位于 `AdminOrUserTokenFilter` 之后、`AuthorizationFilter` 之前。
+- 理由：
+  - **阈值不手写**：19 条策略分布在 155 个端点上，手抄进 Java 必然与契约漂移；而限流数字错了是安全事故，不是显示问题。同一份源数据既生成文档表格又生成 Java 常量，第二次就抄不对的机会归零。
+  - **令牌桶而非固定窗口**：固定窗口在窗口切换处允许双倍突发（第 59 秒打满 10 次、第 61 秒再打满 10 次 = 瞬时 20 次），而契约写的是「10 次/分钟」。
+  - **判定必须在 Lua 里**：读-比较-扣-写四步在应用侧必有竞态——并发 20 个请求同时读到「还剩 1 个令牌」会全部放行。Lua 在 Redis 单线程内执行，天然互斥。
+  - **时间取 Redis `TIME`**：多实例时钟差 2 秒，限流结果会随请求落到哪台实例而变，同一用户时而被限时而不被限。
+  - **放授权之前、令牌解析之后**：早于令牌解析就只能按 IP 计数（NAT 后用户互相拖累）；晚于授权则被刷的登录/注册公开接口恰好逃过限流。
+  - **`X-Forwarded-For` 默认不信任**：该头客户端可随便写，默认信任等于让攻击者为每次请求伪造一个新 IP，所有 IP 维度策略永不触发。**这比没有限流更危险——它让人以为有防护。**
+  - **降级为本地桶而不是全放行**：Redis 抖动一分钟内全放行等于所有接口裸奔。本地桶虽无跨实例一致性（N 实例等于阈值放大 N 倍），仍能挡住单实例的暴力破解与脚本刷量。
+- 影响：
+  - `RateLimitFilter` 拒绝时返回 `1005 RATE_LIMITED` + `Retry-After` 响应头（契约 `ERROR_CODES.md:43` 要求）。
+  - `CONCURRENCY` 型策略（`chat.stream`）在过滤器中直接放行——并发控制需要「占用 + 释放」配对，过滤器既拿不到流结束时刻、也无法在连接被掐断时可靠归还，本批不处理，留到阶段 6 对话批次。
+  - `FilterErrorWriter` 由包私有改为 `public`，并新增带 `extraHeaders` 的重载：429 与 401 必须是同一响应形状，否则客户端要为两种错误写两套解析。
+  - 冒烟脚本开测前清理 `diewei:rl:*` 键：`auth.register` 是 10 次/小时/IP，连跑两轮否则必然被自己的限流挡住。
+- 状态：生效
+
+---
+
+## D-065 会话来源（IP / User-Agent）记在 `user_session` 而非 `user_device`
+- 日期：2026-12-04
+- 阶段：阶段 6（第二批）
+- 类型：安全 / 数据模型
+- 决策：V8 给 `user_session` 增列 `ip_address inet`、`user_agent varchar(512)`，登录与刷新时写入；`user_device` 不加这两列。
+- 理由：
+  - **归属问题**：一台设备上可以有多条会话（多次登录、同一台机器上的不同浏览器）。写在设备上会被最后一次覆盖，而「这条会话当初从哪儿来」恰恰是账号被盗后用户唯一能核对的线索。
+  - **契约本来就要**：`api_schemas.py:319` 的 `SessionDto.ipAddress` 一直存在，第 1 批只能返回 null，属实现缺口而非设计选择。
+  - **UA 能救会话列表**：只有设备名时，用户看到两条同名「Chrome」无从判断哪条是别人开的。
+- 影响：
+  - 取不到地址时**必须写 NULL 而不是 `'unknown'`**：`ip_address` 是 `inet`，字符串 `'unknown'` 会让 PG 报 `invalid input syntax for type inet`，整条会话插入失败——为了记一条来源把登录搞挂了。
+  - `String` 绑定 `inet` 列必须挂 `InetStringTypeHandler`（`Types.OTHER`），与 `jsonb` 用 `JsonbStringTypeHandler` 是同一类问题的两个受害者。`AuditLog.ipAddress` 原注释「写字符串即可由 PG 隐式转换」是错的，已改。
+  - 存量会话（V8 之前签发）两列为 NULL 且无法补（MG-L08）。
+  - 来源解析逻辑抽到 `ClientAddresses`，限流与会话记录共用一份：两边各写一份的后果不是重复代码，而是**对同一请求算出不同的 IP**，用户被限流时客服查到的是另一个地址。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

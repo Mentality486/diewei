@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-03（阶段 6 第 1 批：认证纵向切片 20 个端点，冒烟 36 条断言全绿）
-**当前阶段**：阶段 6（模块开发）第 1 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 2 批（限流 + 会话安全加固；随后按批推进）
+**最后更新**：2026-12-04（阶段 6 第 2 批：19 条限流策略全部生效 + 会话来源落库，冒烟 48 条断言全绿）
+**当前阶段**：阶段 6（模块开发）第 2 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 3 批（Agent 与人格；开工前需定夺「真实模型调用」的降级方案）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（1/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（2/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -348,6 +348,56 @@
 
 ---
 
+## 五之二、阶段 6 完成明细（第 2 批：限流 + 会话安全加固）
+
+### 5b.1 产出文件
+
+| 分类 | 文件 | 说明 |
+| --- | --- | --- |
+| 生成器 | `tools/codegen/gen_rate_policies.py` | 从 `RATE_LIMITS` + `ENDPOINTS` 生成 `RateLimitPolicies.java`（19 策略 / 155 路由），带 `--check` |
+| security | `ratelimit/{RateLimitPolicies,RateLimitProperties,RateLimiter,RateLimitFilter}.java`、`filter/ClientInfoFilter.java` | Lua 令牌桶 + 降级 + 过滤器 + 客户端信息采集 |
+| common | `api/{ClientInfoHolder,ClientAddresses}.java` | ThreadLocal 载体；IP 解析与 UA 截断的唯一实现 |
+| domain | `system/typehandler/InetStringTypeHandler.java` | `inet` 列以 `Types.OTHER` 绑定 |
+| 迁移 | `database/migrations/V8__session_audit_columns.sql`（30 行） | `user_session` 增 `ip_address`/`user_agent` + 覆盖索引 |
+| 脚本 | `database/scripts/gate_stage6_batch2.sh` | 五组门禁一键复现 |
+| 测试 | `RateLimitPoliciesTest`(7) / `RateLimitFilterTest`(12) / `ClientAddressesTest`(9) | 28 个新用例 |
+
+代码规模：main 111→**121 文件 / 8184→9527 行**；test 4→**7 文件 / 487→943 行**；用例 31→**59**（含 ArchUnit 8）。
+
+### 5b.2 关键决策（D-064~D-065）
+
+| 编号 | 决策 | 一句话理由 |
+| --- | --- | --- |
+| D-064 | 限流阈值从契约源数据生成 Java 策略表；Lua 令牌桶 + 本地降级 | 19 条策略分布在 155 个端点上，手抄必漂移；而限流数字错了是安全事故不是显示问题 |
+| D-065 | 会话来源记在 `user_session` 而非 `user_device` | 一台设备可有多条会话，写在设备上会被最后一次覆盖；而「这条登录从哪来」是账号被盗后唯一能核对的线索 |
+
+### 5b.3 验证结果（五组门禁全绿，`database/scripts/gate_stage6_batch2.sh` 一键复现）
+
+| # | 门禁 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test` | 59 用例全绿（新增 7 + 12 + 9） |
+| 2 | `mvn -o -B clean package` | jar **64613287 字节（61.6 MB）** |
+| 3 | 三个 `--check` | 112 码 / **19 条策略** / 155 接口 111 错误码 217 schema 全一致 |
+| 4 | `pnpm build` | `✓ built in 4.60s` |
+| 5 | `flutter analyze` + `flutter test` | `No issues found!` + `+2: All tests passed!` |
+
+**冒烟 48/48**（`smoke_auth.sh`，新增 12 条）：第 1 批 36 条全部保持通过，另加「限流第 1~5 次放行、第 6 次 429 + 1005 + `Retry-After: 720s`」「本次审计行 `request_id` 全部非空」「本次会话行 `ip_address` 全部非空」「IP 是合法地址而非 `unknown` 占位」「记录了 User-Agent（`curl/8.5.0`）」。会话列表实测返回 `ipAddress: "127.0.0.1"`。
+
+### 5b.4 本批暴露并修掉的 4 个真实缺陷
+
+1. **`audit_log.request_id` 全为 NULL**（39/39）：`AuthService.audit` 没设该字段。修法：在 `AuthTx.logAudit`/`logMail` 统一补，不让每个调用方各写一遍。
+2. **`inet` 列不能按 VARCHAR 绑定（最重要）**：`column "ip_address" is of type inet but expression is of type character varying`，登录直接 500。而且 `AuditLog` 原注释「INET 类型，写字符串即可由 PG 隐式转换」**本身就是错的**——只是从没写过非 null 值才没暴露。修法：`InetStringTypeHandler`（`Types.OTHER`）。
+3. **迁移没跑，因为 jar 是旧的**：jar 打于 09:51，V8 建于 09:58。教训：改完迁移必须重新打包再冒烟。
+4. **限流计数跨运行累积**：`auth.register` 10 次/小时/IP，连跑两轮第 2 轮必失败。修法：开测前清 `diewei:rl:*`（不 FLUSHDB）。
+
+另修生成器尾随逗号缺陷（`List.of(...)` 不接受 `),`）与 `actuator/health` 的瞬时 503（改为轮询 15 秒）。
+
+### 5b.5 当前缺口
+
+`chat.stream` 的 3 并发与实例信号量 150 未实现（需「占用+释放」生命周期，留对话批次）；限流主体在令牌解析失败时回落 IP（NAT 后共桶）；本地降级桶无跨实例一致性；存量会话 IP/UA 为 NULL 且无法补（MG-L08）；`mail_send_log` 只写不读；`isDeliverable()` 未做启动强校验。
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -379,13 +429,13 @@
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）已完成。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）与第 2 批（限流 + 会话安全加固）已完成。
 
 | # | 批次 | 内容 | 依据 |
 | --- | --- | --- | --- |
 | 1 | ✅ 第 1 批 | 认证纵向切片：注册/验证/登录/刷新/登出/找回/重置/改密/会话 + `/me` + 设备，20 个端点 | `API_SPEC.md:127-471` |
-| 2 | **第 2 批** | **限流过滤器**（19 项策略落地）+ 会话安全加固 + `mail_send_log` 查询 | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
-| 3 | 第 3 批 | Agent 域：CRUD + 人格 + 默认 Agent（`agent` 表已有） | `API_SPEC.md` agent 段 |
+| 2 | ✅ 第 2 批 | 限流（19 条策略全部生效）+ 会话来源（IP/UA）+ 删除契约外的 `GET /me/profile` | `api_endpoints.py:24-44`、`RISK_REGISTER` §二 第 1 条 |
+| 3 | **第 3 批** | **Agent 域：CRUD + 人格版本与回滚 + 默认 Agent**（开工前需定夺 `POST /personas/generate` 的真实模型依赖） | `API_SPEC.md` agent 段 |
 | 4 | 第 4 批 | 会话与消息 + 流式（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04 |
 | 5 | 第 5 批 | 记忆与知识库 + 向量检索 | `API_SPEC.md` memory/knowledge 段 |
 | 6 | 第 6 批 | 模型网关 + Provider 适配器（OpenAI/Anthropic/Gemini 协议） | `MODULE_DESIGN.md` §7 |
@@ -404,8 +454,9 @@
 4. 租户过滤一律走 `TenantContext`，不许从参数取（AR-02 会拦，但要人先想对）
 5. 写接口必须有 `Idempotency-Key` 处理（契约里 4 个必填 + 80 个逐条声明）
 6. 该批涉及的存储层改动必须附「真跑一次」的证据（Flyway 迁移 + 一条真实 SQL 结果）
-7. **新增 ORM 实体必须真打一次库**：`Boolean` 字段的手写 getter 会与 Lombok 冲突；JSONB 列必须挂 `JsonbStringTypeHandler`（§五 5.4 三条教训）
+7. **新增 ORM 实体必须真打一次库**：`Boolean` 字段的手写 getter 会与 Lombok 冲突；JSONB 列必须挂 `JsonbStringTypeHandler`，`inet` 列必须挂 `InetStringTypeHandler`（§五 5.4、§五之二 5b.4 的教训）
 8. **批量接口必须跑 `smoke_*.sh` 脚本**，断言数量不少于端点数的 1.5 倍
+9. **改完迁移必须重新 `mvn package` 再冒烟**——否则测的是上一版的 schema（§五之二 5b.4 第 3 条）
 
 ---
 

@@ -3,8 +3,8 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | DW-DB-IDX-001 |
-| 版本 | v1.1（阶段 6 第一批随 V7 重导） |
-| 状态 | 阶段 3 交付物 · 待用户审核（v1.1 增量同步 V7） |
+| 版本 | v1.2（阶段 6 第二批随 V8 重导） |
+| 状态 | 阶段 3 交付物 · 待用户审核（v1.2 增量同步 V8） |
 | 数据来源 | 由空库迁移后从 `pg_catalog` 导出（`pg_constraint` / `pg_indexes`），**非手写**；脚本 `database/scripts/dump_meta.sql` |
 | 上游 | [DATA_DICTIONARY.md](DATA_DICTIONARY.md)、[PRD.md](../01-product/PRD.md) §7、[NON_FUNCTIONAL_DESIGN.md](../02-architecture/NON_FUNCTIONAL_DESIGN.md) §2.3 |
 
@@ -19,9 +19,9 @@
 | CHECK 约束 | 112 |
 | **约束合计（逻辑口径）** | **278** |
 | 唯一索引（`CREATE UNIQUE INDEX`，非约束形式） | 54 |
-| 普通索引（非唯一、非 HNSW） | 82 |
+| 普通索引（非唯一、非 HNSW） | 83 |
 | HNSW 向量索引 | 2 |
-| **非约束索引合计** | **138** |
+| **非约束索引合计** | **139** |
 
 > 注 1：`PRIMARY KEY` 与 `CREATE UNIQUE INDEX` 在 PostgreSQL 中是两种不同对象。本项目把「业务唯一性」统一用**部分唯一索引**表达（带 `WHERE deleted_at IS NULL`），因此唯一性规则里有 54 条以索引形式存在、64 条以约束形式存在（后者全部是主键）。
 >
@@ -30,6 +30,8 @@
 > 注 3：约束 278 = FK 102 + PK 64 + CHECK 112。若按 `pg_constraint` 原始对象数（含分区子表继承、含 FK 展开副本）则是 605。
 >
 > 注 4（v1.1）：V7 新增 1 列 / 1 表 / 4 约束 / 3 索引。非约束索引 135→138 来自 `ix_app_user_unverified` 与 `ix_mail_send_log_{email,status}`；约束 306→310 来自 `mail_send_log` 的 PK + 3 条 CHECK（逻辑口径 274→278）。D-056。
+>
+> 注 5（v1.2）：V8 给 `user_session` 增两列（`ip_address inet`、`user_agent varchar(512)`）与一个索引 `ix_user_session_user_issued`。非约束索引 138→139，约束数不变。前者不带索引是刻意的：IP 只用于展示会话来源，没有按 IP 检索的需求，给它建索引等于为每条会话写多一次 btree。
 
 ---
 
@@ -163,6 +165,7 @@
 | `ix_user_session_expires` | CREATE INDEX ix_user_session_expires ON public.user_session USING btree (expires_at) WHERE (revoked_at IS NULL) |
 | `ix_user_session_family` | CREATE INDEX ix_user_session_family ON public.user_session USING btree (token_family_id) |
 | `ix_user_session_user` | CREATE INDEX ix_user_session_user ON public.user_session USING btree (tenant_id, user_id, revoked_at) |
+| `ix_user_session_user_issued` | CREATE INDEX ix_user_session_user_issued ON public.user_session USING btree (tenant_id, user_id, issued_at DESC) WHERE ((revoked_at IS NULL) AND (deleted_at IS NULL)) |
 | `ux_user_session_token` | CREATE UNIQUE INDEX ux_user_session_token ON public.user_session USING btree (refresh_token_hash) |
 
 #### `role`
