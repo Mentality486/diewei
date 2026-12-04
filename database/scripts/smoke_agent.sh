@@ -273,6 +273,136 @@ docker exec diewei-postgres psql -U diewei -d diewei -t -c \
 docker exec diewei-postgres psql -U diewei -d diewei -t -c \
   "SELECT 'settings_rows=' || count(*) FROM agent_setting WHERE agent_id = $AGENT_ID"
 
+echo "=== 29 头像 mediaId 必须指向本租户本用户的可用图片（遗留⑤） ==="
+# 用一个几乎不可能存在的 id：不校验的实现在这里返回 200，落库成功，
+# 而用户要到 App 取图时才发现 404——这正是被修掉的那个缺陷。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"avatarMediaId":999999999}')
+echo "$BODY"
+check "不存在的头像 1801" "1801" "$(echo "$BODY" | jget '["code"]')"
+# 显式传 null 表示清空，不需要媒体存在性校验，必须成功。
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d '{"avatarMediaId":null}')
+check "清空头像 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+# 造一张真实的图片资产，再设上去应当成功。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO media_asset (tenant_id, user_id, media_type, bucket, object_key, file_name, mime_type, file_size, source, status)
+   SELECT u.tenant_id, u.id, 'IMAGE', 'diewei-media', 'avatar/' || u.id || '.png', 'a.png', 'image/png', 1024, 'UPLOAD', 'READY'
+     FROM app_user u WHERE u.email_normalized = lower('$EMAIL')" >/dev/null 2>&1
+MEDIA_ID=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT m.id FROM media_asset m JOIN app_user u ON u.id = m.user_id AND u.tenant_id = m.tenant_id
+    WHERE u.email_normalized = lower('$EMAIL') ORDER BY m.id DESC LIMIT 1" 2>/dev/null | tr -d '[:space:]')
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$AGENT_ID" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d "{\"avatarMediaId\":$MEDIA_ID}")
+check "真实头像 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "头像回填 avatarUrl" "/api/v1/media/$MEDIA_ID" "$(echo "$BODY" | jget '["data"]["avatarUrl"]')"
+
+echo "=== 30 成长档案从源表实时聚合（遗留④⑥） ==="
+# 造 2 条已完成的助手消息、2 条生效记忆（其中一条被强化 7 次）。
+# 这三个计数在 V2 的 agent_growth_profile 里有列，但 V5 没有触发器、
+# 应用层也没有写入方——旧实现下这里永远返回 1207。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO conversation (tenant_id, user_id, agent_id, title, message_count, last_seq)
+   SELECT a.tenant_id, a.user_id, a.id, '成长冒烟', 2, 2 FROM agent a WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+CONV_ID=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT id FROM conversation WHERE agent_id = $AGENT_ID ORDER BY id DESC LIMIT 1" 2>/dev/null | tr -d '[:space:]')
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO message (tenant_id, conversation_id, agent_id, seq, role, status, content)
+   SELECT a.tenant_id, $CONV_ID, a.id, s.seq, 'ASSISTANT', 'COMPLETED', '好的'
+     FROM agent a, (VALUES (1::bigint),(2::bigint)) AS s(seq) WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+# 再插一条 FAILED 的助手消息：它不该被算进交互轮次。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO message (tenant_id, conversation_id, agent_id, seq, role, status, content)
+   SELECT a.tenant_id, $CONV_ID, a.id, 3, 'ASSISTANT', 'FAILED', NULL FROM agent a WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO agent_memory (tenant_id, agent_id, memory_type, memory_key, memory_content, reinforce_count, fact_status)
+   SELECT a.tenant_id, a.id, 'PREFERENCE', '作息', '习惯晚睡', 7, 'ACTIVE' FROM agent a WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO agent_memory (tenant_id, agent_id, memory_type, memory_key, memory_content, reinforce_count, fact_status)
+   SELECT a.tenant_id, a.id, 'IMPORTANT_FACT', '职业', '后端工程师', 3, 'ACTIVE' FROM agent a WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+# 一条已过期的记忆：不该被算进 memoryCount，也不该出现在话题里。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "INSERT INTO agent_memory (tenant_id, agent_id, memory_type, memory_key, memory_content, reinforce_count, fact_status)
+   SELECT a.tenant_id, a.id, 'GOAL', '旧目标', '学吉他', 99, 'EXPIRED' FROM agent a WHERE a.id = $AGENT_ID" >/dev/null 2>&1
+BODY=$(curl -s "$BASE/api/v1/agents/$AGENT_ID/growth" -H "$AUTH")
+echo "$BODY"
+check "成长档案 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
+check "interactionCount=2（FAILED 不计）" "2" "$(echo "$BODY" | jget '["data"]["interactionCount"]')"
+check "memoryCount=2（EXPIRED 不计）" "2" "$(echo "$BODY" | jget '["data"]["memoryCount"]')"
+check "knowledgeDocCount=0" "0" "$(echo "$BODY" | jget '["data"]["knowledgeDocCount"]')"
+check "话题首位=作息（权重最高）" "作息" "$(echo "$BODY" | jget '["data"]["familiarTopics"][0]')"
+check "话题共 2 个" "2" "$(echo "$BODY" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["data"]["familiarTopics"]))' 2>/dev/null)"
+# 成长档案不该出现游戏化字段（C6 品牌红线）。
+check "无等级字段" "" "$(echo "$BODY" | jget '["data"].get("level","")')"
+
+echo "=== 31 并发创建不突破 agent_limit（遗留②） ==="
+# 这是唯一能真正验证 advisory lock 的用例：单线程串行永远测不出窗口。
+# 把 FREE 的上限临时抬到 3，并发打 8 个创建请求，断言恰好成功 3 个。
+# 旧实现下 countActive 与 insert 之间是敞口，结果会是 3~8 之间的随机值。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 3 WHERE code = 'FREE'" >/dev/null 2>&1
+# 建一个干净的并发测试账号，避免与本用例前面的 Agent 混在一起。
+CEMAIL="conc$(date +%s)@example.com"
+curl -s -X POST "$BASE/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$CEMAIL\",\"password\":\"$PW\",\"displayName\":\"并发冒烟\",\"platform\":\"WEB\"}" >/dev/null
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE app_user SET email_verified = TRUE WHERE email_normalized = lower('$CEMAIL')" >/dev/null 2>&1
+CBODY=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$CEMAIL\",\"password\":\"$PW\",\"deviceId\":\"concdevice0001\",\"platform\":\"WEB\"}")
+CACC=$(echo "$CBODY" | jget '["data"]["accessToken"]')
+CAUTH="Authorization: Bearer $CACC"
+# 8 个并发请求同时发出，各自写不同的 name（否则会先撞 name 唯一索引，
+# 测到的就不是名额竞态了）。
+# 每个 curl 都必须带 -m 超时：清空头像那条 500 曾把连接挂住，导致
+# 裸 `wait` 永远不返回、整个冒烟卡死（实测过一次）。
+rm -f /tmp/_conc_*.out
+CONC_PIDS=""
+for i in $(seq 1 8); do
+  curl -s -m 20 -X POST "$BASE/api/v1/agents" -H "$CAUTH" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"并发$i\",\"identityText\":\"并发测试\"}" -o "/tmp/_conc_$i.out" &
+  CONC_PIDS="$CONC_PIDS $!"
+done
+for p in $CONC_PIDS; do wait "$p"; done
+CREATED=$(grep -l '"code":"0"' /tmp/_conc_*.out 2>/dev/null | wc -l | tr -d '[:space:]')
+LIMITED=$(grep -l '"code":"1201"' /tmp/_conc_*.out 2>/dev/null | wc -l | tr -d '[:space:]')
+check "并发 8 个恰好建成 3 个" "3" "$CREATED"
+check "其余 5 个被 1201 拦住" "5" "$LIMITED"
+DB_ACTIVE=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT count(*) FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
+    WHERE u.email_normalized = lower('$CEMAIL') AND a.status = 'ACTIVE' AND a.deleted_at IS NULL" 2>/dev/null | tr -d '[:space:]')
+check "库里 ACTIVE 恰好 3 个" "3" "$DB_ACTIVE"
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
+
+echo "=== 32 同名创建应 1205 而不是 500（遗留③） ==="
+# 上一步已建出 3 个（上限仍为 3 时的残留），先删掉两个腾出名额。
+for n in 2 3; do
+  DID=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+    "SELECT a.id FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
+      WHERE u.email_normalized = lower('$CEMAIL') AND a.name = '并发$n'" 2>/dev/null | tr -d '[:space:]')
+  curl -s -X DELETE "$BASE/api/v1/agents/$DID" -H "$CAUTH" >/dev/null
+done
+# 此时 1 个 ACTIVE、上限 1；把上限临时抬到 3 才能触发「同名但未超限」的路径。
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 3 WHERE code = 'FREE'" >/dev/null 2>&1
+BODY=$(curl -s -X POST "$BASE/api/v1/agents" -H "$CAUTH" -H 'Content-Type: application/json' \
+  -d '{"name":"并发1","identityText":"重名测试"}')
+echo "$BODY"
+check "同名创建 1205" "1205" "$(echo "$BODY" | jget '["code"]')"
+check "同名创建不是 500" "" "$(echo "$BODY" | jget '["code"]' | grep -E '^(500|1099)$')"
+# 改名撞同名同样要 1205。
+CID2=$(docker exec diewei-postgres psql -U diewei -d diewei -t -A -c \
+  "SELECT a.id FROM agent a JOIN app_user u ON u.id = a.user_id AND u.tenant_id = a.tenant_id
+    WHERE u.email_normalized = lower('$CEMAIL') AND a.name = '并发2'" 2>/dev/null | tr -d '[:space:]')
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE agent SET deleted_at = NULL, status = 'ACTIVE' WHERE id = $CID2" >/dev/null 2>&1
+BODY=$(curl -s -X PATCH "$BASE/api/v1/agents/$CID2" -H "$CAUTH" -H 'Content-Type: application/json' \
+  -d '{"name":"并发1"}')
+check "改名撞同名 1205" "1205" "$(echo "$BODY" | jget '["code"]')"
+docker exec diewei-postgres psql -U diewei -d diewei -q -c \
+  "UPDATE subscription_plan SET agent_limit = 1 WHERE code = 'FREE'" >/dev/null 2>&1
+
+echo
 echo
 echo "==== 结果 PASS=$pass FAIL=$fail ===="
 exit $fail

@@ -9,15 +9,18 @@ import com.diewei.domain.agent.entity.AgentModelConfig;
 import com.diewei.domain.agent.entity.AgentPersona;
 import com.diewei.domain.agent.entity.AgentSetting;
 import com.diewei.domain.agent.mapper.AgentGrowthProfileMapper;
+import com.diewei.domain.agent.mapper.AgentGrowthProbeMapper;
 import com.diewei.domain.agent.mapper.AgentMapper;
 import com.diewei.domain.agent.mapper.AgentModelConfigMapper;
 import com.diewei.domain.agent.mapper.AgentPersonaMapper;
 import com.diewei.domain.billing.entity.SubscriptionPlan;
+import com.diewei.domain.media.mapper.MediaAssetProbeMapper;
 import com.diewei.domain.model.entity.ModelDefinition;
 import com.diewei.domain.model.mapper.ModelDefinitionMapper;
 import com.diewei.application.common.PlanResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -42,15 +45,21 @@ public class AgentService {
     /** 契约 {@code AgentDto.name} 上限 32（api_schemas.py:421）。 */
     private static final int NAME_MAX = 32;
 
-    /** 契约 {@code AgentDto.shortIntro} 上限 200（api_schemas.py:421）。 */
+    /** 契约 {@code AgentDto.shortIntro} 上限 200（api_schemas.py:421），库列给到 255，取小者。 */
     private static final int SHORT_INTRO_MAX = 200;
 
-    /** 契约标出的短简介上限来自 API_SPEC，库列给到 255，取小者。 */
+    /** 契约 {@code GrowthDto.familiarTopics} 最多 10 条（api_schemas.py:504）。 */
+    private static final int TOPIC_MAX = 10;
+
     private final AgentMapper agentMapper;
 
     private final AgentPersonaMapper personaMapper;
 
     private final AgentGrowthProfileMapper growthMapper;
+
+    private final AgentGrowthProbeMapper growthProbeMapper;
+
+    private final MediaAssetProbeMapper mediaAssetProbeMapper;
 
     private final AgentModelConfigMapper modelConfigMapper;
 
@@ -76,9 +85,14 @@ public class AgentService {
     /**
      * 创建 Agent。
      *
-     * <p>顺序：校验名称 → 校验人格非空 → 校验套餐名额 → 解析默认模型 → 写事务。
-     * 名额判定放在最前面（在解析模型之前），因为「已满」是最常见的拒绝原因，
+     * <p>顺序：校验名称 → 校验人格非空 → 名额快速失败 → 解析默认模型 → 写事务。
+     * 名额判定放在解析模型之前，因为「已满」是最常见的拒绝原因，
      * 让它在最便宜的判断上短路，省掉一次模型查询。
+     *
+     * <p><b>名额判定为什么要在事务里再做一次</b>：这里的
+     * {@link #enforceAgentLimit} 读的是「已提交」的计数，与后面的
+     * {@code insert} 之间存在窗口，并发下两个请求都能通过。真正的闸门是
+     * {@code AgentTx.createAgent} 里持有 advisory lock 之后的判定。
      */
     public AgentView create(Long tenantId, Long userId, AgentCreateCommand cmd) {
         String name = requireName(cmd.name());
@@ -88,7 +102,14 @@ public class AgentService {
             throw new BizException(ErrorCode.PERSONA_EMPTY, "身份设定与开场白至少填写一项");
         }
 
-        enforceAgentLimit(tenantId, userId);
+        int limit = agentLimitOf(tenantId, userId);
+        enforceAgentLimit(tenantId, userId, limit);
+
+        // 创建时同样要验头像：契约 AgentCreateRequest 有 avatarMediaId，
+        // 不验就会建出一个「头像永远 404」的 Agent。
+        if (cmd.avatarMediaId() != null) {
+            requireUsableImage(tenantId, userId, cmd.avatarMediaId());
+        }
 
         ModelDefinition defaultModel = modelDefinitionMapper.findDefaultChat();
         if (defaultModel == null) {
@@ -96,18 +117,16 @@ public class AgentService {
                     "平台暂未配置可用的对话模型，请联系客服");
         }
 
-        Instant now = clock.instant();
         Agent agent = new Agent();
         agent.setTenantId(tenantId);
         agent.setUserId(userId);
         agent.setName(name);
         agent.setAvatarMediaId(cmd.avatarMediaId());
         agent.setStatus(Agent.STATUS_ACTIVE);
-        // 没有活跃 Agent 时，新建的这个就是默认——否则用户建完 Agent 打开 App
-        // 看不到任何「默认」标记。注意「归档」不算活跃：归档会腾出名额，
-        // 此时新建的应当接过默认标记，而 AgentTx 会先清掉旧默认再插入
-        // （归档的 Agent 仍占用 ux_agent_user_default 条件，不清会撞索引）。
-        agent.setIsDefault(agentMapper.countActive(tenantId, userId) == 0);
+        // 默认标记的最终归属由 AgentTx 在锁内按实时计数决定，
+        // 这里只给一个初值；并发下两个请求都可能算出 true，
+        // 只有在锁内判才不会再撞 ux_agent_user_default。
+        agent.setIsDefault(false);
         agent.setTotalMessages(0L);
 
         AgentPersona persona = new AgentPersona();
@@ -133,7 +152,16 @@ public class AgentService {
         setting.setKnowledgeEnabled(Boolean.TRUE);
         setting.setAutoTtsEnabled(Boolean.FALSE);
 
-        Long agentId = tx.createAgent(agent, persona, growth, setting, defaultModel.getId());
+        Long agentId;
+        try {
+            agentId = tx.createAgent(agent, persona, growth, setting, defaultModel.getId(), limit);
+        } catch (DuplicateKeyException ex) {
+            // 走到这里说明 advisory lock 没拦住——只可能是同租户同用户的
+            // 「两个不同 user_id 的请求共用了同一把锁之外的东西」，或者
+            // lockUserScope 的 SQL 被改坏了。仍按契约给 1205 而不是 500：
+            // 唯一索引 ux_agent_user_name 冲突在用户视角就是「同名已存在」。
+            throw duplicateName(ex);
+        }
         log.info("创建 Agent 成功 agentId={} userId={} tenantId={} model={}",
                 agentId, userId, tenantId, defaultModel.getCode());
 
@@ -159,13 +187,15 @@ public class AgentService {
     public AgentView update(Long tenantId, Long userId, Long agentId, AgentUpdateCommand cmd) {
         Agent agent = requireOwned(tenantId, userId, agentId);
 
-        Agent patch = new Agent();
-        patch.setId(agent.getId());
-        patch.setUpdatedAt(clock.instant());
+        String name = null;
+        String shortIntro = null;
+        boolean clearShortIntro = false;
+        Long avatarMediaId = null;
+        boolean clearAvatar = false;
         boolean changed = false;
 
         if (cmd.name() != null) {
-            patch.setName(requireName(cmd.name()));
+            name = requireName(cmd.name());
             changed = true;
         }
         if (cmd.shortIntro() != null) {
@@ -174,21 +204,36 @@ public class AgentService {
                 throw new BizException(ErrorCode.AGENT_NAME_INVALID,
                         "简介不能超过 " + SHORT_INTRO_MAX + " 个字符");
             }
-            patch.setShortIntro(intro);
+            shortIntro = intro;
+            // 空串/null 语义是「清空简介」：契约把 shortIntro 标成 nullable，
+            // 用普通 String 没有第三态，所以「传了空串」就按清空处理。
+            clearShortIntro = intro == null;
             changed = true;
         }
         PatchField<Long> avatar = cmd.avatarMediaId();
         if (avatar != null) {
             // PatchField 的三态：cleared() 表示显式传了 null → 清空；
             // 有值 → 更新；字段本身为 null → 不传，不动。
-            patch.setAvatarMediaId(avatar.isCleared() ? null : avatar.value());
+            if (avatar.isCleared()) {
+                clearAvatar = true;
+            } else {
+                avatarMediaId = avatar.value();
+                requireUsableImage(tenantId, userId, avatarMediaId);
+            }
             changed = true;
         }
 
         if (!changed) {
             return toView(agent);
         }
-        agentMapper.updateById(patch);
+        try {
+            agentMapper.updateProfile(agent.getId(), tenantId, userId,
+                    name, shortIntro, clearShortIntro, avatarMediaId, clearAvatar, clock.instant());
+        } catch (DuplicateKeyException ex) {
+            // 改名撞 ux_agent_user_name 与创建撞是同一件事：用户自己的
+            // 另一个 Agent 已经叫这个名字了。不翻译就是 500。
+            throw duplicateName(ex);
+        }
         return toView(requireOwned(tenantId, userId, agentId));
     }
 
@@ -213,14 +258,24 @@ public class AgentService {
      *
      * <p>恢复要重新占用名额，所以必须再判一次 {@code agent_limit}——这正是
      * 契约 :583 把 1201 列为 restore 的错误码的原因。已 ACTIVE 再恢复返回成功（幂等）。
+     *
+     * <p>判定同样要进锁内：恢复与创建争的是同一个名额，两个请求「一个恢复、
+     * 一个创建」并发时，只在事务外判定会让上限从 1 变成 2。
      */
     public AgentView restore(Long tenantId, Long userId, Long agentId) {
         Agent agent = requireOwned(tenantId, userId, agentId);
         if (agent.isActive()) {
             return toView(agent);
         }
-        enforceAgentLimit(tenantId, userId);
-        agentMapper.updateStatus(agentId, Agent.STATUS_ACTIVE, clock.instant());
+        int limit = agentLimitOf(tenantId, userId);
+        enforceAgentLimit(tenantId, userId, limit);
+        try {
+            tx.restoreAgent(tenantId, userId, agentId, limit, clock.instant());
+        } catch (DuplicateKeyException ex) {
+            // 恢复不会改 name，理论上撞不到 ux_agent_user_name；真撞到说明
+            // 数据被手工改出了重名，翻译成 1205 比 500 更有指向性。
+            throw duplicateName(ex);
+        }
         log.info("恢复 Agent agentId={} userId={}", agentId, userId);
         return toView(requireOwned(tenantId, userId, agentId));
     }
@@ -243,22 +298,59 @@ public class AgentService {
         log.info("删除 Agent agentId={} userId={}", agentId, userId);
     }
 
-    /** 成长档案。首次对话前返回 1207。 */
+    /**
+     * 成长档案。三项计数从源表实时聚合；全为 0 时返回 1207。
+     *
+     * <p><b>为什么不再读 {@code agent_growth_profile} 的计数列</b>：那几列没有
+     * 触发器维护、也没有任何写入方（第 3 批遗留④⑥），读它们的结果是
+     * 「聊了一百轮依然返回 1207」。改成从 {@code message} / {@code agent_memory} /
+     * {@code knowledge_document} 现算：慢一点，但永远与用户能看到的条数一致。
+     * 详见 {@link AgentGrowthProbeMapper} 的类注释。
+     *
+     * <p>{@code growthSummary} 与 {@code lastUpdatedAt} 仍取自档案行——摘要是
+     * 异步任务的产物，不是派生量，没法实时算；行不存在时给 null，不假装有。
+     *
+     * <p><b>1207 的判定口径变了</b>：原来是 {@code interaction_count > 0}，
+     * 现在是「三项里任意一项 > 0」。一个刚建好就上传了知识库文档的 Agent
+     * 也有可展示的成长（知识库那一段），不该被拦在门外。
+     */
     public GrowthView growth(Long tenantId, Long userId, Long agentId) {
         requireOwned(tenantId, userId, agentId);
-        AgentGrowthProfile growth = growthMapper.findByAgentId(agentId, tenantId);
-        if (growth == null || !growth.hasStarted()) {
+
+        long interactions = growthProbeMapper.countInteractions(tenantId, agentId);
+        long memories = growthProbeMapper.countMemories(tenantId, agentId);
+        long docs = growthProbeMapper.countKnowledgeDocs(tenantId, agentId);
+
+        if (interactions == 0 && memories == 0 && docs == 0) {
             throw new BizException(ErrorCode.GROWTH_NOT_AVAILABLE,
                     "完成首次对话后即可查看成长档案");
         }
+
+        List<String> topics = new ArrayList<>();
+        for (AgentGrowthProbeMapper.TopicWeight row : growthProbeMapper.topTopics(tenantId, agentId, TOPIC_MAX)) {
+            if (row.getTopic() != null && !row.getTopic().isBlank()) {
+                topics.add(row.getTopic());
+            }
+        }
+
+        // 档案行仍要读：摘要与「最后更新」只存在这里。
+        // 行不存在不是异常（理论上创建时就写，但历史数据可能缺），
+        // 缺了就给 null，绝不编一段摘要出来。
+        AgentGrowthProfile profile = growthMapper.findByAgentId(agentId, tenantId);
+        if (topics.isEmpty() && profile != null) {
+            // 实时聚合拿不到话题时，退回异步任务写好的 familiar_topics。
+            // 两者都空就返回空数组——契约允许，前端渲染空态。
+            topics = JsonArrays.decodeTopics(profile.getFamiliarTopics(), TOPIC_MAX);
+        }
+
         return new GrowthView(
                 agentId,
-                growth.getInteractionCount() == null ? 0L : growth.getInteractionCount(),
-                growth.getMemoryCount() == null ? 0 : growth.getMemoryCount(),
-                growth.getKnowledgeDocCount() == null ? 0 : growth.getKnowledgeDocCount(),
-                JsonArrays.decodeTopics(growth.getFamiliarTopics(), 10),
-                growth.getGrowthSummary(),
-                growth.getLastUpdatedAt());
+                interactions,
+                memories,
+                docs,
+                topics,
+                profile == null ? null : profile.getGrowthSummary(),
+                profile == null ? null : profile.getLastUpdatedAt());
     }
 
     // ------------------------------------------------------------------
@@ -280,21 +372,80 @@ public class AgentService {
     }
 
     /**
-     * 校验 {@code agent_limit}。
+     * 解析该用户套餐的 ACTIVE Agent 上限。
+     *
+     * <p>查不到套餐时保守取 1：这条路径意味着数据异常（每个用户理论上都有 FREE），
+     * 此时放行会破坏计费边界，拦住最多是「建不出第二个」，远好过「白送额度」。
+     */
+    private int agentLimitOf(Long tenantId, Long userId) {
+        SubscriptionPlan plan = planResolver.planOf(tenantId, userId);
+        return plan == null ? 1 : plan.agentLimitOrOne();
+    }
+
+    /**
+     * 名额快速失败（事务外的预检）。
+     *
+     * <p><b>这不是闸门</b>：它读的是已提交的计数，与后续 insert 之间有窗口，
+     * 并发下两个请求都能通过。真正防并发的是 {@code AgentTx.createAgent}
+     * 里持有 advisory lock 之后的判定。保留它只为省掉「已满」时那次模型查询。
      *
      * <p>1201 的响应体要带 {@code current} 与 {@code limit}（契约 ERROR_CODES
      * 「data 附 current/limit」），所以用 payload 而不是把数字拼进 message——
      * 客户端要拿它显示「已用 1/1」并决定是否引导升级。
      */
-    private void enforceAgentLimit(Long tenantId, Long userId) {
-        SubscriptionPlan plan = planResolver.planOf(tenantId, userId);
-        int limit = plan == null ? 1 : plan.agentLimitOrOne();
+    private void enforceAgentLimit(Long tenantId, Long userId, int limit) {
         long current = agentMapper.countActive(tenantId, userId);
         if (current >= limit) {
-            throw new BizException(ErrorCode.AGENT_QUOTA_EXCEEDED,
-                    "当前套餐最多可创建 " + limit + " 个 Agent",
-                    Map.of("current", current, "limit", limit));
+            throw quotaExceeded(current, limit);
         }
+    }
+
+    /** 1201 的唯一构造点，保证两条路径的 message 与 payload 完全一致。 */
+    private BizException quotaExceeded(long current, int limit) {
+        return new BizException(ErrorCode.AGENT_QUOTA_EXCEEDED,
+                "当前套餐最多可创建 " + limit + " 个 Agent",
+                Map.of("current", current, "limit", limit));
+    }
+
+    /**
+     * 校验头像媒体可用（遗留⑤）。
+     *
+     * <p>不校验的后果：接口返回 200，落库成功，而 App 取图时才 404——
+     * 用户看到的是一个永远加载不出来的头像，且没有任何提示告诉他为什么。
+     * {@code agent.avatar_media_id} 上没有外键（媒体表在 V4 才出现，
+     * 且媒体是软删的），数据库帮不上忙，只能在写入前问一次。
+     *
+     * <p>用 1801 而不是 1001：契约 1801 的语义是「媒体资源不存在（含越权访问）」，
+     * 与这里「不属于你 / 不存在 / 未就绪」完全对得上。用 1001 会让客户端
+     * 以为是自己参数格式错了，而实际上是那个 id 本身不能用。
+     *
+     * <p><b>越权与不存在同一个错</b>：区分开就等于给了攻击者一个
+     * 「这个 id 存在但不是你的」的探测信道（AGENTS.md §9 红线 2 要求跨租户一律 404）。
+     */
+    private void requireUsableImage(Long tenantId, Long userId, Long mediaId) {
+        if (!mediaAssetProbeMapper.existsUsableImage(tenantId, userId, mediaId)) {
+            throw new BizException(ErrorCode.MEDIA_NOT_FOUND,
+                    "头像图片不存在或尚未上传完成，请重新上传");
+        }
+    }
+
+    /**
+     * 把唯一索引冲突翻译成契约里的业务码。
+     *
+     * <p>{@code ux_agent_user_name} 的条件是
+     * {@code (tenant_id, user_id, name) WHERE deleted_at IS NULL}，
+     * 撞上它 = 同名 Agent 已存在。不翻译的话，Spring 的
+     * {@code DuplicateKeyException} 会一路冒到 {@code GlobalExceptionHandler}
+     * 的兜底分支变成 500 —— 用户看到「服务器错误」，而实际原因是他自己重名了，
+     * 完全无从下手。
+     *
+     * <p>用 1205 而不是新造一个「重名」码：契约的 1205 语义是
+     * {@code AGENT_NAME_INVALID}（「名称不合法」），重名属于「这个名字不能用」，
+     * 复用它可以避免为一个场景扩一套错误码表，也不需要客户端多写一个分支。
+     */
+    private BizException duplicateName(DuplicateKeyException ex) {
+        log.warn("Agent 名称唯一索引冲突：{}", ex.getMostSpecificCause().getMessage());
+        return new BizException(ErrorCode.AGENT_NAME_INVALID, "该名称已被你的其他 Agent 使用，请换一个");
     }
 
     /**

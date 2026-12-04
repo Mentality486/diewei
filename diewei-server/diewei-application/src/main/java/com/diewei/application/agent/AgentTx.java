@@ -1,5 +1,7 @@
 package com.diewei.application.agent;
 
+import com.diewei.common.api.BizException;
+import com.diewei.common.api.ErrorCode;
 import com.diewei.domain.agent.entity.Agent;
 import com.diewei.domain.agent.entity.AgentGrowthProfile;
 import com.diewei.domain.agent.entity.AgentModelConfig;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * Agent 域的事务边界。
@@ -62,15 +65,50 @@ public class AgentTx {
      * 列为建 Agent 的错误码，说明「模型不可用时不该建出半成品 Agent」。
      * 这里仍保留 null 分支作为防御：真到了这一步说明服务层的前置校验被绕过，
      * 记 warn 让 Agent 能建起来（比抛一个没人预期的异常好），但正常情况下永不触发。
+     *
+     * <p><b>名额判定为什么在这里再做一次</b>：服务层那次判定在事务之外，
+     * 只承担「快速失败」职责（省掉一次模型查询）；真正防并发的是本方法里
+     * 拿到 {@code lockUserScope} 之后的这次判定。两者用的是同一个 {@code limit}，
+     * 数据库里不会出现「服务层放过、事务层放不过」的口径差异。
+     *
+     * @param limit 该用户当前套餐的 ACTIVE Agent 上限（由调用方从
+     *              {@code PlanResolver} 解析后传入，本方法不重复解析，
+     *              避免事务内多读一张表）
      */
     @Transactional
     public Long createAgent(Agent agent,
                             AgentPersona persona,
                             AgentGrowthProfile growth,
                             AgentSetting setting,
-                            Long modelId) {
+                            Long modelId,
+                            int limit) {
         Long tenantId = agent.getTenantId();
         Long userId = agent.getUserId();
+
+        // 把「同租户同用户」的创建串行化，再判定名额。
+        //
+        // 契约 api_endpoints.py:322 声称 POST /agents 有「同一租户 ACTIVE Agent
+        // 唯一部分索引（双保险，防并发重复创建）」，但 V2 的 agent 表只建了
+        // ux_agent_user_name 与 ux_agent_user_default —— 那条索引从来不存在。
+        // 没有这把锁时，countActive 与 insert 之间是敞口：两个并发请求都读到
+        // current=0、都判定未超限、都插入成功，agent_limit=1 也能建出 2 个。
+        //
+        // 事务级 advisory lock 在 commit/rollback 时由 PG 自动释放，
+        // 不需要 try/finally —— 漏放一次就会把这个用户永久堵死在创建接口上。
+        agentMapper.lockUserScope(tenantId, userId);
+
+        long current = agentMapper.countActive(tenantId, userId);
+        if (current >= limit) {
+            throw new BizException(ErrorCode.AGENT_QUOTA_EXCEEDED,
+                    "当前套餐最多可创建 " + limit + " 个 Agent",
+                    Map.of("current", current, "limit", limit));
+        }
+
+        // 默认标记同样在锁内判定：服务层算出来的那个值在并发下可能两个都为 true，
+        // 后插入的那个会撞 ux_agent_user_default（该索引条件是
+        // `WHERE is_default AND deleted_at IS NULL`，clearDefault 只能清
+        // 「已提交」的行，清不掉另一个正在插的行）。
+        agent.setIsDefault(current == 0);
 
         // 新 Agent 要当默认时，先把旧的默认标记清掉。
         //
@@ -192,6 +230,33 @@ public class AgentTx {
     @Transactional
     public void softDeleteAgent(Long agentId, Instant now) {
         agentMapper.softDelete(agentId, now);
+    }
+
+    /**
+     * 恢复一个已归档的 Agent（{@code ARCHIVED → ACTIVE}）。
+     *
+     * <p>名额判定要放进锁里：恢复与创建争的是同一个名额，只在事务外判定时，
+     * 「一个请求恢复、另一个请求创建」并发会让上限从 1 变成 2。
+     * 锁的键与创建一致（{@code tenant + user}），否则两把不同的锁互相看不见，
+     * 等于没加锁。
+     *
+     * @param limit 该用户套餐的 ACTIVE Agent 上限
+     */
+    @Transactional
+    public void restoreAgent(Long tenantId,
+                             Long userId,
+                             Long agentId,
+                             int limit,
+                             Instant now) {
+        agentMapper.lockUserScope(tenantId, userId);
+
+        long current = agentMapper.countActive(tenantId, userId);
+        if (current >= limit) {
+            throw new BizException(ErrorCode.AGENT_QUOTA_EXCEEDED,
+                    "当前套餐最多可创建 " + limit + " 个 Agent",
+                    Map.of("current", current, "limit", limit));
+        }
+        agentMapper.updateStatus(agentId, Agent.STATUS_ACTIVE, now);
     }
 
     /** 设新默认：先清旧再设新，两步必须在同一事务里，否则中途失败会导致「没有默认」。 */
