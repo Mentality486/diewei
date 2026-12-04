@@ -60,6 +60,20 @@ public class WorkerRuntime {
     /** 心跳间隔。 */
     private static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(30);
 
+    /**
+     * 本地心跳文件。容器 healthcheck 读它。
+     *
+     * <p><b>为什么还要一个本地文件、不能只写 Redis</b>：运行时镜像里<b>没有 redis-cli</b>
+     * （只有 curl，实测 {@code command -v redis-cli} 为空），Docker 的 {@code HEALTHCHECK}
+     * 无法用 {@code redis-cli EXISTS} 判活。而 worker 不监听端口又不能用 HTTP 探活，
+     * 所以唯一不引入新依赖的办法是「进程自己盖章、外部看章的时间戳」。
+     *
+     * <p>这个文件只证明「心跳线程还在跑」，与 Redis 心跳是一对冗余信号：
+     * Redis 键给运维看（多个 worker 实例都能被读到），文件给容器编排看。
+     */
+    private static final java.nio.file.Path HEARTBEAT_FILE =
+            java.nio.file.Path.of("/tmp/diewei-worker.alive");
+
     private final WorkerProperties properties;
     private final StreamConsumer consumer;
     private final JobDispatcher dispatcher;
@@ -80,6 +94,9 @@ public class WorkerRuntime {
     @PostConstruct
     void start() {
         running.set(true);
+        // 先把心跳章盖上：compose 的 start_period 之内容器也应尽快变 healthy，
+        // 不能等第一个 30s 周期。
+        touchHeartbeatFile();
         log.info("worker 启动：consumer={} group={} 类型数={}",
                 properties.getConsumerName(), properties.getConsumerGroup(),
                 JobType.values().length);
@@ -123,6 +140,11 @@ public class WorkerRuntime {
         } catch (Exception e) {
             log.debug("清理心跳键失败", e);
         }
+        try {
+            java.nio.file.Files.deleteIfExists(HEARTBEAT_FILE);
+        } catch (Exception e) {
+            log.debug("清理心跳文件失败", e);
+        }
         log.info("worker 已停止");
     }
 
@@ -139,9 +161,26 @@ public class WorkerRuntime {
                 // 但必须 warn——持续失败意味着 healthcheck 会把容器判死。
                 log.warn("心跳写入失败", e);
             }
+            touchHeartbeatFile();
             if (!sleep(HEARTBEAT_INTERVAL)) {
                 return;
             }
+        }
+    }
+
+    /**
+     * 更新本地心跳文件的时间戳。
+     *
+     * <p>刻意用「覆盖写当前时间」而不是「touch」：容器里 touch 的 mtime 精度与
+     * 文件系统相关，而写入内容后 healthcheck 可以直接按字节读时间戳做算术，
+     * 不必依赖外部工具的 mmin 语义（busybox find 与 GNU find 对它并不一致）。
+     */
+    private void touchHeartbeatFile() {
+        try {
+            java.nio.file.Files.writeString(HEARTBEAT_FILE,
+                    Long.toString(System.currentTimeMillis()));
+        } catch (Exception e) {
+            log.warn("心跳文件写入失败：{}", HEARTBEAT_FILE, e);
         }
     }
 

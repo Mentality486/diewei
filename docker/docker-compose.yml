@@ -165,6 +165,21 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       # worker 不跑 Flyway：迁移只由 api 那一侧执行一次，两个实例并发迁移会撞 Flyway 锁
       DIEWEI_FLYWAY_ENABLED: "false"
+    # 覆盖 Dockerfile 里的 HTTP 探活——worker 是 web-application-type=none，
+    # 根本没有 8080，用镜像自带的 curl /actuator/health 会永久 unhealthy。
+    #
+    # 探的是「心跳文件的时间戳」而不是 redis-cli EXISTS：运行时镜像里没有
+    # redis-cli（只有 curl，实测 command -v redis-cli 为空），装它只为探活
+    # 不值得多一层依赖。心跳文件由 WorkerRuntime 每 30s 覆盖写一次，内容是
+    # 毫秒时间戳，所以这里直接用 shell 算术算年龄——比 find -mmin 可靠，
+    # 不受 busybox/GNU find 语义差异影响。
+    # 阈值 120s = 4 个心跳周期：容忍一次抖动，但「消费循环全死了」两分钟内必现。
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/diewei-worker.alive && last=$$(cat /tmp/diewei-worker.alive) && now=$$(date +%s000) && test $$((now - last)) -lt 120000"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
     depends_on:
       postgres:
         condition: service_healthy

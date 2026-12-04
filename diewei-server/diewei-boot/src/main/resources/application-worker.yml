@@ -19,6 +19,13 @@ spring:
     # 关键项：worker 是纯后台进程。不关掉 Servlet 容器的话，worker 也会
     # 去监听 8080，两个容器抢同一个端口，且它会以 api 的身份对外响应。
     web-application-type: none
+  data:
+    redis:
+      # 命令超时必须显著大于 block-ms，否则「正常的阻塞等待」会被判成超时。
+      # 实测踩过：默认 3000ms + block-ms 2000ms，Redis 稍有抖动（10 个循环同时
+      # 阻塞读）就整片报 RedisCommandTimeoutException，日志里全是假故障。
+      # 这里给 10s：足够覆盖 block-ms 的 2s 加一次重连的往返。
+      timeout: ${DIEWEI_REDIS_TIMEOUT:10s}
 
 mybatis-plus:
   global-config:
