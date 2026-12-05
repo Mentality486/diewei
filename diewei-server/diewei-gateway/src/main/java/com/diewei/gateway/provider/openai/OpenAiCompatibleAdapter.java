@@ -276,6 +276,14 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
         return b.build();
     }
 
+    /**
+     * 把归一化消息翻译成 OpenAI 兼容的 JSON 结构。
+     *
+     * <p>带图消息的 {@code content} 必须是数组结构（D-105）：
+     * {@code [{"type":"text","text":...},{"type":"image_url","image_url":{"url":...}}]}。
+     * 纯文本消息仍然发字符串——不必要地把所有请求都改成数组会让上游
+     * 的缓存命中率下降，也让抓包对比历史日志变困难。
+     */
     private List<Map<String, Object>> toUpstreamMessages(List<GatewayMessage> messages) {
         List<Map<String, Object>> out = new ArrayList<>(messages.size());
         for (GatewayMessage m : messages) {
@@ -285,10 +293,48 @@ public class OpenAiCompatibleAdapter implements ModelProviderAdapter {
                 case USER -> "user";
                 case ASSISTANT -> "assistant";
             });
-            item.put("content", m.content() == null ? "" : m.content());
+            if (m.hasImages()) {
+                item.put("content", multimodalContent(m));
+            } else {
+                item.put("content", m.content() == null ? "" : m.content());
+            }
             out.add(item);
         }
         return out;
+    }
+
+    /** 组装多模态 content 数组：文本块在前，图片块依次在后。 */
+    private static List<Map<String, Object>> multimodalContent(GatewayMessage m) {
+        List<Map<String, Object>> parts = new ArrayList<>();
+        String text = m.content();
+        if (text != null && !text.isBlank()) {
+            Map<String, Object> textPart = new LinkedHashMap<>();
+            textPart.put("type", "text");
+            textPart.put("text", text);
+            parts.add(textPart);
+        }
+        for (String url : m.imageUrls()) {
+            if (url == null || url.isBlank()) {
+                continue;
+            }
+            Map<String, Object> imageUrl = new LinkedHashMap<>();
+            imageUrl.put("url", url);
+            // detail=low 是有意的：图片分析只需要认清画面内容，
+            // high 会把图切成 512px 瓦片逐块计费，token 成本高 4~6 倍。
+            imageUrl.put("detail", "low");
+            Map<String, Object> imagePart = new LinkedHashMap<>();
+            imagePart.put("type", "image_url");
+            imagePart.put("image_url", imageUrl);
+            parts.add(imagePart);
+        }
+        // 上游对空 content 数组会 400，兜一个空文本块
+        if (parts.isEmpty()) {
+            Map<String, Object> textPart = new LinkedHashMap<>();
+            textPart.put("type", "text");
+            textPart.put("text", "");
+            parts.add(textPart);
+        }
+        return parts;
     }
 
     /** 温度裁剪到 [0, 2]：部分上游对越界值直接 400，而这里越界只可能来自脏配置。 */

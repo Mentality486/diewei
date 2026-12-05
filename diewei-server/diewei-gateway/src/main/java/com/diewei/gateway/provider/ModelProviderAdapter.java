@@ -96,10 +96,37 @@ public interface ModelProviderAdapter {
     /**
      * 单条消息。
      *
-     * @param role    角色
-     * @param content 正文
+     * <p><b>为什么带 {@code imageUrls} 而不是让调用方自己拼多模态 content</b>：
+     * OpenAI 兼容协议里带图消息的 {@code content} 是一个数组
+     * （{@code [{"type":"text",...},{"type":"image_url","image_url":{"url":...}}]}），
+     * 而 Anthropic / Gemini 的结构完全不同。把「消息里有一张图」这件事表达在
+     * 归一化模型上，由各适配器自己翻译，才是这一层存在的意义；否则每个调用方
+     * 都要写一份 OpenAI 的 JSON 结构，换协议就得全改。
+     *
+     * <p><b>图片走 URL 而不是 base64</b>：对象存储的预签名 URL 上游能直接拉，
+     * 而 base64 会让请求体膨胀 4/3 且把整个图片读进 Java 堆——10MB 图在
+     * 2GB 容器里并发几个请求就 OOM。预签名 GET 有效期 10 分钟，足够一次调用。
+     *
+     * @param role      角色
+     * @param content   正文（带图消息里是文本部分，可为空串）
+     * @param imageUrls 图片地址（预签名 URL 或公网地址），无图时为空列表
      */
-    record GatewayMessage(MessageRole role, String content) {
+    record GatewayMessage(MessageRole role, String content, List<String> imageUrls) {
+
+        /** 规范化：{@code imageUrls} 为 null 时置空列表。 */
+        public GatewayMessage {
+            imageUrls = imageUrls == null ? List.of() : List.copyOf(imageUrls);
+        }
+
+        /** 纯文本消息（绝大多数调用方用这个）。 */
+        public GatewayMessage(MessageRole role, String content) {
+            this(role, content, List.of());
+        }
+
+        /** 是否带图。 */
+        public boolean hasImages() {
+            return !imageUrls.isEmpty();
+        }
     }
 
     /**

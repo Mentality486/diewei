@@ -1,5 +1,6 @@
 package com.diewei.application.chat;
 
+import com.diewei.application.media.MediaRefCounter;
 import com.diewei.common.api.BizException;
 import com.diewei.common.api.ErrorCode;
 import com.diewei.domain.agent.entity.Agent;
@@ -7,6 +8,7 @@ import com.diewei.domain.agent.mapper.AgentMapper;
 import com.diewei.domain.conversation.entity.Conversation;
 import com.diewei.domain.conversation.mapper.ConversationMapper;
 import com.diewei.domain.conversation.mapper.MessageMapper;
+import com.diewei.domain.conversation.mapper.MessagePartMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,16 +32,22 @@ public class ConversationService {
 
     private final ConversationMapper conversationMapper;
     private final MessageMapper messageMapper;
+    private final MessagePartMapper messagePartMapper;
     private final AgentMapper agentMapper;
+    private final MediaRefCounter mediaRefCounter;
     private final Clock clock;
 
     public ConversationService(ConversationMapper conversationMapper,
                                MessageMapper messageMapper,
+                               MessagePartMapper messagePartMapper,
                                AgentMapper agentMapper,
+                               MediaRefCounter mediaRefCounter,
                                Clock clock) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
+        this.messagePartMapper = messagePartMapper;
         this.agentMapper = agentMapper;
+        this.mediaRefCounter = mediaRefCounter;
         this.clock = clock;
     }
 
@@ -189,6 +197,13 @@ public class ConversationService {
         Instant now = clock.instant();
         boolean hard = "hard".equalsIgnoreCase(mode);
         if (hard) {
+            // 物理删除前先把图片分段的引用计数放掉：抹掉分段之后，
+            // 就再也没有任何记录能证明「这张图曾经属于哪条消息」，
+            // 那些媒体会永远显示「被引用」而用户删不掉（1809 挡着，
+            // 而他确实已经把唯一的引用删了）。
+            List<Long> mediaIds = messagePartMapper.listMediaIdsByConversation(tenantId, c.getId());
+            mediaRefCounter.release(tenantId, mediaIds);
+            messagePartMapper.hardDeleteByConversation(tenantId, c.getId());
             messageMapper.hardDeleteByConversation(tenantId, c.getId());
             conversationMapper.hardDelete(c.getId(), tenantId, userId);
         } else {

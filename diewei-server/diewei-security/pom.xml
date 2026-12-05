@@ -12,7 +12,7 @@
 
   <artifactId>diewei-security</artifactId>
   <name>diewei-security</name>
-  <description>认证与鉴权：过滤器链、JWT 双域解析、密码哈希、RBAC 校验、审计切面</description>
+  <description>认证与鉴权：过滤器链、JWT 双域解析、密码哈希、RBAC 校验、审计切面、对象存储客户端</description>
 
   <dependencies>
     <dependency>
@@ -50,6 +50,49 @@
     <dependency>
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcprov-jdk18on</artifactId>
+    </dependency>
+    <!--
+      对象存储客户端放在 security 模块（D-101）。
+
+      为什么在这里而不是 application：application 的依赖清单被刻意压得很窄
+      （只有 common/domain/gateway + spring-tx + mapstruct），它是「业务编排」，
+      不该捆上一个 30MB 的 SDK。而 security 已经是所有「与外部世界打交道」
+      的落地模块（Redis、JWT、加解密），S3 与它们同类。
+
+      用 -bom 管版本：AWS SDK 有几十个模块，逐个锁版本必然出现「s3 2.42 配
+      http-client-spi 2.28」这种不匹配，而这类错误的表现是运行期
+      NoSuchMethodError，不是编译错误。
+    -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <exclusions>
+        <!--
+          排掉两个「默认 HTTP 客户端」。
+
+          s3 的 pom 把 apache-client 与 netty-nio-client 声明成 runtime 依赖，
+          而 S3StorageGateway 显式指定了 UrlConnectionHttpClient
+          （见该类构造器注释：全同步、并发低，不值得为它拉一整套 Netty）。
+          留着这两个的结果是 fat jar 里躺着两套用不到的 HTTP 栈
+          —— apache-client 带 httpclient5，netty-nio-client 带 4 个 netty 包，
+          合计约 12MB，而它们永远不会被实例化。
+
+          排掉的前提是「没有任何地方用 S3Client.builder().build() 走默认客户端」。
+          本项目只有 S3StorageGateway 一处构造 S3Client，且明确传了 httpClientBuilder。
+        -->
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>apache-client</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>url-connection-client</artifactId>
     </dependency>
     <dependency>
       <groupId>org.projectlombok</groupId>

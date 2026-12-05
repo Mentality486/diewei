@@ -9,6 +9,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.util.List;
+
 /**
  * 异步任务访问。
  *
@@ -167,6 +169,77 @@ public interface AsyncJobMapper extends BaseMapper<AsyncJob> {
              WHERE id = #{id} AND status IN ('PENDING', 'RUNNING') AND attempts < max_attempts
             """)
     int markRetry(@Param("id") Long id, @Param("error") String error);
+
+    /**
+     * 后台分页（按状态/类型筛选，倒序）。
+     *
+     * <p><b>为什么这里可以 SELECT 全列（含 payload）</b>：后台看得见任务的载荷键名
+     * 是排障必需的（「这条 DELETION 到底在删什么」），但 {@code AdminJobService}
+     * 只把<b>键名</b>交给 DTO，值一律不出口——所以 SQL 读得到不等于响应体里有。
+     * 这一点与 {@code KnowledgeStorageMapper} 不同：那里是正文，连读都不该读。
+     *
+     * <p>用 OFFSET 分页而不是游标：后台列表要「共 N 条、第 3/12 页」，
+     * 且数据量级只有几万行，深翻页的代价可以接受。
+     *
+     * <p><b>{@code jobTypes} 是列表而不是单值</b>：契约的「文档处理任务」页要的是
+     * {@code DOCUMENT_PARSE + EMBEDDING} 两类（原文「async_job 中 DOC_PARSE /
+     * DOC_EMBED 的子集」），而库里这两者共用一个 {@code EMBEDDING} 值。
+     * 用单值筛选就只能查一半，前台再过滤又破坏分页总数。
+     *
+     * <p><b>{@code userId} 走 jsonb 提取</b>：{@code async_job} 没有 user_id 列，
+     * 用户维度只存在于 payload 里。{@code payload ->> 'userId'} 取出的是文本，
+     * 所以右侧要 {@code CAST(... AS text)}，否则 PG 会报类型不匹配
+     * （{@code operator does not exist: text = bigint}）。
+     */
+    @Select("""
+            <script>
+            SELECT """ + COLUMNS + """
+              FROM async_job
+             WHERE deleted_at IS NULL
+            <if test="jobTypes != null and jobTypes.size() > 0">
+              AND job_type IN
+              <foreach collection="jobTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+            </if>
+            <if test="status != null"> AND status = #{status} </if>
+            <if test="tenantId != null"> AND tenant_id = #{tenantId} </if>
+            <if test="userId != null"> AND payload ->> 'userId' = CAST(#{userId} AS text) </if>
+            <if test="from != null"> AND created_at &gt;= #{from} </if>
+            <if test="to != null"> AND created_at &lt;= #{to} </if>
+             ORDER BY id DESC
+             LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<AsyncJob> listPage(@Param("jobTypes") List<String> jobTypes,
+                            @Param("status") String status,
+                            @Param("tenantId") Long tenantId,
+                            @Param("userId") Long userId,
+                            @Param("from") java.time.Instant from,
+                            @Param("to") java.time.Instant to,
+                            @Param("limit") int limit,
+                            @Param("offset") long offset);
+
+    /** 配套计数（同筛选条件）。 */
+    @Select("""
+            <script>
+            SELECT count(*) FROM async_job
+             WHERE deleted_at IS NULL
+            <if test="jobTypes != null and jobTypes.size() > 0">
+              AND job_type IN
+              <foreach collection="jobTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+            </if>
+            <if test="status != null"> AND status = #{status} </if>
+            <if test="tenantId != null"> AND tenant_id = #{tenantId} </if>
+            <if test="userId != null"> AND payload ->> 'userId' = CAST(#{userId} AS text) </if>
+            <if test="from != null"> AND created_at &gt;= #{from} </if>
+            <if test="to != null"> AND created_at &lt;= #{to} </if>
+            </script>
+            """)
+    long countPage(@Param("jobTypes") List<String> jobTypes,
+                   @Param("status") String status,
+                   @Param("tenantId") Long tenantId,
+                   @Param("userId") Long userId,
+                   @Param("from") java.time.Instant from,
+                   @Param("to") java.time.Instant to);
 
     /** 死信收尾：次数用尽，等人工介入。 */
     @Update("""

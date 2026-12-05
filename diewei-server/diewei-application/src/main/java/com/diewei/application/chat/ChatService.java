@@ -1,6 +1,7 @@
 package com.diewei.application.chat;
 
 import com.diewei.application.billing.QuotaService;
+import com.diewei.application.media.MediaRefCounter;
 import com.diewei.application.usage.ModelUsageRecorder;
 import com.diewei.common.api.BizException;
 import com.diewei.common.api.ErrorCode;
@@ -106,6 +107,7 @@ public class ChatService {
     private final AuditLogMapper auditLogMapper;
     private final JobQueue jobQueue;
     private final ModelUsageRecorder usageRecorder;
+    private final MediaRefCounter mediaRefCounter;
     private final Clock clock;
 
     public ChatService(ConversationMapper conversationMapper,
@@ -122,6 +124,7 @@ public class ChatService {
                        AuditLogMapper auditLogMapper,
                        JobQueue jobQueue,
                        ModelUsageRecorder usageRecorder,
+                       MediaRefCounter mediaRefCounter,
                        Clock clock) {
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -137,6 +140,7 @@ public class ChatService {
         this.auditLogMapper = auditLogMapper;
         this.jobQueue = jobQueue;
         this.usageRecorder = usageRecorder;
+        this.mediaRefCounter = mediaRefCounter;
         this.clock = clock;
     }
 
@@ -241,6 +245,9 @@ public class ChatService {
         userMessage.setRequestId(RequestIdHolder.current());
         messageMapper.insert(userMessage);
         insertParts(userMessage, content, command.mediaAssetIds());
+        // 引用计数必须在消息落库之后加：先加后插的话，插入失败会留下一张
+        // 「被引用」但其实没有任何消息指向它的图，用户永远删不掉（1809）。
+        mediaRefCounter.acquire(tenantId, command.mediaAssetIds());
 
         Message assistantMessage = new Message();
         assistantMessage.setTenantId(tenantId);

@@ -493,6 +493,34 @@ public class ModelService {
         return codes;
     }
 
+    /**
+     * 可用视觉模型的 code 列表（公开入口，给媒体分析组装 1605 的 payload）。
+     *
+     * <p>为什么不直接把 {@link #visionModelCodes()} 改成 public：那个方法的
+     * javadoc 写的是「给换对话模型的用户推选择」，而媒体分析要的是
+     * 「告诉用户拿什么模型才能分析这张图」。两处语义会分叉（将来媒体侧
+     * 可能要排除某些支持视觉但不支持图片 URL 输入的模型），所以留一个
+     * 明确的转发点，改一侧不会悄悄改到另一侧。
+     */
+    public List<String> visionModelCodesPublic() {
+        return visionModelCodes();
+    }
+
+    /**
+     * 某个模型的能力行（公开入口，给媒体分析判 1605）。
+     *
+     * <p>返回原始行而不是 {@code Set<String>}：调用方除了「有没有 VISION」
+     * 还要看 {@code level}（{@code NONE} 视为没有）与 {@code isEnabled}，
+     * 提前收窄成集合会把这两条信息丢掉，逼出第二套查询。
+     */
+    public List<ModelCapability> capabilitiesOf(Long modelId) {
+        if (modelId == null) {
+            return List.of();
+        }
+        List<ModelCapability> rows = modelCapabilityMapper.listByModelId(modelId);
+        return rows == null ? List.of() : rows;
+    }
+
     private Set<String> availableCapabilityNames(Long modelId) {
         Set<String> names = new java.util.HashSet<>();
         for (ModelCapability cap : modelCapabilityMapper.listByModelId(modelId)) {

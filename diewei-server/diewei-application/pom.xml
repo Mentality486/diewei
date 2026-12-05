@@ -39,6 +39,25 @@
       <groupId>org.mapstruct</groupId>
       <artifactId>mapstruct</artifactId>
     </dependency>
+    <!--
+      文档解析：PDFBox + POI 放在 application 层。
+
+      为什么不是放进 worker：解析是「文档 → 纯文本」的业务能力，第 8 批的
+      「导出」与后台预览也要用；只放进 worker 会让这些用法要么重复实现，
+      要么让 worker 变成 application 的依赖（反向依赖，架构门禁 AR 系列会红）。
+
+      为什么锁 2.0.4 而不是 3.x：本地仓库里只有 2.0.4（fontbox 同版本也在），
+      2.x 与 3.x 的入口 API 不同（2.x 是 PDDocument.load，3.x 是 Loader.loadPDF）。
+      升级时要同时改 DocumentParseService，不是一个无关紧要的小版本。
+    -->
+    <dependency>
+      <groupId>org.apache.pdfbox</groupId>
+      <artifactId>pdfbox</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.poi</groupId>
+      <artifactId>poi-ooxml</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>

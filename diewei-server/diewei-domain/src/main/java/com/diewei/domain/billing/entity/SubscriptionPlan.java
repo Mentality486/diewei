@@ -75,4 +75,26 @@ public class SubscriptionPlan {
     public int agentLimitOrOne() {
         return (agentLimit == null || agentLimit <= 0) ? 1 : agentLimit;
     }
+
+    /**
+     * 知识库文档数上限，null 或非正数时按 3（FREE 套餐的值）处理。
+     *
+     * <p>为什么兜底成 FREE 的值而不是「不限」：{@code knowledge_doc_limit}
+     * 是套餐的计费边界，配置缺失时放行等于白送 PRO 权益，而拦得紧一点
+     * 最坏是「升级了却传不上去」——用户会来问，我们能改；反过来没人会发现。
+     */
+    public int knowledgeDocLimitOrDefault() {
+        return (knowledgeDocLimit == null || knowledgeDocLimit <= 0) ? 3 : knowledgeDocLimit;
+    }
+
+    /**
+     * 知识库存储上限（字节），null 或非正数时按 100 MiB（FREE 套餐的值）处理。
+     *
+     * <p>兜底口径同上。注意这是<b>整个租户</b>的额度，不是单个空间的：
+     * 一个用户的多个 Agent 共用这一份存储。
+     */
+    public long storageQuotaBytesOrDefault() {
+        return (storageQuotaBytes == null || storageQuotaBytes <= 0)
+                ? 100L * 1024 * 1024 : storageQuotaBytes;
+    }
 }

@@ -44,6 +44,10 @@
     <pgvector.version>0.1.6</pgvector.version>
     <bouncycastle.version>1.78.1</bouncycastle.version>
     <ttl.version>2.14.5</ttl.version>
+    <!-- 第 7 批新增：对象存储与文档解析 -->
+    <awssdk.version>2.28.22</awssdk.version>
+    <pdfbox.version>2.0.4</pdfbox.version>
+    <poi.version>5.2.5</poi.version>
   </properties>
 
   <dependencyManagement>
@@ -144,6 +148,29 @@
         <artifactId>archunit-junit5</artifactId>
         <version>${archunit.version}</version>
         <scope>test</scope>
+      </dependency>
+    <!-- AWS SDK：用 BOM 统一锁版本。
+         SDK 有几十个模块（s3 / sdk-core / aws-core / http-client-spi / checksums …），
+         逐个写版本号必然出现「s3 2.42 配 http-client-spi 2.28」这种错配，而它的表现
+         是运行期 NoSuchMethodError 而不是编译错误——排查成本极高。 -->
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${awssdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- 文档解析：PDFBox 2.0.4（本地仓库只有 2.x，3.x 的 API 是 Loader.loadPDF，不可混用） -->
+      <dependency>
+        <groupId>org.apache.pdfbox</groupId>
+        <artifactId>pdfbox</artifactId>
+        <version>${pdfbox.version}</version>
+      </dependency>
+      <!-- DOCX 解析：POI 的 XWPFWordExtractor -->
+      <dependency>
+        <groupId>org.apache.poi</groupId>
+        <artifactId>poi-ooxml</artifactId>
+        <version>${poi.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>

@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConversationCursorRulesTest {
 
     private static final ConversationService SERVICE =
-            new ConversationService(null, null, null, null);
+            new ConversationService(null, null, null, null, null, null);
 
     /**
      * 反射调用。

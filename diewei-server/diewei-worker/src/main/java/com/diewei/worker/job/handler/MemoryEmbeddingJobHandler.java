@@ -2,6 +2,7 @@ package com.diewei.worker.job.handler;
 
 import com.diewei.application.chat.JsonSupport;
 import com.diewei.application.chat.ModelRouteResolver;
+import com.diewei.application.knowledge.DocumentEmbeddingService;
 import com.diewei.application.memory.MemoryVectorizer;
 import com.diewei.application.usage.ModelUsageRecorder;
 import com.diewei.common.api.BizException;
@@ -54,12 +55,24 @@ public class MemoryEmbeddingJobHandler implements JobHandler {
     /** payload 里 {@code target} 取该值表示「记忆正文」（与第 7 批的知识库切片区分）。 */
     public static final String TARGET_MEMORY = "MEMORY";
 
+    /**
+     * payload 里 {@code target} 取该值表示「知识库切片」。
+     *
+     * <p>{@code ck_async_job_type} 只有 10 个取值、向量化只占 {@code EMBEDDING}
+     * 一个（V5:91），记忆正文与文档切片必然共流。分派靠 payload 的
+     * {@code target}：{@code MEMORY} 走记忆那一路，{@code CHUNK} 走知识库那一路。
+     * 把这个判断放在同一个类里而不是再注册一个 {@code EMBEDDING} 处理器，
+     * 是因为 {@code JobDispatcher} 构造期会因重复 {@code jobType} 直接启动失败。
+     */
+    public static final String TARGET_CHUNK = "CHUNK";
+
     private final AsyncJobMapper jobMapper;
     private final AgentMemoryMapper memoryMapper;
     private final MemoryVersionMapper versionMapper;
     private final MemoryVectorizer vectorizer;
     private final ModelRouteResolver routeResolver;
     private final ModelUsageRecorder usageRecorder;
+    private final DocumentEmbeddingService documentEmbeddingService;
 
     @Override
     public String jobType() {
@@ -84,12 +97,15 @@ public class MemoryEmbeddingJobHandler implements JobHandler {
         if (target == null) {
             target = envelope.fields().get("target");
         }
+        if (TARGET_CHUNK.equals(target)) {
+            handleChunk(payload, envelope);
+            return;
+        }
         if (!TARGET_MEMORY.equals(target)) {
-            // 不是记忆的向量化任务（知识库切片等），交给第 7 批的处理器。
-            // 这里不抛异常也不 ACK 之外的额外动作——分派器已经按 jobType 挑中本类，
-            // payload 不符说明生产者写错了，记一条 warn 让任务正常收尾即可，
-            // 反复重投只会产生同样一条 warn。
-            log.info("非记忆向量化任务，跳过：{} target={}", envelope.describe(), target);
+            // 既不是 MEMORY 也不是 CHUNK：生产者写错了载荷。记一条 warn 让任务
+            // 正常收尾即可——反复重投只会产生同样一条 warn，而抛异常会把它
+            // 送进死信，让运维去查一个「其实没有数据损失」的问题。
+            log.warn("未知的向量化 target，跳过：{} target={}", envelope.describe(), target);
             return;
         }
 
@@ -148,6 +164,36 @@ public class MemoryEmbeddingJobHandler implements JobHandler {
 
         log.debug("记忆向量化完成 memoryId={} model={} dim={} latencyMs={}",
                 memoryId, embedded.modelCode(), embedded.vector().length, latencyMs);
+    }
+
+    /**
+     * 知识库切片那一路的向量化。
+     *
+     * <p>与记忆那一路的区别只有一个：身份来源不同。记忆的载荷带
+     * {@code memoryId} 与 {@code userId}，文档的载荷带
+     * {@code documentId} 与 {@code spaceId}。业务全在
+     * {@link DocumentEmbeddingService} 里（那里要读块、批量算向量、逐条写
+     * {@code knowledge_embedding}），本方法只负责把载荷搬过去。
+     *
+     * <p>{@code userId} 缺失是允许的：文档可能在后台被批量处理（第 9 批），
+     * 那时没有「发起用户」。记账允许 user_id 为空，向量化本身也不需要它。
+     */
+    private void handleChunk(JsonNode payload, JobEnvelope envelope) {
+        Long tenantId = optionalLong(payload, "tenantId");
+        if (tenantId == null) {
+            tenantId = parseLong(envelope.fields().get("tenantId"));
+        }
+        Long documentId = optionalLong(payload, "documentId");
+        if (tenantId == null || documentId == null) {
+            throw new IllegalArgumentException(
+                    "EMBEDDING(CHUNK) 载荷缺少 tenantId/documentId（库与 Stream 都没有）："
+                            + envelope.describe());
+        }
+        Long userId = optionalLong(payload, "userId");
+        Long agentId = optionalLong(payload, "agentId");
+
+        int vectors = documentEmbeddingService.embedDocument(tenantId, userId, agentId, documentId);
+        log.debug("文档切片向量化完成 documentId={} vectors={}", documentId, vectors);
     }
 
     /**
