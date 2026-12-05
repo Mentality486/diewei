@@ -57,9 +57,9 @@
 | 单测用例 | 196 | **225** | **+29** |
 | 迁移文件 | 10 | **11** | **+1**（V11） |
 | 迁移行数 | 2923 | 2987 | +64 |
-| fat jar 字节 | 95030958¹ | 95036790 | +5832 |
+| fat jar 字节 | 65027175 | 95036790 | **+30.0MB** |
 
-¹ jar 从 65027175 涨到 95030958 的 +30MB 发生在本批中途（新增 poi 4 包 + pdfbox 2 包 + commons-compress + s3），不是本批结束后又在增长——上表用本批最后一次成功的基线做对照。
+jar 涨幅 30MB 全部来自本批新增的解析依赖：poi 2.84 + poi-ooxml 1.93 + poi-ooxml-lite 5.67 + xmlbeans 2.10 + pdfbox 2.34 + fontbox 1.41 + commons-compress 1.03 + s3 3.45（MB）。已给 `s3` 依赖加 `<exclusions>` 排掉 `apache-client` 与 `netty-nio-client`（`S3StorageGateway` 显式用 `UrlConnectionHttpClient`，这两套 HTTP 栈约 12MB 永不被实例化）。
 
 分模块（main，HEAD → NOW）：
 
@@ -75,25 +75,24 @@
 | `diewei-worker` | 10 → 14 | 1631 → 2213 |
 | `diewei-boot` | 1 → 1 | 30 → 30 |
 
-新增 72 个 Java 文件 / 8893 行（`git` 实测 73 个文件 / 8932 行，其中 `diewei-app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java` 是 `flutter build` 产物，不计入）。分布：
+新增 **72 个 Java 文件 / 8893 行**（`git show --name-status e415b61` 实测：新增 76 个文件，其中 72 个 `.java`、1 个迁移、3 个脚本）。按模块：`diewei-application` 26 / `diewei-domain` 24 / `diewei-api` 13 / `diewei-worker` 4 / `diewei-admin` 2 / `diewei-security` 2 / `diewei-common` 1。按目录：
 
-| 目录 | 文件 |
-| --- | --- |
-| `application/knowledge` | 9（`KnowledgeSpaceService` / `KnowledgeDocumentService` / `KnowledgeSearchService` / `DocumentParseService` / `DocumentEmbeddingService` / `DocumentFailureRecorder` / `KnowledgeMappings` / `KnowledgeViews` / `KnowledgeAudit`） |
-| `application/media` | 11（`MediaService` / `MediaAnalysisService` / `MediaRefCounter` / `MediaAnalysisFailureRecorder` / `TranscriptionService` / `SpeechService` / `ImageSanitizer` / `MediaMappings` / `MediaViews` / `MediaAudit`） |
-| `application/admin` | 5（`AdminJobService` / `AdminStorageService` / `AdminCleanupService` / `AdminViews` / `JsonPayloadKeys`） |
-| `domain/media` | 12（6 实体 + 6 Mapper） |
-| `domain/knowledge` | 10（3 实体 + 5 Mapper + 2 投影） |
-| `domain/system` | 2（`JobExecutionLog` 实体 + Mapper） |
-| `api/knowledge` | 6（2 控制器 + 4 DTO） |
-| `api/media` | 7（2 控制器 + 5 DTO） |
-| `admin` | 2（2 控制器） |
-| `worker/job/handler` | 4（`DocumentParse` / `MediaCleanup` / `Asr` / `Tts`） |
-| `security/storage` | 2（`StorageProperties` / `S3StorageGateway`） |
-| `common/port` | 1（`StorageGateway`） |
-| test | 2（`KnowledgeMappingsRulesTest` 16 例 / `MediaRulesTest` 13 例） |
+| 目录 | 文件 | 内容 |
+| --- | --- | --- |
+| `domain/media` | 12 | 6 实体 + 6 Mapper |
+| `application/media` | 11 | 10 个主类 + `MediaRulesTest` |
+| `domain/knowledge` | 10 | 3 实体 + 5 Mapper + 2 投影（`KnowledgeSearchRow` / `KnowledgeStorageRow`） |
+| `application/knowledge` | 10 | 9 个主类 + `KnowledgeMappingsRulesTest` |
+| `api/media` | 7 | `MediaController` / `SpeechController` + 5 DTO |
+| `api/knowledge` | 6 | `KnowledgeSpaceController` / `KnowledgeDocumentController` + 4 DTO |
+| `application/admin` | 5 | `AdminJobService` / `AdminStorageService` / `AdminCleanupService` / `AdminViews` / `JsonPayloadKeys` |
+| `worker/job/handler` | 4 | `DocumentParse` / `MediaCleanup` / `Asr` / `Tts` |
+| `security/storage` | 2 | `StorageProperties` / `S3StorageGateway` |
+| `domain/system` | 2 | `JobExecutionLog` 实体 + Mapper |
+| `admin/knowledge` + `admin/cleanup` | 2 | 两个后台控制器（`diewei-admin` 首次有代码） |
+| `common/port` | 1 | `StorageGateway` |
 
-存量改动 16 个文件 `+504/-13`：`pom.xml`（parent / application / security）、`application.yml`、`MemoryEmbeddingJobHandler`（扩 chunk 分支）、`ChatService`（`MediaRefCounter.acquire`）、`ConversationService`（`release` + 硬删顺序）、`MessagePartMapper`、`ModelProviderAdapter`、`OpenAiCompatibleAdapter`、`ModelService`（`capabilitiesOf` / `visionModelCodesPublic`）、`AgentSetting`… 等。
+存量改动 **15 个文件 `+431/-13`**：`pom.xml` 三只（parent / application / security）、`application.yml`、`MemoryEmbeddingJobHandler`（扩 chunk 分支）、`ChatService`（`MediaRefCounter.acquire`）、`ConversationService`（`release` + 硬删顺序）、`MessagePartMapper`、`AsyncJobMapper`、`ModelProviderAdapter`、`OpenAiCompatibleAdapter`、`ModelService`（`capabilitiesOf` / `visionModelCodesPublic`）、`SubscriptionPlan`（两个额度兜底方法）、两个既有测试的构造参数。
 
 ---
 
