@@ -953,17 +953,18 @@ data:{"identityText":"我是小迭，一个陪你处理事情的工作搭档。�
 | 语音 | 2 | `POST/GET /messages/{id}/speech` |
 | 后台 | 3 | `GET /admin/knowledge/jobs`、`GET /admin/knowledge/storage`、`GET /admin/cleanup-tasks` |
 
-**新增 72 个 Java 文件 / 8893 行**：
+**新增 72 个 Java 文件 / 8893 行**（按 `git show --name-status e415b61` 实测）：
 
-- `diewei-domain` 9 文件 701 行：`domain/knowledge/` 3 实体 + 5 Mapper + 2 投影，`domain/media/` 6 实体 + 6 Mapper，`domain/system/` `JobExecutionLog` + Mapper
-- `diewei-application` 14 文件：`application/knowledge/` 9 类，`application/media/` 10 类，`application/admin/` 5 类
-- `diewei-api` 8 文件：`KnowledgeSpaceController` / `KnowledgeDocumentController` / `MediaController` / `SpeechController` + 9 个 DTO
-- `diewei-admin` 2 文件：`AdminKnowledgeController` / `AdminCleanupController`（**该模块首次有纵向切片**）
+- `diewei-application` 24 文件 4586 行：`application/knowledge/` 9 类，`application/media/` 10 类，`application/admin/` 5 类
+- `diewei-domain` 24 文件 2152 行：`domain/knowledge/` 3 实体 + 5 Mapper + 2 投影，`domain/media/` 6 实体 + 6 Mapper，`domain/system/` `JobExecutionLog` + Mapper
+- `diewei-api` 13 文件 665 行：`KnowledgeSpaceController` / `KnowledgeDocumentController` / `MediaController` / `SpeechController` + 9 个 DTO
 - `diewei-worker` 4 文件 536 行：`DocumentParseJobHandler` / `MediaCleanupJobHandler` / `AsrJobHandler` / `TtsJobHandler`
+- `diewei-security` 2 文件 243 行：`StorageProperties` / `S3StorageGateway`
 - `diewei-common` 1 文件 128 行：`StorageGateway` 端口
-- `diewei-security` 2 文件：`StorageProperties` / `S3StorageGateway`
+- `diewei-admin` 2 文件 117 行：`AdminKnowledgeController` / `AdminCleanupController`（**该模块首次有纵向切片**）
+- test 2 文件 466 行：`KnowledgeMappingsRulesTest`（16 例）/ `MediaRulesTest`（13 例）
 
-**改动 16 个已有文件 `+504 / -13`**：`ModelProviderAdapter` +`imageUrls` 三参（D-105）、`OpenAiCompatibleAdapter` +多模态 content、`ChatService` +`MediaRefCounter.acquire`、`ConversationService` +`release` 与硬删三步顺序、`MemoryEmbeddingJobHandler` +`target=CHUNK` 分支、`SubscriptionPlan` +两个兜底方法、`MessagePartMapper` +2 方法、`AsyncJobMapper`、`ModelService` +公共能力访问器、两只 `pom.xml`、`application.yml`。
+**改动 15 个已有文件 `+431 / -13`**：`ModelProviderAdapter` +`imageUrls` 三参（D-105）、`OpenAiCompatibleAdapter` +多模态 content、`ChatService` +`MediaRefCounter.acquire`、`ConversationService` +`release` 与硬删三步顺序、`MemoryEmbeddingJobHandler` +`target=CHUNK` 分支、`SubscriptionPlan` +两个兜底方法、`MessagePartMapper` +2 方法、`AsyncJobMapper`、`ModelService` +公共能力访问器、三只 `pom.xml`、`application.yml`、两个既有测试的构造参数。
 
 规模：main **342 文件 / 37027 行**（+70 / +8733），test **21 文件 / 3797 行**（+2 / +466），单测 **225 用例**（+29）。**新增迁移 1 份**（`V11__knowledge_doc_object_key.sql`），累计 **11 份**。
 
