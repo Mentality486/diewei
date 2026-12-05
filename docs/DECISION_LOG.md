@@ -1084,6 +1084,189 @@
 
 ---
 
+## D-099 知识库与媒体域：契约词表与库 CHECK 约束按「出口映射」统一处理
+
+- 背景：第 7 批的七个枚举出现契约与库不一致（与 D-090 同型），逐条如下：
+  | 字段 | 契约值 | 库 CHECK 值 |
+  | --- | --- | --- |
+  | `DocumentDto.status` | `UPLOADING` / `PENDING_PARSE` / `PARSING` / `INDEXING` / `READY` / `PARSE_FAILED` / `INDEX_FAILED` / `DELETED` | `PENDING` / `PARSING` / `INDEXING` / `READY` / `FAILED` / `DELETED` |
+  | `MediaDto.mediaType` | `IMAGE` / `AUDIO` / `FILE` | `IMAGE` / `AUDIO` / `VIDEO` / `FILE` |
+  | `AnalysisDto.analysisType` | `DESCRIBE` / `OCR` / `QA` | `IMAGE_DESCRIBE` / `OCR` / `IMAGE_SAFETY` / `VIDEO_FRAME` |
+  | `AnalysisDto.status` | `SUCCESS` / `FAILED` | `PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` |
+  | `SpeechDto.status` | `QUEUED` / `PROCESSING` / `READY` / `FAILED` | `PENDING` / `GENERATING` / `READY` / `FAILED` |
+  | `JobDto.jobType` | `MEMORY_EXTRACT` / `CONV_SUMMARY` / `DOC_PARSE` / `DOC_EMBED` / `MEMORY_EMBED` / `ASR` / `TTS` / `MEDIA_CLEANUP` / `DELETION` | `MEMORY_EXTRACT` / `SUMMARY` / `DOCUMENT_PARSE` / `EMBEDDING` / `ASR` / `TTS` / `MEDIA_CLEANUP` / `EXPORT` / `DELETION` / `GROWTH_REFRESH` |
+  | `JobDto.status` | `PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `DEAD` / `CANCELLED` | `PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `DEAD_LETTER` / `CANCELLED` |
+- 决策：**库为准，出口映射**。写库时把契约值折叠到库词表，读库时再展开回契约值；映射集中在一处（`KnowledgeMappings` / `MediaMappings` 两个 final 类），不散落到 service 里。
+  - 文档：`UPLOADING` 与 `PENDING_PARSE` 都存 `PENDING`（区别只在 `uploaded_at` 有无）；`PARSE_FAILED` 与 `INDEX_FAILED` 都存 `FAILED`，靠 `parse_error` 前缀区分（`PARSE:` / `INDEX:`）；出口时 `FAILED` + `parse_error` 为空按 `PARSE_FAILED` 返回。
+  - 分析类型：`DESCRIBE` ↔ `IMAGE_DESCRIBE`；`QA` 存 `IMAGE_DESCRIBE` 并把问题写进 `result_json.question`（库没有 QA 类型，新增枚举值要改已交付迁移）。
+  - 分析/语音/任务状态：`SUCCESS`↔`SUCCEEDED`、`DEAD`↔`DEAD_LETTER`、`QUEUED`↔`PENDING`、`PROCESSING`↔`GENERATING`。
+  - 任务类型：`CONV_SUMMARY`↔`SUMMARY`、`DOC_PARSE`↔`DOCUMENT_PARSE`、`DOC_EMBED` 与 `MEMORY_EMBED` 都↔`EMBEDDING`（出口按 `payload.target` 再区分回 `CHUNK`/`MEMORY`）。契约没有 `EXPORT`/`GROWTH_REFRESH`，出口遇到就原样透传（与 D-068 同一处置）。
+- 理由：改库要新建迁移并动 CHECK 约束，而 CHECK 变更在已有数据上会失败；改契约等于改已确认的 API 文档，前端要跟着改。出口映射是唯一不破坏任何一方的做法，且 D-090 已经立了这个先例——同一个项目里两种处置方式会让下一个人无从判断。
+- 已钉住：`KnowledgeMappingsTest` / `MediaMappingsTest` 双向映射用例（每个值对都断言往返一致）；`smoke_knowledge.sh` 第 4 节断言失败文档出口为 `PARSE_FAILED` 而非 `FAILED`。
+- 状态：生效
+
+---
+
+## D-100 知识库检索的「关键词」那一半降级为 `ILIKE` 粗排；无 embedding 上游时明确 1509
+
+- 背景：契约 §14 写「混合检索：向量（pgvector HNSW）+ 关键词（tsvector）排序融合」。实测两件事：①全库 `grep 'tsvector|to_tsvector|plainto_' database/migrations/` **零命中**，`knowledge_chunk` 没有文本索引；②库里的扩展只有 `uuid-ossp` / `pg_trgm 1.6` / `pgcrypto` / `vector 0.8.7`，**没有 `zhparser` / `pg_jieba`**，Postgres 内置分词器对中文只按空白与标点切，`to_tsvector('simple','我想了解一下产品定价')` 切不出任何可用词元——即便补了 tsvector 列，中文检索也是废的。
+- 决策：关键词一路用 `pg_trgm` 的 `content ILIKE '%'||?||'%'` 做召回与粗排（`similarity()` 可作排序补充），**不新增 tsvector 列、不新增迁移**；向量一路照常走 `knowledge_embedding` 的 HNSW 余弦距离。两路结果按 `0.7 * vectorScore + 0.3 * keywordScore` 融合，去重按 `chunk_id`。**没有 embedding 模型时**（本环境即如此）检索**不降级为纯关键词**，而是返回 `1509 EMBEDDING_FAILED`——理由见下。
+- 理由：①补一个中文检不出东西的 tsvector 列，是「有索引但检索质量为零」的假实现，比诚实地用 `ILIKE` 更糟；`pg_trgm` 是库里已装的扩展，`ILIKE` 在 `pg_trgm` 的 GIN 索引上可加速，只是本批没建索引（数据量在千级切片时顺序扫可接受，属已知缺口，登记在 RISK）。②「无向量就退化成关键词检索」会让用户以为语义检索生效了，实际只是字符串匹配，返回一堆不相关结果还花掉额度——**宁可明确报「向量化不可用」也不给假结果**（与 1509 的既有语义、以及 `smoke_memory.sh` 第 16 节「检索必须 1509 不是 500」一致）。
+- 已钉住：`knowledge/search` 在无 embedding 上游时返回 1509（`smoke_knowledge.sh` 第 9 节）；`KeywordRecallTest` 断言 `ILIKE` 路径在无向量时也能被单独测到（走 `KnowledgeSearchService.recallByKeyword`）。
+- 状态：生效
+
+---
+
+## D-101 对象存储走预签名直传，服务端零字节中转；`StorageGateway` 端口放 common、实现放 security
+
+- 背景：契约明确「文件不经过 API 中转（避免占用应用内存与带宽）」，且 `media_asset` / `knowledge_document` 都只存 `bucket` + `object_key`。仓库此前**没有任何 S3 代码**，`diewei-security/pom.xml` 也没有 AWS SDK 依赖；本地 Maven 仓库已有 `software.amazon.awssdk:s3:2.28.22`（含 `apache-client` / `netty-nio-client` / `protocols` / `checksums` 全套），无需联网。
+- 决策：①新增端口 `com.diewei.common.port.StorageGateway`（`presignPut` / `presignGet` / `stat` / `read` / `delete`），实现 `com.diewei.security.storage.S3StorageGateway`，依赖加在 `diewei-security`（该模块已经是「common 端口的 Redis/加密实现」所在地：`RedisJobQueue`、`AesGcmSecretCipher`、`ExpiringStore`）；②上传路径只有两种：客户端拿预签名 PUT 直传，或 worker 用 `read()` 拉字节做解析——**API 进程从不接收文件字节**；③桶内 key 规则 `{tenantId}/{yyyy}/{MM}/{uuid}.{ext}`，`media_asset.object_key` 与 `knowledge_document` 各自独立生成，**key 不含原文文件名**（文件名只入库，避免对象存储泄露业务信息）；④预签名 TTL 上传 900s、下载 600s，全部可配。
+- 理由：端口放 `common` 是因为 `application`（要 presign）与 `worker`（要 read）都要用它，而两者都不能依赖 `security`（`application` 的依赖里没有 security，加进去会把过滤器链拖进应用层）。放 `security` 是因为该模块已有 Redis/加密这类「基础设施适配器」的先例，且 `boot` 同时包含两者，运行期装配无障碍。
+- 已钉住：`gate_stage6_batch7.sh` 第 8 组直接 `curl -X PUT` 打预签名 URL 上传真实字节，再让解析链路把它读出来——**预签名不可用会立刻红**；`StorageKeyRulesTest` 断言 key 不含原始文件名。
+- 状态：生效
+
+---
+
+## D-102 文档解析用本地 PDFBox 2.0.4 + POI，切块 800 字 / 重叠 120，不调模型
+
+- 背景：`ck_async_job_type` 有 `DOCUMENT_PARSE`，但 `AgentModelConfig` 的用途枚举里**没有 DOC_PARSE**——解析是本地能力，不是模型能力。本地仓库 PDFBox 只有 `2.0.4`（无 3.x），POI 有 3.17~5.5.1。
+- 决策：`DocumentParseJobHandler` 用 PDFBox `PDDocument.load` + `PDFTextStripper` 取文本（**用 2.0.4 API，不是 3.x 的 `Loader.loadPDF`**），DOCX 用 `XWPFWordExtractor`，TXT/MD 直接按 UTF-8 读；解析结果按 800 字符切块、相邻块重叠 120 字符，`chunk_index` 从 0 递增，`page_from/page_to` 仅 PDF 填（用 `PDFTextStripper.setStartPage/setEndPage` 逐页取后按偏移反查）。解析成功 → `status=INDEXING` + 投递 `EMBEDDING(target=CHUNK)`；解析失败 → `status=FAILED` + `parse_error` 写 `PARSE:` 前缀，**不重试到死**（`maxAttempts=2`）。
+- 理由：①切块 800/重叠 120 不是拍脑袋——800 字符约 500~600 token，加 20 条召回 × 0.7 融合仍在单轮上下文预算内；重叠 120（15%）保证跨块句子不被腰斩，这是检索质量的常见下限。②解析必须与向量化分开成两个 job：解析是纯 CPU 且幂等（同一文档重复解析结果相同），向量化是外部调用且会失败——合在一起会让「上游不通」把「解析成功」这件事一起判失败，reindex 时又要重解析一遍。
+- 已钉住：`ChunkSplitterTest`（边界：空文本、单块、恰好 800、超长按句号优先切）；`smoke_knowledge.sh` 第 5 节断言真实 PDF/MD 上传后 `chunkCount > 0` 且 `tokenCount > 0`。
+- 状态：生效
+
+---
+
+## D-103 媒体分析按 `ux_media_analysis` upsert；`ref_count` 只在消息引用时递增
+
+- 背景：`media_analysis` 上有 `ux_media_analysis (media_id, analysis_type) WHERE deleted_at IS NULL`——同一媒体同一类型**只允许一行**，直接 `INSERT` 第二次就撞唯一键。`media_asset.ref_count` 的语义在 DDL 里没有注释，而契约 `DELETE /media/{id}` 要求「`ref_count > 0` 时拒绝（1809）」。
+- 决策：①分析结果一律 `ON CONFLICT (media_id, analysis_type) WHERE deleted_at IS NULL DO UPDATE`（更新 `result_text` / `status` / `latency_ms` / `model_id` / `updated_at`），**历史只在 `job_execution_log` 与审计里留痕，不在这里堆多行**；②`ref_count` 只由「消息携带媒体」这一处递增（`ChatService` 落 `message_part` 时），`complete` / `analyze` / `transcribe` 都**不动它**；③删除媒体时 `ref_count > 0` 返回 1809，`= 0` 则置 `DELETED` + 投 `MEDIA_CLEANUP`。
+- 理由：①「同媒体同类型只一行」是 DDL 已经定下的语义，硬插第二行会 500；要让用户看到「不同 prompt 的不同结果」必须改唯一键（新建迁移），而第 7 批的契约 `GET /media/{id}/analysis` 是「全部分析记录」——**按类型去重后仍然是一个列表**（DESCRIBE + OCR 两条），契约能被满足。②`ref_count` 如果被分析/转写也递增，那么「一条图片被分析过一次就永远删不掉」——它表达的是「还有没有消息在用它」，不是「有没有人碰过它」。
+- 已钉住：`MediaAnalysisUpsertTest`（连续两次 analyze 只有一行、字段被覆盖）；`smoke_media.sh` 第 5 节（删除被消息引用的媒体返回 1809）。
+- 状态：生效
+
+---
+
+## D-104 后台三个端点落在空模块 `diewei-admin`，只读且永不返回正文
+
+- 背景：`diewei-admin` 自阶段 5 起只有 `pom.xml`、**目录里一行 Java 都没有**；第 7 批的 `GET /admin/knowledge/jobs`、`/admin/knowledge/storage`、`/admin/cleanup-tasks` 是它第一次真正被使用。`ArchitectureTest` 的 **AR-07** 规定：`com.diewei.admin` 下的 record **不得含 `content` / `text` / `memoryContent` / `documentText` / `prompt` 字段**。
+- 决策：①三个端点实现在 `diewei-admin`（`com.diewei.admin.knowledge` / `com.diewei.admin.cleanup`），服务编排放 `application/admin`（后台也要复用 `AsyncJob` 的查询能力，但**不复用用户端 View**，单独一套 `AdminViews`）；②`JobDetailDto.payloadKeys` **只给键名不给值**（`{"taskId","tenantId"}` 而不是载荷内容），`JobExecutionDto.stackDigest` 只给摘要串不给堆栈原文；③权限码统一 `content:read`（契约如此），但实现里**再挡一层**：这些接口在任何情况下都不 SELECT `knowledge_chunk.content` / `message_part.content` / `agent_memory.memory_content`，只读计数与元数据。
+- 理由：AR-07 是编译期无法完全保证的（它只查 record 字段名），真正的边界在 SQL 里。把「后台不读正文」写成「后台的 SQL 里不出现那几列」，比依赖命名约定可靠。`payloadKeys` 只给键名是同一考虑：`async_job.payload` 里可能有用户输入的文本（如 ASR 的语言、DOC 的文件名），给值就等于给了内容。
+- 已钉住：`ArchitectureTest` AR-07 继续通过；`AdminPayloadKeysTest` 断言 `payloadKeys` 来自 `keySet()` 且不等值；`smoke_knowledge.sh` 第 10 节断言后台响应体不含任何文档正文片段。
+- 状态：生效
+
+---
+
+## D-105 带图消息在归一化模型上表达为 `GatewayMessage.imageUrls`，由适配器翻译成 OpenAI 数组 content
+
+- 背景：第 7 批要做「图片分析」，`MediaAnalysisService` 需要把图片发给 VISION 模型。但 `ModelProviderAdapter.GatewayMessage` 原本是 `record(MessageRole role, String content)`——**只有纯文本字段**，`OpenAiCompatibleAdapter.toUpstreamMessages` 也只会 `item.put("content", m.content())`。也就是说：**图片根本发不到上游**，接口能调通但永远只发文字。
+- 决策：①`GatewayMessage` 扩成三参 `record(MessageRole role, String content, List<String> imageUrls)`，compact constructor 把 null 归一成 `List.of()`，保留二参便捷构造器与 `hasImages()`；②`OpenAiCompatibleAdapter` 里**只有带图消息**才把 `content` 发成数组 `[{"type":"text",...},{"type":"image_url","image_url":{"url":..,"detail":"low"}}]`，纯文本消息仍发字符串；③图片一律走**预签名的 HTTPS URL**，不走 base64。
+- 理由：①为什么在归一化模型上表达「有图」而不是让调用方自己拼 OpenAI 的数组结构——Anthropic/Gemini 的多模态结构与 OpenAI 完全不同，翻译必须发生在适配器里；让应用层拼 JSON 等于把某一家上游的结构烤进业务代码。②为什么不把纯文本也统一改成数组——不必要地改结构会让上游 prompt 缓存命中率下降（缓存键含消息体结构），也让抓包对比历史日志变困难。③为什么 URL 不 base64——10MB 图片 base64 后约 13.3MB，2GB 容器里并发几个就 OOM，而且 base64 会整段进日志/进 `request_id` 关联的抓包。④`detail=low` 是有意的：`high` 会把图切成 512px 瓦片逐块计费，token 成本高 4~6 倍，而本批的用途是「描述/OCR 摘要」。
+- 已钉住：`MediaAnalysisService.analyze` 构造 `new GatewayMessage(MessageRole.USER, instruction, List.of(imageUrl))`；`gate_stage6_batch7.sh` 第 8 组直连网关打一张 1x1 PNG 的 `image_url`，实测本环境返 **400**（见 R-EXT-10），说明「带图请求确实被发出去了」而不是被本地吞掉。
+- 状态：生效
+
+---
+
+## D-106 知识库文档自己记 `object_key`（V11），不复用 `media_asset`
+
+- 背景：`V3` 建 `knowledge_document` 时假设「文档一定有对应的 `media_asset` 行」，只留了 `media_id` 列。但契约的 `POST /knowledge/documents/presign` **请求体里没有 mediaId**（只有 spaceId/fileName/size/mime/sha256），`media_asset` 又有 30 天 `expires_at` 清理——复用会让**知识库文档在 30 天后变成死链**，而且 `media_asset` 的归属是 `(tenant_id, user_id)`、知识库空间归属是 `(tenant_id, agent_id)`，两套语义硬绑在一起迟早出错。
+- 决策：新建迁移 **`V11__knowledge_doc_object_key.sql`** 给 `knowledge_document` 加 `object_key VARCHAR(512)`，并建部分唯一索引 `ux_knowledge_doc_object_key (object_key) WHERE object_key IS NOT NULL AND deleted_at IS NULL`。key 由 `KnowledgeDocumentService.newObjectKey(tenantId, ext)` 生成：`{tenantId}/{yyyy}/{MM}/{uuid}.{ext}`（按 **UTC** 取年月）。迁移脚本自带 `DO $$ ... RAISE EXCEPTION` 自检（查 `information_schema.columns` 与 `pg_indexes`，缺任一项即失败）。
+- 理由：①为什么不从 `id` 推导 key——key 里带 UUID 是为了让「同一份文件被删后重传」不覆盖旧对象残留，用 id 推导会丢失这层隔离；②为什么必须唯一——删除走 key 不走进（`storage.delete(key)`），两个行共用一个 key 时删一个就把另一个的正文删掉了；③为什么单列而不是塞进 `media_asset` 的 `object_key` 语义——见背景，生命周期与归属都不同，硬共享只会让两边都不能独立演进。
+- 已钉住：`smoke_knowledge.sh` 第 2 节断言 `information_schema.columns` 有 `object_key` 且 `pg_indexes` 有 `ux_knowledge_doc_object_key`（**不看 Flyway 日志里的 `V11 OK`**：那行只在首次执行时打，之后每次启动只做 validate，按日志断言会把「已应用」误判成「未应用」）；`presign` 返回的 `uploadUrl` 里含该 key 且不含原文文件名。
+- 状态：生效
+
+---
+
+## D-107 朗读音色取「请求显式指定 > 平台默认」，`agent_persona` 无 `voice_code` 的缺口登记在案
+
+- 背景：契约 `POST /messages/{id}/speech` 的说明写「音色由 `agent_persona` 决定」，但 `agent_persona` 表里**没有 `voice_code` 列**（`V2` 的字段只有 `identity_text` / `personality_traits` / `background_story` / `speaking_style` / `behavior_rules` / `greeting_text` / `version_no` / `is_user_edited`）。契约这句话当前无法照做。
+- 决策：`SpeechService.synthesize` 的音色来源固定为「`SpeechRequest.voiceCode` 显式指定 > 常量 `DEFAULT_VOICE_CODE = "zh-CN-female-01"`」。**不按人格气质猜音色**，也**不为这一点新建迁移**（第 7 批的 DDL 已经开了 V11，再为音色开 V12 会把「人格决定音色」这个还要产品确认的语义提前钉死）。
+- 理由：猜音色（比如「温柔→女声、干练→男声」）比固定默认值更糟：猜错了用户没有任何地方能调，而固定默认值至少是可预期、可文档化的，且用户可以在请求里显式指定。缺口用「登记 + 默认值」处理，而不是「编一个字段语义」。
+- 已钉住：`SpeechRequest` 的类注释与 `SpeechService` 的类注释都指向本条；`smoke_media.sh` 第 11 节断言不传 `voiceCode` 时也返回 202（走默认音色）而不是 400。
+- 状态：生效
+
+---
+
+## D-108 `POST /knowledge/documents/presign` 直接返回应用层的 `PresignView`，不包成 `DocumentList`
+
+- 背景：契约的 `PresignResponse` 是**独立 schema**（`documentId` / `uploadUrl` / `expiresIn` / `method` / `headers`），与 `DocumentList` 无关。第一版为了让「响应类型都是强类型 record」统一，把它包成单元素 `DocumentList` 返回。
+- 决策：`KnowledgeDocumentController.presign` 直接返回 `KnowledgeDocumentService.PresignView`（应用层的同名 record），不套任何视图容器。
+- 理由：包成列表会让前端为了拿一个 `documentId` 去解 `items[0]`，是纯粹的噪声，而且**响应体与契约 schema 不一致**（契约说是对象，实际是数组）——这类「看起来能跑但契约对不上」的差异会在前端接 SDK 生成时直接爆掉。强类型的目的不是「所有响应都长成一种形状」，是「字段名与类型与契约一致」。
+- 已钉住：`smoke_knowledge.sh` 第 2 节按 `jget "$RESP" documentId` 直接取值成功（若被包成列表，这里取到的是空）。
+- 状态：生效
+
+---
+
+## D-109 `ux_async_job_dedup` 把 `SUCCEEDED` 也算占用，去重键必须带「代号」
+
+- 背景：`V5` 的 `ux_async_job_dedup` 条件是 `WHERE dedup_key IS NOT NULL AND status IN ('PENDING','RUNNING','SUCCEEDED')`——**`SUCCEEDED` 也算占用**，`insertIgnoreDuplicate` 的 `ON CONFLICT ... DO NOTHING` 会返回 0 并静默丢弃。原先 `complete` / `reindex` 都用固定键 `doc-parse:{documentId}`，于是一份文档**只要成功解析过一次，之后所有 reindex 都永远入不了队**：接口返回 202、文档停在 `PARSING`、块数归零、**日志里连一条失败都没有**。这个现象一直查到第 7 批冒烟才暴露。
+- 决策：所有「同一实体可能被反复处理」的任务，去重键必须带**代号**：`DocumentParseService.generationDedupKey(prefix, documentId, generation)` 生成 `{prefix}:{id}:{generation 的 epochMilli}`（`generation` 取文档的 `updatedAt`）；「同一代号内不许重复、跨代号必须能重跑」。真正只该跑一次的（如 `memory-deletion:{taskId}`）才用固定键。
+- 理由：`SUCCEEDED` 参与唯一性是为了「同一件事不要重复跑」——这个意图对「一次性动作」成立，对「可重复触发的动作」不成立。用固定键 = 把「可重复」误建成「一次性」，而失败形态是**静默的**（既不报错也不留痕），比报错难查一个数量级。这与 D-091（XADD 早于事务提交）同属「所有线索都干净」那一类缺陷：队列空、无死信、无 ERROR。
+- 已钉住：`smoke_knowledge.sh` 第 6 节 reindex 后回到 `READY` 且块数不变；该节的任务断言用 `dedup_key LIKE 'doc-parse:{id}:%'` 前缀匹配，**不再按固定键精确匹配**（否则改了键规则后断言会假红）。
+- 状态：生效
+
+---
+
+## D-110 知识空间「同名允许」按库走：撞 `ux_knowledge_space_name` 返回 1001 而不是 500
+
+- 背景：契约 `POST /knowledge/spaces` 的幂等描述写「每次调用新建一个空间（**同名允许**，以 id 区分）」，而库上有 `ux_knowledge_space_name (tenant_id, agent_id, name) WHERE deleted_at IS NULL`。两者直接冲突。
+- 决策：实现**按库走**——同一 Agent 下不允许同名空间；`KnowledgeSpaceService.create` 捕获 `DuplicateKeyException` 转成 `1001 INVALID_PARAM`，`detail` 说明「同一 Agent 下已存在名为「X」的知识空间」，不返回 500。
+- 理由：①索引已经交付，改它要新建迁移，而迁移只增不改（AGENTS §10）；②「同一 Agent 下两个同名空间」本身不是有意义的功能——用户无法在列表里区分它们，反而会以为是重复创建；③返回 500 是最差的选择：用户看不出是重名，会重试，每次都 500。
+- 已钉住：`smoke_knowledge.sh` 第 3 节同名创建得 `1001`（不是 500），且库里只有一行。
+- 状态：生效
+
+---
+
+## D-111 「失败状态」必须由独立事务（`REQUIRES_NEW`）落库，不能在会回滚的事务里写
+
+- 背景：`DocumentParseService.parseAndChunk` 与 `MediaAnalysisService.analyze` 都是 `@Transactional`，失败路径是「先 `markFailed`/`upsert` 写失败行 → 再 `throw BizException`」。Spring 在异常传播时**把整个事务回滚**，失败状态与错误信息一起消失：文档永远停在 `PARSING`、`media_analysis` 一行都没有。第 7 批冒烟里这直接表现为 `期望 FAILED 实际 PARSING`、`分析列表为空`。
+- 决策：新增两个**独立 Bean**：`DocumentFailureRecorder.markParseFailed(...)` 与 `MediaAnalysisFailureRecorder.markFailed(...)`，方法标 `@Transactional(propagation = Propagation.REQUIRES_NEW)`，把失败状态与 `parse_error` / `error_message` 写在**自己的事务**里提交；业务方法随后照常抛异常（让 `WorkerRuntime` 走重试与死信）。
+- 理由：①**为什么必须是独立 Bean**——Spring 事务靠代理，同类自调用不走代理，`@Transactional` 加在同类的私有方法上等于没写；这是最容易「看起来修了」的陷阱。②为什么用 `REQUIRES_NEW` 而不是 `NESTED`——`NESTED` 用 savepoint，外层回滚仍会带走它；`REQUIRES_NEW` 挂起外层、自己提交，外层怎么滚都带不走这行「无论如何都必须留下的事实」。③为什么不在 catch 里「先 commit 再 throw」——手动 `setRollbackOnly(false)` 之类的写法依赖 Spring 内部状态，比独立 Bean 脆弱得多。④写失败记录本身也要 try/catch（`markFailed` 里的 `upsert` 可能因约束冲突再抛）——不能让「记录失败」把「报告失败」也搞没。
+- 已钉住：`smoke_knowledge.sh` 第 7 节（假 PDF → `PARSE_FAILED` 且 `parseError` 非空）、`smoke_media.sh` 第 8 节（analyze 失败后 `media_analysis` 有 FAILED 行、列表至少 1 条）。
+- 状态：生效
+
+---
+
+## D-112 `@TableLogic` 标记的列不能用 `updateById` 写，软删必须显式 SQL
+
+- 背景：`KnowledgeSpace.deletedAt` 标了 `@TableLogic`。`KnowledgeSpaceService.delete` 原本写 `space.setStatus(STATUS_DELETED); space.setDeletedAt(Instant.now()); spaceMapper.updateById(space);` → 库里 `deleted_at` **仍为 NULL**（冒烟 `期望 1 实际 0`），于是空间「删了又没删」：列表查不到（MP 自动加 `deleted_at IS NULL`）但 `ux_knowledge_space_name` 仍被它占着，同名重建报 1001。
+- 决策：`@TableLogic` 列的状态变更一律走**手写 SQL**：`KnowledgeSpaceMapper.softDelete(tenantId, id)` 显式 `SET status='DELETED', deleted_at=now(), updated_at=now()`。字段注释里写清「本列由 `@TableLogic` 托管，不要用 `updateById` 写」。
+- 理由：MyBatis-Plus 对 `@TableLogic` 字段有专门处理，`updateById` 会把它当「逻辑删除标志」而不是普通可写列——表现是**赋值被静默忽略，不报错**。这与第 1 批的 `isEmailVerified()` 与 Lombok getter 冲突（`Illegal overloaded getter`）、`jsonb`/`inet` 缺 typeHandler 同属「ORM 的隐式行为把显式代码变成谎言」这一类；本项目的处置方式统一为：**凡是框架托管的列，状态变更都写显式 SQL**。
+- 已钉住：`smoke_knowledge.sh` 第 8 节（删除空间后 `deleted_at IS NOT NULL` 计数为 1，且同名可重建）。
+- 状态：生效
+
+---
+
+## D-113 `DELETE` 的幂等只覆盖「已删过」；跨租户/跨用户一律 1801
+
+- 背景：`DELETE /media/{id}` 契约同时写了「幂等：已删除再删返回成功」与错误码 `1801`，实现第一版把「查不到行」也当成功（`return`），于是**跨用户删除返回 200**——调用方会以为删掉了别人的东西，而 `1801` 永远不可能出现。
+- 决策：`MediaService.delete` 用 `MediaAssetMapper.findOwnedAnyState(tenantId, userId, id)`（**刻意不过滤 `deleted_at`**）区分三种情况：①查不到（真不存在 / 是别人的）→ **一律 1801**；②是我的但已 `DELETED` → 幂等成功返回、不重复投清理任务；③是我的且活着 → 判 `ref_count > 0` 则 1809，否则软删 + 投 `MEDIA_CLEANUP`。
+- 理由：①「幂等」的语义对象是**同一次删除的重试**，不是「任意 id 都返回 200」；②如果「不存在」返回 200、「是别人的」返回 1801，那这个码差就成了**探测别人 id 是否存在的信道**（AGENTS §9 第 2 条：跨租户一律 404、不泄露存在性）；③`findOwned` 带 `deleted_at IS NULL` 会永远查不到「已删过」这种，导致幂等分支根本走不到。
+- 已钉住：`smoke_media.sh` 第 12/14 节（跨租户读、跨用户删都是 1801；重复删除返回 200 且不新增清理任务）。
+- 状态：生效
+
+---
+
+## D-114 `message_part` 对父表与每个分区各有一条无 `ON DELETE` 的外键——物理删会话必须先删分段
+
+- 背景：`DELETE /conversations/{id}?mode=hard` 一直 500。根因是 `message_part` 上有 **17 条外键**：`fk_message_part_message (message_id, tenant_id) REFERENCES message(id, tenant_id)` **没有声明 `ON DELETE CASCADE`**（即 `NO ACTION`），而 `message` 是分区表，PG 又为 16 个分区各自动生成了一条 `message_part_message_id_tenant_id_fkeyN`。删 `message_p5` 的行在存在分段时必然撞 `FK ... on table "message_part"`。这个缺陷一直到第 7 批媒体冒烟才暴露——**之前没有任何用例走过 `mode=hard`**（软删只打 `deleted_at`，碰不到外键）。
+- 决策：`ConversationService.delete` 的 hard 分支固定三步顺序：①`messagePartMapper.listMediaIdsByConversation(...)` 取媒体 id 并 `mediaRefCounter.release(...)`；②`messagePartMapper.hardDeleteByConversation(...)`；③`messageMapper.hardDeleteByConversation(...)` + `conversationMapper.hardDelete(...)`。不为外键补 `ON DELETE CASCADE`（那要新建迁移且会静默删数据）。
+- 理由：①顺序不能反——先删 message 行会撞外键；②为什么第①步在删除**之前**：抹掉分段之后就再也没有任何记录能证明「这张图曾经属于哪条消息」，那些媒体会永远显示「被引用」（`ref_count` 卡在 1），用户删不掉（1809 挡着，而他确实已经把唯一的引用删了）；③为什么不在 DDL 上加 `CASCADE`：级联删除是**静默**的，17 条外键里任何一条将来被误加都会让「删会话」变成「悄悄删掉一堆分区数据」，显式三步至少每一步都能在日志里被看到。
+- 已钉住：`smoke_media.sh` 第 12 节（带图建消息 → `ref_count=1` → 删媒体 1809 → 硬删会话 200 → `ref_count=0` → 删媒体成功）。
+- 状态：生效
+
+---
+
+## D-115 `ref_count` 的加减点与「不因计数失败而阻断主流程」
+
+- 背景：第 7 批做媒体删除保护时发现，`ref_count` 在整个仓库里**只有 Mapper 定义、没有任何调用点**（`grep -rn 'increaseRef\|decreaseRef'` 除定义外零命中）——它是 0，所以 1809 永远不触发，媒体清理会把还在被消息引用的图删掉。而当时的冒烟用 `UPDATE media_asset SET ref_count = 1` 手工拨，证明的只是「读它并拒绝」这半条。
+- 决策：新增 `application/media/MediaRefCounter`（`acquire(tenantId, mediaIds)` / `release(tenantId, mediaIds)`），**只有两个调用点**：①`ChatService` 在消息分段落库**之后** `acquire`；②`ConversationService` 物理删会话时（删分段**之前**）`release`。两处都**不校验返回值、不因异常中断主流程**（`increaseRef` 命中 0 行只 `log.warn`、异常只 `log.error`）。
+- 理由：①为什么在落库之后加——先加后插的话，插入失败会留下一张「被引用」但其实没有任何消息指向它的图，用户永远删不掉（1809）；②为什么单独成类而不放 `MediaService`——`MediaService` 已依赖 `jobQueue`/`storage`/`planResolver`，让 `ChatService` 依赖整个媒体服务会把对象存储客户端拖进每一条发消息的路径；③为什么不校验返回值——`increaseRef` 命中 0 行只在「校验通过」与「落库」之间被删的极端竞态下出现，表现为那张图变孤儿、到期被清理任务收走；为此让整条发消息失败不划算（用户已经在等回复）。这是一个**有意识的取舍**：计数是优化，不是正确性边界。
+- 已钉住：`smoke_media.sh` 第 12 节**不再手改库**，走真实链路（发带图消息 → `ref_count=1` → 1809 → 硬删会话 → `ref_count=0`）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

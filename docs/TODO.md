@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 6 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 7 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -303,13 +303,38 @@
 
 ### 阶段 6 第 6 批遗留待决
 
-- [ ] **M1 本环境无 embedding 上游**：3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model not found`）。语义检索走 1509、向量真实落库路径未跑通。**需有 embedding 上游的环境补一次真实检索验证**（R-EXT-09，AGENTS §5 禁令 10）
+- [ ] **M1 本环境无 embedding 上游**：3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model not found`）。语义检索走 1509、向量真实落库路径未跑通。**需有 embedding 上游的环境补一次真实检索验证**（R-EXT-09，AGENTS §5 禁令 10）。→ **第 7 批复查：仍未解决，且现在同时挡住知识库检索（见 K2）**
 - [ ] **M2 `model_usage.amount` 恒 `ZERO`**：有计量记录无金额。第 8 批（订阅/额度/用量）补
 - [ ] **M3 `SCOPE_FULL_ACCOUNT` 删除未实现**：`ck_async_job_type` 也没有 `MEMORY_DELETE`（沿用 D-095 的载荷分派）。第 8 批账号域补
 - [ ] **M4 记忆抽取只取 8 个候选**（`MAX_CANDIDATES=8`）：超长对话可能漏掉后段事实。观察真实分布再调
 - [ ] **M5 额度并发仍无压测**：R-ARC-04 未关闭，与第 8 批一并做
 - [ ] **`ck_async_job_type` 已用满 10 个值**：第 7 批若要新 JobType 必须先上迁移（`DOCUMENT_PARSE` / `EMBEDDING` / `MEDIA_CLEANUP` 已有，够用）
 - [ ] **`JobType` 语义从「任务种类」退化成「任务通道」**（D-095）：查 `JobType.values()` 不再等于"系统里有多少种任务"。若后续分派复杂度上升，考虑加 `payload.kind` 显式字段
+
+### 第 7 批：知识库与媒体 + 真实 JobHandler + 对象存储（实际交付 27 个端点）
+
+- [x] **知识空间 4 端点**：`GET/POST /knowledge/spaces`、`GET/DELETE /knowledge/spaces/{id}`（1501 不存在；同名撞唯一索引返 1001，D-110）
+- [x] **知识文档 6 端点**：`GET /knowledge/spaces/{id}/documents`（游标分页）、`POST /knowledge/documents/presign`（1503/1504/1505/1506 四道校验 + 同哈希复用）、`POST /knowledge/documents/{id}/complete`（HEAD 校验 + 投递解析任务）、`GET/DELETE /knowledge/documents/{id}`、`POST /knowledge/documents/{id}/reindex`（1502/1510）
+- [x] **检索 1 端点**：`POST /knowledge/search`，向量 + `ILIKE` 双路召回、`0.7*vector + 0.3*keyword` 融合（D-100）；无 embedding 上游时明确 1509
+- [x] **媒体 8 端点**：`POST /media/presign`、`POST /media/{id}/complete`（剥 EXIF + 以存储侧大小为准）、`GET/DELETE /media/{id}`（1809 引用保护）、`POST /media/{id}/analyze`（多模态，D-105）、`GET /media/{id}/analysis`、`POST /media/{id}/transcribe`、`GET /media/{id}/transcription`
+- [x] **语音 2 端点**：`POST/GET /messages/{id}/speech`（202 + retryAfter；1807 时文本仍可读）
+- [x] **后台 3 端点**（`diewei-admin` 首次有纵向切片）：`GET /admin/knowledge/jobs`（`payloadKeys` 只给键名）、`GET /admin/knowledge/storage`、`GET /admin/cleanup-tasks`（D-104）
+- [x] **对象存储从零建起**：`StorageGateway` 端口（common）+ `S3StorageGateway`（security）+ `diewei.storage.*` 配置，预签名直传、服务端零字节中转（D-101）
+- [x] **四个真实 JobHandler**：`DocumentParseJobHandler`（PDFBox 2.0.4 + POI，切块 800/重叠 120，D-102）、`DocumentEmbeddingJobHandler` 扩 `target=CHUNK`、`MediaCleanupJobHandler`、`AsrJobHandler`/`TtsJobHandler`（无供应商时明确 1806/1807，不编造）
+- [x] **V11 迁移**：`knowledge_document.object_key` + 部分唯一索引（D-106），迁移数 10 → 11
+- [x] **补真实功能缺口**：`ref_count` 全仓零调用点（1809 永不触发）→ `MediaRefCounter` 真实链路（D-115）；`mode=hard` 删会话一直 500（17 条外键）→ 三步顺序（D-114）
+
+### 阶段 6 第 7 批遗留待决
+
+- [ ] **K1 本环境网关不接受图片输入**：三个模型对 `image_url` 全部 400（`workbuddy/hy4flash-free` 明确报 `unsupported_image`），`/v1/models` 的 `modalities.input` 只是路由组元数据。`analyze` 只验证了失败路径与 1605 翻译。**需换支持 VISION 的上游补一次真实分析**（R-EXT-10）
+- [ ] **K2 本环境仍无 embedding 上游**（第 6 批 M1 未关闭）：`POST /knowledge/search` 稳定 1509，**向量召回 / HNSW / `halfvec` 读写 / 融合排序的真实效果一条都没验证过**（R-EXT-09，现在它同时挡住记忆与知识库两条路）
+- [ ] **K3 ASR / TTS 无供应商**：`transcribe` / `speech` 只返回 1806 / 1807。接真实供应商后再验证（TBD-02）
+- [ ] **K4 WEBP 不剥 EXIF**：`ImageSanitizer` 只处理 JPEG/PNG。手机拍的 WEBP 仍会把 GPS 坐标留在对象存储里（R-SEC-07）。删 WEBP 的 EXIF chunk 要重算 RIFF 长度与 chunk 顺序，风险大于收益，先观察真实上传类型分布
+- [ ] **K5 无 `pg_trgm` GIN 索引**：`knowledge_chunk.content ILIKE` 目前走顺序扫。千级切片可接受，数据量上来前加索引
+- [ ] **K6 未配 `diewei.storage.endpoint` 时整个应用起不来**：`S3StorageGateway` 用 `@ConditionalOnProperty(matchIfMissing=false)`，而 `KnowledgeDocumentService` 构造器注入 `StorageGateway`。本地有 yml 默认值不受影响，**多环境部署与运维文档必须写明**（或改成条件注入 + 启动时告警）
+- [ ] **K7 `AgentPersona` 无 `voice_code` 字段**：契约「音色由 agent_persona 决定」无法照做，当前取「请求显式指定 > 平台默认」（D-107）。要真正实现需加列（迁移）+ 人格编辑接口
+- [ ] **K8 `ck_async_job_type` 仍已用满 10 个值**：第 7 批的四个 job 类型都在枚举里，未新增值。第 8 批若要新类型必须先上迁移
+- [ ] **K9 知识空间「同名允许」与库上唯一索引冲突**：实现按库走，契约措辞未改（D-110）。若产品坚持允许同名，需改 `tools/api/` 的幂等描述并新建迁移去掉 `ux_knowledge_space_name`
 
 ---
 

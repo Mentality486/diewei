@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-05（第 6 批：记忆与用户认知 + 人格生成 + 异步任务链路）
-**当前阶段**：阶段 6（模块开发）第 6 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 7 批（知识库与媒体 + 真实 JobHandler）
+**最后更新**：2026-12-05（第 7 批：知识库与媒体 + 真实 JobHandler + 对象存储）
+**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成，等待用户审核**
+**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（6/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（7/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -929,6 +929,162 @@ data:{"identityText":"我是小迭，一个陪你处理事情的工作搭档。�
 
 ---
 
+## 五之十、阶段 6 完成明细（第 7 批：知识库与媒体 + 真实 JobHandler + 对象存储）
+
+> 完成时间：2026-12-05　门禁：`bash database/scripts/gate_stage6_batch7.sh` → `ALL_GATES_PASSED`
+> 验收报告：`docs/05-engineering/STAGE6_BATCH7_ACCEPTANCE_REPORT.md`
+
+### 5j.1 为什么这一批要先补存储再补功能
+
+前六批的数据全在 PostgreSQL 里：记忆是行、消息是行、会话是行。这一批第一次出现**大对象**——一份 PDF 可能 20MB，一段录音 25MB。把它们塞进 `bytea` 会让备份、复制、连接内存三件事同时变坏。
+
+所以这一批的次序是「先有能放字节的地方，再谈怎么用字节」：`StorageGateway` 端口 → S3 实现 → 三个 `diewei.storage.*` 配置 → 才能谈预签名、解析、转写。**仓库此前一行 S3 代码都没有**（`grep -rn 'aws\|s3' --include=*.java` 零命中），`diewei-security/pom.xml` 也没有 AWS SDK 依赖，`diewei-admin` 从阶段 5 起只有 `pom.xml`、目录里一行 Java 都没有。这一批同时点亮了这两块空地。
+
+### 5j.2 产出
+
+**27 个端点**（计划 25，实际拆细后 27）：
+
+| 组 | 数量 | 端点 |
+| --- | --- | --- |
+| 知识空间 | 4 | `GET/POST /knowledge/spaces`、`GET/DELETE /knowledge/spaces/{id}` |
+| 知识文档 | 6 | `GET /knowledge/spaces/{id}/documents`、`POST /knowledge/documents/presign`、`POST /knowledge/documents/{id}/complete`、`GET/DELETE /knowledge/documents/{id}`、`POST /knowledge/documents/{id}/reindex` |
+| 检索 | 1 | `POST /knowledge/search` |
+| 媒体 | 8 | `POST /media/presign`、`POST /media/{id}/complete`、`GET/DELETE /media/{id}`、`POST /media/{id}/analyze`、`GET /media/{id}/analysis`、`POST /media/{id}/transcribe`、`GET /media/{id}/transcription` |
+| 语音 | 2 | `POST/GET /messages/{id}/speech` |
+| 后台 | 3 | `GET /admin/knowledge/jobs`、`GET /admin/knowledge/storage`、`GET /admin/cleanup-tasks` |
+
+**新增 72 个 Java 文件 / 8893 行**：
+
+- `diewei-domain` 9 文件 701 行：`domain/knowledge/` 3 实体 + 5 Mapper + 2 投影，`domain/media/` 6 实体 + 6 Mapper，`domain/system/` `JobExecutionLog` + Mapper
+- `diewei-application` 14 文件：`application/knowledge/` 9 类，`application/media/` 10 类，`application/admin/` 5 类
+- `diewei-api` 8 文件：`KnowledgeSpaceController` / `KnowledgeDocumentController` / `MediaController` / `SpeechController` + 9 个 DTO
+- `diewei-admin` 2 文件：`AdminKnowledgeController` / `AdminCleanupController`（**该模块首次有纵向切片**）
+- `diewei-worker` 4 文件 536 行：`DocumentParseJobHandler` / `MediaCleanupJobHandler` / `AsrJobHandler` / `TtsJobHandler`
+- `diewei-common` 1 文件 128 行：`StorageGateway` 端口
+- `diewei-security` 2 文件：`StorageProperties` / `S3StorageGateway`
+
+**改动 16 个已有文件 `+504 / -13`**：`ModelProviderAdapter` +`imageUrls` 三参（D-105）、`OpenAiCompatibleAdapter` +多模态 content、`ChatService` +`MediaRefCounter.acquire`、`ConversationService` +`release` 与硬删三步顺序、`MemoryEmbeddingJobHandler` +`target=CHUNK` 分支、`SubscriptionPlan` +两个兜底方法、`MessagePartMapper` +2 方法、`AsyncJobMapper`、`ModelService` +公共能力访问器、两只 `pom.xml`、`application.yml`。
+
+规模：main **342 文件 / 37027 行**（+70 / +8733），test **21 文件 / 3797 行**（+2 / +466），单测 **225 用例**（+29）。**新增迁移 1 份**（`V11__knowledge_doc_object_key.sql`），累计 **11 份**。
+
+### 5j.3 十七个决策（D-099~D-115）
+
+| 编号 | 决策 |
+| --- | --- |
+| D-099 | 库↔契约七处枚举错位集中到 `KnowledgeMappings` / `MediaMappings` 两个纯静态类，未知值原样透传 |
+| D-100 | 关键词检索用 `ILIKE` 粗排（库无中文分词器），融合权重 `0.7*vector + 0.3*keyword`；无向量直接 1509 不降级 |
+| D-101 | 对象存储走预签名直传、服务端零字节中转；端口放 `common`、实现放 `security` |
+| D-102 | 解析用本地 PDFBox 2.0.4 + POI，切块 800 字 / 重叠 120，不调模型；解析与向量化拆成两个 job |
+| D-103 | 分析按 `ux_media_analysis` upsert；`ref_count` 只在消息引用时递增 |
+| D-104 | 后台三端点落 `diewei-admin`，只读且永不返回正文；`payloadKeys` 只给键名不给值 |
+| D-105 | 带图消息在归一化模型上表达为 `GatewayMessage.imageUrls`，由适配器翻成 OpenAI 数组 content |
+| D-106 | 知识库文档自己记 `object_key`（V11），不复用 `media_asset`（生命周期与归属都不同） |
+| D-107 | 朗读音色取「请求显式指定 > 平台默认」；`agent_persona` 无 `voice_code` 的缺口登记在案 |
+| D-108 | `presign` 直接返回 `PresignView`，不包成 `DocumentList`（包成列表与契约 schema 不符） |
+| D-109 | `ux_async_job_dedup` 把 `SUCCEEDED` 也算占用 → 去重键必须带「代号」才能重跑 |
+| D-110 | 知识空间「同名允许」按库走：撞唯一索引返回 1001 而不是 500 |
+| D-111 | 失败状态必须由独立 Bean 的 `REQUIRES_NEW` 事务落库，不能在会回滚的事务里写 |
+| D-112 | `@TableLogic` 标记的列不能用 `updateById` 写，软删必须显式 SQL |
+| D-113 | `DELETE` 的幂等只覆盖「已删过」；跨租户/跨用户一律 1801 |
+| D-114 | `message_part` 有 17 条外键且父表无 `ON DELETE` → 物理删会话必须先删分段 |
+| D-115 | `ref_count` 只在两处加减，且不因计数失败而阻断主流程 |
+
+### 5j.4 补齐的五个真实缺口（不是新增需求，是本该有而没有的）
+
+| 缺口 | 现象 | 修法 |
+| --- | --- | --- |
+| **`ref_count` 全仓零调用点** | `grep -rn 'increaseRef\|decreaseRef'` 除 Mapper 定义外**零命中**——它是 0，所以 1809 永不触发，清理任务会删掉还在被消息引用的图 | 新建 `MediaRefCounter`，两个真实调用点（`ChatService` 落库后 `acquire`、`ConversationService` 删分段前 `release`） |
+| **`DELETE /conversations?mode=hard` 一直 500** | 此前**没有任何用例走过该路径**（软删只打 `deleted_at`，碰不到外键） | `message_part` 17 条外键的删除顺序：release → 删分段 → 删消息 → 删会话 |
+| **`GatewayMessage` 没有图片字段** | 图片根本发不到上游，接口能调但永远只发文字 | `GatewayMessage` 加 `imageUrls` + 适配器翻译成数组 content |
+| **`knowledge_document` 没有 `object_key`** | 上传的字节无处可寻，`complete` 无从 HEAD、解析无从读 | V11 迁移补列 + 部分唯一索引 |
+| **`diewei-admin` 零 Java** | 后台三个端点无处安放 | 2 个 Controller，AR-07 的字段禁令第一次真正生效 |
+
+### 5j.5 本批最硬的一条：失败状态被自己回滚掉
+
+`DocumentParseService.parseAndChunk` 与 `MediaAnalysisService.analyze` 都是 `@Transactional`，失败路径是「先 `markFailed` 写失败行 → 再 `throw`」。Spring 在异常传播时**把整个事务回滚**，失败状态与错误信息一起消失。
+
+现象是：文档**永远停在 `PARSING`**、`media_analysis` **一行都没有**、`parse_error` 永远是空的，而日志里只有一条「解析失败」的 WARN 看起来完全正常。
+
+修复的形态值得记住：新增 `DocumentFailureRecorder` / `MediaAnalysisFailureRecorder` **两个独立 Bean**，方法标 `@Transactional(propagation = Propagation.REQUIRES_NEW)`。
+
+两个容易踩的点：
+
+1. **必须是独立 Bean**。Spring 事务靠代理，同类自调用不走代理——`@Transactional` 加在同类方法上等于没写，「看起来修了但没生效」。
+2. **不能换成 `NESTED`**。`NESTED` 用 savepoint，外层回滚仍会带走它；`REQUIRES_NEW` 挂起外层、自己提交，外层怎么滚都带不走这行「无论如何都必须留下的事实」。
+
+同一批还撞上两个同族的 ORM 隐式行为：
+
+- **`@TableLogic` 列的软删不能用 `updateById`**：赋值被静默忽略，`deleted_at` 仍 NULL，空间「删了又没删」——列表查不到但唯一索引仍被它占着，同名重建报 1001。
+- **`ux_async_job_dedup` 把 `SUCCEEDED` 也算占用**：固定去重键 `doc-parse:{id}` 让文档**只要成功解析过一次，之后所有 reindex 都永远入不了队**——接口返回 202、文档停在 `PARSING`、块数归零、**日志里连一条失败都没有**。
+
+这三个缺陷的共同点是：**所有直观线索都是干净的**（无异常、无 ERROR、响应码正确），真相只在「库里的状态与接口的承诺不一致」这一层。排查手段只有一个：不信响应码，直接查库。这与第 6 批的 XADD 早于事务提交（D-091）是同一个家族的坑。
+
+### 5j.6 四个冒烟脚本自身的假断言（第六次复现"测试自身出错"）
+
+| 断言 | 为什么错 |
+| --- | --- |
+| `check_true "…" && echo True \|\| echo True` | **两边都 True，永不红**——这类断言写出来就已经失效，且看不出失效 |
+| `mc stat 'local/diewei/...'` | `mc` 的 `local` 别名指向 `localhost`，用它访问桶报 `AccessDenied`。改用 `probe` 别名（容器内 `mc alias set probe http://127.0.0.1:9000 …`） |
+| 桶删除判定「退出码非 0」 | 403 也是非零退出码，会误判成功。改为解析 `--json` 输出的 `status` 字段 |
+| reindex 任务按固定去重键精确匹配 | 改成 `LIKE 'doc-parse:{id}:%'` 前缀匹配。**否则改了键规则（D-109）之后断言会假红** |
+
+另有两处「因为环境缺口而误红」：`worker 日志无 ERROR` 把假 PDF 的**预期** `PARSE_FAILED` 也算进来（排除 `DOCUMENT_PARSE`）；`analyze` 恒 500 其实不是代码错，是**网关三个模型全部不接受图片输入**（R-EXT-10）。
+
+### 5j.7 门禁与冒烟
+
+| 组 | 内容 | 结果 |
+| --- | --- | --- |
+| 1 | `mvn -o -B test`（含 ArchUnit AR-01~AR-08） | **225 用例全绿** |
+| 2 | `mvn -o -B clean package -DskipTests` | jar **95036790** 字节 |
+| 3 | 三个生成器 `--check` | 157 接口 / 111 错误码 / 219 schema |
+| 4 | `pnpm build` | 通过（4.31s） |
+| 5 | `flutter analyze` + `flutter test` | No issues / 2 passed |
+| 6 | `smoke_knowledge.sh` | **PASS=86 FAIL=0**（10 节） |
+| 7 | `smoke_media.sh` | **PASS=82 FAIL=0**（14 节） |
+| 8 | 上游与对象存储探活 | `GATEWAY_MODELS` 3 个可用；`EMBEDDINGS_ENDPOINT_HTTP=404`、`VISION_INPUT_HTTP=400` 属已知环境缺口；`S3_HEALTH=200`、`S3_BUCKET_PROBE=403`（桶已建、探针用只读凭据） |
+
+### 5j.8 真实上游与真实对象存储实测
+
+对象存储这一批是**真打通的**：`gate_stage6_batch7.sh` 第 8 组直接 `curl -X PUT` 打预签名 URL 上传真实字节，再让解析链路把它读出来解析成块——预签名不可用会立刻红，不是构造数据。
+
+图片分析则**打不通**，且原因不在代码：
+
+```
+POST /v1/chat/completions  {messages:[{role:user,content:[{type:text…},{type:image_url…}]}]}
+group/never-stuck              → 400 invalid_request_error
+workbuddy/deepseek-v4.1-flash  → 400 invalid_request_error
+workbuddy/hy4flash-free        → 400 … model provider's code unsupported_image
+/v1/responses、/v1/messages    → 同样 400
+```
+
+`/v1/models` 里三个模型都声明了 `modalities.input: ["text","image"]`，**但实际后端不接受**——声明只是路由组的元数据。这条登记为 **R-EXT-10**，与第 6 批的 R-EXT-09（无 embedding 上游）同一类：「契约要求的能力在当前环境无法验证」。
+
+代码侧因此做了一次真实修正：`MediaAnalysisService` 原本只 catch `BizException`，而网关按 D-079 只抛 `ModelUpstreamException`，于是上游 400 落到 `@ExceptionHandler(Exception.class)` 变成 `1007 INTERNAL_ERROR`——用户看到「服务器内部错误」，完全无法判断是「这个模型不支持图片」。现在按 `e.upstreamStatus() == 400` 翻译成 `MODEL_LACKS_VISION (1605)`。
+
+### 5j.9 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| K1 | **本环境网关不接受图片输入** | `analyze` 只能验证失败路径，真实多模态结果未跑通 | 换支持 VISION 的上游后补一次真实分析（R-EXT-10） |
+| K2 | **本环境无 embedding 上游**（第 6 批遗留） | 知识库检索只验证了 1509 失败路径，向量召回未真跑 | 同上（R-EXT-09） |
+| K3 | **ASR / TTS 无供应商** | `transcribe` / `speech` 只返回 1806 / 1807 | 第 8 批或阶段 7 接真实供应商 |
+| K4 | WEBP 不剥 EXIF | 仅 JPEG/PNG 剥了；WEBP 的地理位置仍会留在对象里 | 观察真实上传类型分布再决定 |
+| K5 | 无 `pg_trgm` GIN 索引 | 千级切片下顺序扫可接受 | 数据量上来前加 |
+| K6 | `@ConditionalOnProperty` 意味着未配 `diewei.storage.endpoint` 时整个应用起不来 | 单机演示不受影响（yml 有默认值） | 写进运维文档；多环境部署时必配 |
+
+### 5j.10 风险变化
+
+| 风险 | 变化 |
+| --- | --- |
+| **R-ARC-09 / R-EXT-08** | 保持已关闭（第 6 批） |
+| R-EXT-09 无 embedding 上游 | **保持开放**，本批再次确认（`/v1/embeddings` 404），且现在它同时挡住知识库检索 |
+| **新增 R-EXT-10 网关不接受图片输入** | 媒体分析的真实结果无法验证（禁令 10：不编造未验证的第三方能力） |
+| 新增：「事务内写失败状态会被回滚」类缺陷 | 已由 D-111 钉住范式（独立 Bean + `REQUIRES_NEW`），后续所有失败落库点必须是这个形态 |
+| 新增：「框架托管列被静默忽略」类缺陷 | 已由 D-112 钉住（`@TableLogic` 列一律显式 SQL），与 `isXxx()` / JSONB / `inet` 三个老坑归入同一处置方式 |
+| 新增：唯一索引参与 `SUCCEEDED` 导致任务永久入不了队 | 已由 D-109 钉住（去重键必须带代号） |
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -963,7 +1119,7 @@ data:{"identityText":"我是小迭，一个陪你处理事情的工作搭档。�
 
 ## 七、下一步（阶段 6 后续批次）
 
-阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）、第 4 批（Agent 设置与模型配置）与第 5 批（会话与消息 + SSE 流式 + BYOK + 首个真实上游网关）已完成。
+阶段 6 是「模块开发（11 批）」，出口条件：每批 DoD 通过。第 1 批（认证纵向切片）、第 2 批（限流 + 会话安全加固）、第 3 批（Agent 与人格）、第 4 批（Agent 设置与模型配置）、第 5 批（会话与消息 + SSE 流式 + BYOK + 首个真实上游网关）与第 7 批（知识库与媒体 + 对象存储）已完成。
 
 **批次表在 2026-12-04 做过一次重排**：原第 6 批是「模型网关 + Provider 适配器」，但网关是第 5 批流式的必要条件（没有 `ModelGateway` 实现就没有上游可流），已随第 5 批一起做掉（见 §五之八）。因此后续批次整体前移一格，并把原本挤在最后的知识库与媒体拆成独立一批——它们是本项目仅有的两个「异步 + 对象存储」场景，与记忆（同步、纯 PG + pgvector）放在一起会让一批里同时出现三种存储语义，出了问题难以定位。
 
@@ -974,9 +1130,9 @@ data:{"identityText":"我是小迭，一个陪你处理事情的工作搭档。�
 | 3 | ✅ 第 3 批 | Agent 域：CRUD + 归档/恢复/软删 + 人格版本与回滚 + 默认 Agent + 成长档案（10 个端点，`POST /personas/generate` 见 D-070） | `API_SPEC.md:473-711` |
 | 4 | ✅ 第 4 批 | 模型目录 + Agent 用途级模型绑定（CHAT 走能力校验、五种辅助用途、BYOK 绑定校验）+ **`agent_setting` 七项可调项读写**，共 6 个端点 | `V2:132-149`、`V4:28-150` |
 | 5 | ✅ 第 5 批 | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四端点+ **模型网关与 Provider 适配器**（原第 6 批内容），共 18 个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04、`MODULE_DESIGN.md` §7 |
-| 6 | **第 6 批** | **记忆与用户认知**（记忆 CRUD + 确认/拒绝 + 冲突裁决 + 三种删除粒度）+ 补做 `POST /personas/generate`（D-070），10 个端点 | `API_SPEC.md` memories 段、`V3` |
-| 7 | 第 7 批 | 知识库与媒体（预签名上传、文档解析与切分、pgvector 检索、媒体生命周期）+ 真实 JobHandler | `API_SPEC.md` knowledge/media 段、`job` 表、Redis Stream |
-| 8 | 第 8 批 | 订阅、额度、用量与账号（含注销冷静期与撤销、数据导出），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
+| 6 | ✅ 第 6 批 | **记忆与用户认知**（记忆 CRUD + 确认/拒绝 + 冲突裁决 + 三种删除粒度）+ 补做 `POST /personas/generate`（D-070）+ 异步任务链路从零建起，15 个端点 | `API_SPEC.md` memories 段、`V3` |
+| 7 | ✅ 第 7 批 | **知识库与媒体**：对象存储预签名直传 + 文档解析切块 + 混合检索 + 媒体生命周期 + 四个真实 JobHandler + 后台三端点，27 个端点 | `API_SPEC.md` knowledge/media 段、`V3`、`V4`、Redis Stream |
+| 8 | **第 8 批** | 订阅、额度、用量与账号（含注销冷静期与撤销、数据导出），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
 | 9 | 第 9 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC 到按钮级，54 个端点 | `ADMIN_PAGE_LIST.md` |
 | 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |

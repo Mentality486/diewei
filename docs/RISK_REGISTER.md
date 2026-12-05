@@ -19,16 +19,16 @@
 | R-DLV-01 | 11 批顺序交付，前批问题累积到集成测试爆发 | 集成期返工，交付延期 |
 | R-DLV-04 | 假交付（空目录/静态页/Mock 冒充真实调用） | 验收失效，后期全部重做 |
 
-## 二、当前最紧的三件事（阶段 6 第 7 批开工前）
+## 二、当前最紧的三件事（阶段 6 第 8 批开工前）
 
-1. **R-EXT-09 本环境没有 embedding 上游，向量化路径未真跑通（新增，第 6 批产生）**。第 6 批把向量化链路从入队到 handler 全部实现，但 3425 网关**没有 embedding 模型**：`POST /v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model [deepseek-v4.1-flash] not found`）。因此 `MemoryVectorizer` 在本环境只能稳定抛 `1509 EMBEDDING_FAILED`——冒烟第 16 节断言「语义检索必须 1509 不是 500」，等于只验证了**失败路径**。第 7 批的知识库检索完全建立在向量之上，开工前必须解决：或找到带 embedding 的上游，或在契约上明确「无向量时的降级检索」（当前没有）。
-2. **R-ARC-04 额度并发仍未压测（连续 5 批未关闭）**：`reserve → settle/release` 配对完整（取消、重生成、reaper 三条路径都退预扣，冒烟实测 `reserved=0`），`QuotaService` 是乐观锁 + 3 次重试 + 触发器重算。**但没有并发压测**——所有冒烟都是串行。第 6 批新增了 `MEMORY_EXTRACT` 每轮入队（D-093），它同样是扣额度的路径，并发面比之前更大。第 7 批前建议做一次 50 并发压测，确认 `ck_quota_nonneg` 从未被触发。
-3. **`ck_async_job_type` 已用满 10 个值，新任务类型必须先上迁移**：第 6 批用 D-095 的载荷分派绕过了这个限制（记忆删除复用 `DELETION`、向量化复用 `EMBEDDING`），但第 7 批的 `DOCUMENT_PARSE` / `MEDIA_CLEANUP` 虽然已在枚举里，**再要新增就得改约束 + 重跑迁移**。同时 `JobType` 的语义已从"任务种类"退化成"任务通道"，`JobType.values()` 不再等于"系统里有多少种任务"——这是 D-095 的已知代价。
+1. **R-EXT-09 本环境没有 embedding 上游（第 6 批新增，第 7 批仍未解决）**。3425 网关的 `POST /v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model [deepseek-v4.1-flash] not found`）。第 7 批的知识库检索**完全建立在向量之上**，实测 `POST /knowledge/search` 在本环境稳定返 `1509 EMBEDDING_FAILED`（`smoke_knowledge.sh` 第 9 节按设计断言这一点，D-100 明确「不降级为纯关键词」）。**向量召回、HNSW 索引、`halfvec` 读写、融合排序的真实效果一条都没验证过**——只验证了失败路径与权重计算。
+2. **R-EXT-10 本环境网关不接受图片输入（第 7 批新增）**。三个模型全部 400：`group/never-stuck` / `workbuddy/deepseek-v4.1-flash` 返 `invalid_request_error`、`workbuddy/hy4flash-free` 返 `unsupported_image`；`/v1/responses` 与 `/v1/messages` 同样 400。`/v1/models` 里的 `modalities.input: ["text","image"]` 只是路由组元数据，**实际后端不支持**。因此 `POST /media/{id}/analyze` 的真实结果无法验证，冒烟第 8 节断言的是「失败被正确翻译成 1605 并落 FAILED 行」。
+3. **R-ARC-04 额度并发仍未压测（连续 6 批未关闭）**：`reserve → settle/release` 配对完整、三条退预扣路径都跑过，但**所有冒烟都是串行**。第 7 批新增了「图片分析按 `chat.send` 计费」与「每份文档的 `EMBEDDING` 入队」两条扣额度路径，并发面继续扩大。第 8 批是订阅/额度/用量批，**开工前必须先压测**，否则整批都在未验证的地基上。
 
-> **已关闭 2 条（第 6 批）**：①R-EXT-08「`fallback_model_id` 记账主体未定」——D-092 用 `ModelRoute.credentialMode` 区分，备用模型按同一 purpose 解析，BYOK 记用户、平台记平台；②R-ARC-09「记忆抽取时机未定」——D-093 定为每轮结算后异步入队，幂等键绑用户消息。
-> **已新增 1 条**：R-EXT-09「无 embedding 上游，向量化未真跑通」（P1，第 7 批开工前必须解决）。
-> **已缓解 1 条**：R-DLV-04「假交付」——第 6 批的 15 个端点、3 个 handler、`JobQueue` 全部有端到端断言（107 + 32），且 `smoke_worker.sh` 用真实上游的 1509 稳定失败作为重投路径的探针，不存在"实现完成但没跑过"的路径。
-> **另修复 1 条隐性缺陷**：记忆此前**从未注入上下文**（`composeSystemPrompt` 里完全没有注入逻辑），功能是半截的；D-094 + `ChatServiceInjectionRulesTest` 5 用例已钉住。
+> **已关闭 0 条（第 7 批）**：本批没有风险条目被完全关闭——R-EXT-09 变得更严重（现在同时挡住知识库检索），R-EXT-10 是新的同族缺口。
+> **已新增 2 条**：R-EXT-10「网关不接受图片输入」（P1）、R-SEC-07「EXIF 地理位置残留面」（P2，WEBP 未剥）。
+> **已缓解 3 条**：①R-SEC-03「管理员越界读隐私」——后台三端点落地时把「不 SELECT 正文列」写进 SQL（D-104），`payloadKeys` 只给键名；②R-DLV-04「假交付」——27 端点全部有端到端断言（86 + 82），且预签名上传是真 `curl -X PUT` 打真实 MinIO，不是构造数据；③R-ARC-07「媒体误删」——`ref_count` 此前**全仓零调用点**（1809 永不触发），本批补上真实链路（D-115）并实测「引用中删不掉 → 释放后可删」。
+> **另修复 2 条隐性缺陷**：`DELETE /conversations?mode=hard` 一直 500（`message_part` 17 条外键，此前无任何用例走过该路径，D-114）；失败状态被自身事务回滚掉（文档永远停在 `PARSING`，D-111）。
 
 ## 三、按类别的分布
 
@@ -36,13 +36,13 @@
 | --- | --- | --- |
 | 环境与工具链 | 4 | Flutter/pnpm/psql 缺失、无 macOS |
 | 产品范围与需求 | 4 | 体量过大、范围蔓延、单 Agent 限制、价格未定 |
-| 技术架构 | 10 | 记忆质量、上下文裁剪、流式状态机、并发扣费、pgvector 性能、异步任务、媒体误删、Agent 限额并发（R-ARC-08）、**无 embedding 上游（R-EXT-09，第 6 批新增）**、备用模型切换缺位（R-EXT-08，记账口径已由 D-092 定，仅切换逻辑未做） |
-| 第三方依赖 | 6 | Provider 差异、ASR/TTS 未定、支付未接、推送无凭据、邮件未接、**对象存储镜像下架（R-EXT-07）** |
-| 安全与合规 | 8 | IDOR、密钥泄露、管理员越权、工具执行、删除不彻底、上传滥用、境内合规、**令牌重放与限流缺位（R-SEC-05）** |
-| 工程与交付 | 6 | 批次累积、文档漂移、串行进度、假交付、DDL 不一致、**生成器单点与契约措辞漂移（R-BLD-03）** |
+| 技术架构 | 10 | 记忆质量、上下文裁剪、流式状态机、并发扣费、pgvector 性能、异步任务、媒体误删（**已缓解，D-115**）、Agent 限额并发（R-ARC-08）、**无 embedding 上游（R-EXT-09，第 6 批新增）**、备用模型切换缺位（R-EXT-08） |
+| 第三方依赖 | 7 | Provider 差异、ASR/TTS 未定、支付未接、推送无凭据、邮件未接、对象存储镜像下架（R-EXT-07）、**网关不接受图片输入（R-EXT-10，第 7 批新增）** |
+| 安全与合规 | 9 | IDOR、密钥泄露、管理员越权（**已缓解，D-104**）、工具执行、删除不彻底、上传滥用、境内合规、令牌重放与限流缺位（R-SEC-05）、**EXIF 地理位置残留面（R-SEC-07，第 7 批新增）** |
+| 工程与交付 | 6 | 批次累积、文档漂移、串行进度、假交付、DDL 不一致、生成器单点与契约措辞漂移（R-BLD-03） |
 | 产品体验 | 3 | 记忆被监视感、待确认阈值、额度耗尽文案 |
 
-**合计 41 条风险**（P0 = 9，P1 = 22，P2 = 10 左右，明细表为准）。第 6 批关闭 R-ARC-09 / R-EXT-08 两条、新增 R-EXT-09 一条，合计 40 → 41。
+**合计 43 条风险**（P0 = 9，P1 = 23，P2 = 11 左右，明细表为准）。第 7 批新增 R-EXT-10 / R-SEC-07 两条、未关闭任何一条，合计 41 → 43。
 
 ## 四、复审节奏
 
@@ -71,3 +71,5 @@
 | 阶段 6 第 5 批（缺陷复盘） | 单测 59 个新增过程中抓出 **3 个真缺陷**（不是测试错）：①**SSE usage 静默丢失**——`parseSseFrame` 收到 `finish_reason` 立即收尾，而官方 OpenAI 的 `stream_options.include_usage` 把 usage 放在 finish 之后的**独立尾帧**（`choices: []`）；本机 3425 恰好塞在终止帧里，所以只有单测造官方格式帧才能暴露，失败用例原文 `usageOnlyFrameIsAttachedToTerminalChunk:152 终止帧必须带 usage ==> expected: not <null>`。**若漏到生产，表现是「计费比实际少一点」——一个没人会主动去查的现象。**②反射辅助方法 `catch (ReflectiveOperationException)` 把 `BizException` 包装成 `IllegalStateException`，导致「游标非法应 1001」「缺幂等键应 1013」永远断言不到真实错误码——须先 `catch (InvocationTargetException)` 再 `cause instanceof RuntimeException re → throw re`。③`contentFormat` 直接透传库值。**冒烟脚本自身另有 3 处假断言**：漏 `-X POST` 致 405→1001（**看到 1001 先确认 HTTP 方法**）、regenerate 契约无 `stream` 字段故必须消费返回票据否则助手永远 PENDING、重复取消按契约是幂等 `code=0` 而非 1303。**工程坑 3 个**：服务运行中 `mvn clean package` 会让 fat jar 懒加载类抛 `ClassNotFoundException` 且 curl 拿 `HTTP=000`（`/proc/PID/fd` 指向 `...jar.original (deleted)`）；改未提交迁移的注释触发 `Migration checksum mismatch for migration version 9`；决策编号第三次冲突（D-080~D-084 已被占用，顺延 D-085~D-089）。**教训：①「测试通过」和「断言指向真实原因」是两件事，反射包装异常会让断言永远为真；②同一份 SSE 协议有两种合法帧序，只按眼前这一种写解析器等于给未来埋雷；③先登记决策编号再写代码注释，否则编号冲突会污染迁移文件的 checksum。** |
 | 阶段 6 第 6 批 | **关闭 2 条、新增 1 条、缓解 1 条**。**关闭**：①R-EXT-08「`fallback_model_id` 记账主体未定」——D-092 用 `ModelRoute` 第 13 分量 `credentialMode`（`PLATFORM`/`BYOK`）区分，备用模型按同一 purpose 解析，BYOK 记用户、平台记平台，`fallback_model_id` 无需参与判定；②R-ARC-09「记忆抽取触发时机未定」——D-093 定为每轮结算后异步入队（`ChatService.settle`），幂等键 `chat:<idempotencyKey>` 绑用户消息，重复结算不重复抽取。**新增**：R-EXT-09「无 embedding 上游，向量化未真跑通」——3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500，`MemoryVectorizer` 只能稳定抛 1509，语义检索只验证了失败路径；第 7 批的知识库检索完全建立在向量之上，**开工前必须解决**。**缓解**：R-DLV-04「假交付」——15 端点 / 3 handler / `JobQueue` 全部有端到端断言（107 + 32），且用真实上游的 1509 稳定失败作为重投路径探针。**另修复隐性缺陷**：记忆此前从未注入上下文（`composeSystemPrompt` 无注入逻辑），D-094 + 5 用例钉住。**仍高 2 条**：R-ARC-04（额度并发，连续 5 批未关闭，本批 D-093 又给每轮对话加了扣额度路径）、R-EXT-02（无备用模型切换，但记账口径已定）。 |
 | 阶段 6 第 6 批（缺陷复盘） | 冒烟多轮 `PASS=49→25→29→32`、单测首轮 1 红，共暴露 **6 个实现缺陷 + 4 个测试自身的假断言**。**实现缺陷（全部真）**：①**XADD 早于事务提交**——`RedisJobQueue.enqueue` 在 `@Transactional` 内就投递，worker 用另一条连接读不到未提交的 `async_job` 行，`findById` 返回 null → 载荷兜底 `"{}"` → 当成不认识的任务 `return`（不抛）→ `markSucceededFromAny` 打不到行 → `ack` 掉消息 → **行永远 PENDING 且永不重投**。实测证据：job 26/27 的 `created_at` 与 worker 处理时刻只差 **18ms / 16ms**；②`memory_version` 一行都不写（`apply` 缺 `writeVersion`），审计链断在起点；③`claimStale` 定义了但**从未被调用**，「失败留在 PEL 等重投」是假注释；④失败后既不 ack 也不重投，消息永久滞留 PEL；⑤`MemoryViews` 遮罩条件写成 `maskContent ? MASK : content`，**列表里所有记忆都变占位符**；⑥`claimStale` 按 `consumerName` 查（默认带 HOSTNAME，重启就换名），回收不到上一世的孤儿。**假断言**：①断言「删除瞬间记忆还在」——worker 与 api 同机几十毫秒就删完，**断言的是设计上不保证的时序**，改完 afterCommit 后从侥幸绿变稳定红；②「worker 日志无 ERROR」把预期的 1509 也算进去；③「抽取失败没进死信」用 DLQ 总长度判，而 DLQ 里是 3 条 EMBEDDING；④契约无 1001 的端点断言 1001。**教训：①异步链路上「断言某事还没发生」天然不可靠，要断可观测的中间产物（队列里有这条任务、`attempts` 到上限）；②事务边界是最容易漏的契约——写端口接口时就要把「何时投递」写进 javadoc，否则每个调用点都可能踩；③「消息被吃掉」是最难查的故障形态：队列空、PEL 空、无死信、无 ERROR，每条线索都干净，真相只藏在 16ms 的时间差里。** |
+| 阶段 6 第 7 批 | **新增 2 条、缓解 3 条、关闭 0 条**。**新增**：①**R-EXT-10「网关不接受图片输入」**——三个模型对 `image_url` 全部 400（`unsupported_image`），`/v1/models` 的 `modalities.input` 只是路由组元数据，媒体分析的真实结果无法验证；②**R-SEC-07「EXIF 地理位置残留面」**——JPEG/PNG 在上传完成时剥 EXIF（`ImageSanitizer`），但 **WEBP 未剥**（删 chunk 要重算 RIFF 长度，风险大于收益），手机拍的 WEBP 仍会把 GPS 坐标留在对象存储里。**缓解**：①R-SEC-03 管理员越权读隐私 → 后台三端点落地时把「不 SELECT 正文列」写进 SQL 且 `payloadKeys` 只给键名（D-104）；②R-DLV-04 假交付 → 27 端点 86+82 条端到端断言，预签名上传是真 `curl -X PUT` 打真实 MinIO；③R-ARC-07 媒体误删 → `ref_count` 此前全仓零调用点（1809 永不触发、清理会删掉在用的图），本批补真实链路（D-115）并实测「引用中删不掉 → 释放后可删」。**R-EXT-09 变得更严重**：现在它同时挡住知识库检索与记忆向量化两条路，`POST /knowledge/search` 在本环境稳定 1509，向量召回/HNSW/融合排序一次都没真跑。**仍高 2 条**：R-ARC-04（额度并发，连续 6 批未关闭，本批又新增图片分析与文档向量化两条扣额度路径）、R-EXT-02（无备用模型切换）。 |
+| 阶段 6 第 7 批（缺陷复盘） | 冒烟多轮 `PASS=74→83→86`、`PASS=70→78→82`，单测 225，共暴露 **7 个实现缺陷 + 6 个测试自身的假断言**。**实现缺陷（全部真）**：①**失败状态被自身事务回滚**——`@Transactional` 里「写失败行 → 抛异常」，Spring 回滚把失败行一起带走，`document.status` 永远停在 `PARSING`、`media_analysis` 一行都没有、`parse_error` 永远空，**日志里只有一条看起来正常的 WARN** → 独立 Bean + `REQUIRES_NEW`（D-111）；②**`@TableLogic` 列不能用 `updateById` 写**——赋值被静默忽略，`deleted_at` 仍 NULL，空间「删了又没删」（列表查不到但唯一索引仍被占，同名重建 1001）→ 显式 SQL（D-112）；③**`ux_async_job_dedup` 把 `SUCCEEDED` 也算占用**——固定去重键 `doc-parse:{id}` 让文档只要成功解析过一次，之后**所有 reindex 都永远入不了队**（接口 202、文档停 `PARSING`、块数归零、**无一条失败日志**）→ 去重键带代号（D-109）；④**`ref_count` 全仓零调用点**——1809 永不触发，媒体清理会删掉还在被消息引用的图（旧冒烟靠手改库 `SET ref_count=1`，证明的只是半条）→ `MediaRefCounter` 两个真实调用点（D-115）；⑤**`DELETE /conversations?mode=hard` 一直 500**——`message_part` 17 条外键（父表 `NO ACTION` + 16 个分区各一条），此前**没有任何用例走过该路径**（软删碰不到外键）→ 三步删除顺序（D-114）；⑥**`GatewayMessage` 没有图片字段**——图片根本发不到上游，接口能调通但永远只发文字 → `imageUrls` + 适配器翻译（D-105）；⑦**`MediaAnalysisService` 只 catch `BizException`**——网关按 D-079 只抛 `ModelUpstreamException`，上游 400 落到 `Exception` 兜底变 `1007`，用户看到「服务器内部错误」完全无法判断是「模型不支持图片」→ 按 `upstreamStatus()==400` 翻译成 1605。**假断言**：①`check_true "…" && echo True \|\| echo True`——**两边都 True，永不红**；②`mc stat 'local/...'`——`local` 别名指向 `localhost` 报 AccessDenied，必须用自建 `probe` 别名；③桶删除判定用「退出码非 0」，而 403 也非零 → 改解析 `--json` 的 `status`；④reindex 按固定去重键精确匹配 → 改 `LIKE 'doc-parse:{id}:%'`（**否则改键规则后假红**）；⑤「worker 日志无 ERROR」把假 PDF 的**预期** `PARSE_FAILED` 也算进来；⑥把环境缺口（网关不支持图片）当成代码缺陷。**教训：①事务边界上的「写失败状态」必须换独立 Bean + `REQUIRES_NEW`，且必须是独立 Bean（同类自调用不走代理，`@Transactional` 等于没写）；②框架托管列（`@TableLogic`）与唯一索引条件（`SUCCEEDED` 参与去重）这两类「隐式行为把显式代码变成谎言」的坑，与 `isXxx()` 冲突 / JSONB / `inet` 同族，处置统一为「不信任框架的隐式语义，写显式 SQL」；③「接口返回 202、日志无 ERROR、库里有行」三件事同时成立，功能仍可能完全没跑——不信响应码，直接查库；④断言写错时最危险的不是「红」，是「永远绿」或「把预期失败算成产品缺陷」。** |
