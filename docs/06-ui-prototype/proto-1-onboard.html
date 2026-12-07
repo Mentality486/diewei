@@ -95,14 +95,14 @@
 
             <div style="margin-top:36px">
               <p class="flabel">邮箱</p>
-              <div class="field err"><span class="value">demo@diewei</span></div>
-              <p class="fhelp bad">邮箱格式不正确</p>
+              <div class="field"><span class="value">demo@diewei.local</span></div>
               <p class="flabel" style="margin-top:16px">密码</p>
-              <div class="field"><span class="value">••••••</span></div>
+              <div class="field err"><span class="value">••••••••</span></div>
+              <p class="fhelp bad">密码不正确</p>
             </div>
 
             <div class="hint bad" style="margin-top:20px">
-              <span><strong>邮箱或密码错误</strong><br>连续输错 5 次会锁定 15 分钟。忘记密码可以重置。</span>
+              <span><strong>还可以尝试 4 次</strong><br>连续输错 5 次会锁定 15 分钟。忘记密码可以重置。</span>
             </div>
 
             <div style="margin-top:20px"><div class="btn">登录</div></div>
@@ -118,8 +118,8 @@
         <code>1001 / 1101 / 1102</code>
         <span class="note">
           两种错误分开呈现：<strong>字段级</strong>（红框 + 框下小红字，贴着出错的地方）与
-          <strong>整体级</strong>（浅红块，出现在按钮上方）。错误码一律翻成人话，但是 requestId 一定给出来 ——
-          用户报障时能一句话定位。
+          <strong>整体级</strong>（浅红块，出现在按钮上方，放「还能试几次」这类跨字段信息）。
+          错误码一律翻成人话，但是 requestId 一定给出来 —— 用户报障时能一句话定位。
         </span>
       </figcaption>
     </figure>
