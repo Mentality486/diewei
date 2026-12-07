@@ -37,6 +37,10 @@ public class QuotaService {
     /** 版本冲突重试次数。3 次足够：冲突只来自同一用户的并发对话。 */
     private static final int MAX_ATTEMPTS = 3;
 
+    /** 终态流水键后缀：一笔预扣最终只允许出现其中一个。 */
+    private static final String SETTLE_SUFFIX = ":settle";
+    private static final String RELEASE_SUFFIX = ":release";
+
     private final QuotaAccountMapper accountMapper;
     private final QuotaTransactionMapper txMapper;
     private final Clock clock;
@@ -105,10 +109,24 @@ public class QuotaService {
      *
      * <p>{@code actual} 小于 {@code reserved} 时差额自动回到可用余额
      * （SQL 里 {@code GREATEST(reserved - ?, 0)} 一次做完），不需要先 release 再 consume。
+     *
+     * <p><b>幂等：同一笔预扣只能被终结一次</b>。判断与执行之间先锁账户行
+     * （{@code lockAccount ... FOR UPDATE}），否则「取消线程 release 成功」
+     * 与「SSE 线程 settle」会各读一次「还没终结」然后都执行，
+     * {@code reserved_amount} 被多减一份别人的预扣。已有终态时本方法静默返回。
      */
     @Transactional
     public void settle(Long tenantId, Long userId, long reserved, long actual,
                        String idempotencyKey, String refType, Long refId) {
+        if (accountMapper.lockAccount(tenantId, userId, QuotaType.TOKEN.name()) == null) {
+            log.warn("结算时额度账户不存在 tenantId={} userId={}，跳过", tenantId, userId);
+            return;
+        }
+        if (txMapper.findTerminal(tenantId, idempotencyKey + SETTLE_SUFFIX,
+                idempotencyKey + RELEASE_SUFFIX).isPresent()) {
+            log.debug("预扣已被终结，跳过重复结算 key={}", idempotencyKey);
+            return;
+        }
         long safeActual = Math.max(0, Math.min(actual, reserved));
         Instant now = clock.instant();
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -122,7 +140,7 @@ public class QuotaService {
             if (updated == 1) {
                 long balance = availableOf(tenantId, userId);
                 writeTx(tenantId, userId, account.getId(), QuotaTransaction.TX_SETTLE,
-                        -safeActual, balance, idempotencyKey + ":settle", refType, refId, now);
+                        -safeActual, balance, idempotencyKey + SETTLE_SUFFIX, refType, refId, now);
                 return;
             }
         }
@@ -131,11 +149,24 @@ public class QuotaService {
                 tenantId, userId, reserved, safeActual, idempotencyKey);
     }
 
-    /** 释放预扣（上游报错、用户取消时用）。 */
+    /**
+     * 释放预扣（上游报错、用户取消时用）。
+     *
+     * <p>与 {@link #settle} 共享同一道终态闸：一笔预扣只会被终结一次。
+     * 这既是「重复取消」的幂等保护，也是「取消与流收尾抢跑」的互斥保护。
+     */
     @Transactional
     public void release(Long tenantId, Long userId, long amount,
                         String idempotencyKey, String refType, Long refId) {
         if (amount <= 0) {
+            return;
+        }
+        if (accountMapper.lockAccount(tenantId, userId, QuotaType.TOKEN.name()) == null) {
+            return;
+        }
+        if (txMapper.findTerminal(tenantId, idempotencyKey + SETTLE_SUFFIX,
+                idempotencyKey + RELEASE_SUFFIX).isPresent()) {
+            log.debug("预扣已被终结，跳过重复释放 key={}", idempotencyKey);
             return;
         }
         Instant now = clock.instant();
@@ -149,7 +180,7 @@ public class QuotaService {
             if (updated == 1) {
                 long balance = availableOf(tenantId, userId);
                 writeTx(tenantId, userId, account.getId(), QuotaTransaction.TX_RELEASE,
-                        amount, balance, idempotencyKey + ":release", refType, refId, now);
+                        amount, balance, idempotencyKey + RELEASE_SUFFIX, refType, refId, now);
                 return;
             }
         }

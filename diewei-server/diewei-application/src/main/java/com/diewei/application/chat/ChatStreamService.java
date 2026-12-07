@@ -303,7 +303,7 @@ public class ChatStreamService {
             turn = messageService.rebuildTurn(tenantId, userId,
                     new MessageService.StreamTicket(tenantId, userId, conversationId, messageId));
         } catch (RuntimeException e) {
-            failEarly(tenantId, messageId, e, sink);
+            failEarly(tenantId, userId, messageId, e, sink);
             return;
         }
 
@@ -426,8 +426,16 @@ public class ChatStreamService {
         sink.complete();
     }
 
-    /** 连上游之前就失败：把消息标 FAILED 并退额度，再把错误推给客户端。 */
-    private void failEarly(Long tenantId, Long messageId, RuntimeException e, EventSink sink) {
+    /**
+     * 连上游之前就失败：把消息标 FAILED 并退额度，再把错误推给客户端。
+     *
+     * <p><b>必须在这里退额度</b>：这条路径发生在 {@code rebuildTurn} 抛异常时，
+     * 消息还没进 STREAMING，也永远不会走到 {@code settle}。而
+     * {@code StaleTurnReaper} 只扫 PENDING——把消息标成 FAILED 之后，
+     * 就再没有任何机制会碰它的预扣了，额度会永久占着直到用户注销。
+     */
+    private void failEarly(Long tenantId, Long userId, Long messageId, RuntimeException e,
+                           EventSink sink) {
         String code = e instanceof BizException biz ? biz.errorCode().code()
                 : e instanceof ModelUpstreamException up ? up.errorCode().code()
                 : ErrorCode.INTERNAL_ERROR.code();
@@ -436,6 +444,7 @@ public class ChatStreamService {
             if (assistant != null) {
                 messageMapper.finish(messageId, tenantId, null, MessageStatus.FAILED.name(),
                         null, null, null, code, null, java.time.Instant.now());
+                messageService.releaseReservation(tenantId, userId, assistant);
             }
         } catch (RuntimeException ex) {
             log.error("标记失败状态出错 messageId={}：{}", messageId, ex.getMessage());

@@ -177,6 +177,27 @@ public interface MessageMapper {
             """)
     List<Message> listStalePending(@Param("before") Instant before, @Param("limit") int limit);
 
+    /**
+     * 捞出「卡在 STREAMING 但早就该结束」的助手消息（供 {@code StaleTurnReaper} 回收）。
+     *
+     * <p><b>为什么 PENDING 之外还要扫 STREAMING</b>：流开起来之后进程被 kill、
+     * 或者 SSE 线程被容器 OOM 打断，消息就会永远停在 STREAMING。
+     * 它既不在 {@link #listStalePending} 的视野里（那个只看 PENDING），
+     * 也不会再有任何流来给它收尾——预扣的额度就这么永久占着。
+     * 这是本次额度泄漏里最隐蔽的一条：数据看起来「正在进行中」，不像异常。
+     *
+     * <p>阈值要比 PENDING 宽得多：{@code MAX_CONNECTION_DURATION} 是 10 分钟，
+     * 再加续传缓冲的余量。取 15 分钟，正常的长回答不会被误杀。
+     */
+    @Select("""
+            SELECT * FROM message
+            WHERE status = 'STREAMING' AND role = 'ASSISTANT'
+              AND deleted_at IS NULL AND updated_at < #{before}
+            ORDER BY updated_at ASC
+            LIMIT #{limit}
+            """)
+    List<Message> listStaleStreaming(@Param("before") Instant before, @Param("limit") int limit);
+
     /** 借会话反查消息归属用户（消息表本身不带 user_id）。 */
     @Select("""
             SELECT c.user_id FROM conversation c

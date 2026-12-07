@@ -54,40 +54,60 @@ public class StaleTurnReaper {
      */
     private final long staleMinutes;
 
+    /**
+     * STREAMING 卡死的判定阈值（分钟）。
+     *
+     * <p>必须大于 {@code ChatStreamService.MAX_CONNECTION_DURATION}（10 分钟），
+     * 否则一条正常的长回答会在跑到一半时被这里判死。取 15 分钟：
+     * 10 分钟连接上限 + 5 分钟余量（缓冲刷盘、事务提交）。
+     */
+    private final long staleStreamingMinutes;
+
     public StaleTurnReaper(MessageMapper messageMapper,
                            QuotaService quotaService,
                            Clock clock,
-                           @Value("${diewei.chat.stale-pending-minutes:5}") long staleMinutes) {
+                           @Value("${diewei.chat.stale-pending-minutes:5}") long staleMinutes,
+                           @Value("${diewei.chat.stale-streaming-minutes:15}") long staleStreamingMinutes) {
         this.messageMapper = messageMapper;
         this.quotaService = quotaService;
         this.clock = clock;
         this.staleMinutes = staleMinutes;
+        this.staleStreamingMinutes = staleStreamingMinutes;
     }
 
     /** 每 60 秒扫一次；首次延迟 30 秒，避开启动期的连接池预热。 */
     @Scheduled(initialDelay = 30_000L, fixedDelay = 60_000L)
     public void reap() {
-        Instant before = clock.instant().minus(Duration.ofMinutes(staleMinutes));
-        List<Message> stale = messageMapper.listStalePending(before, BATCH);
+        Instant now = clock.instant();
+        // ① 从未被接管的 PENDING：票据过期之后不可能再被合法接管
+        reapBatch(messageMapper.listStalePending(now.minus(Duration.ofMinutes(staleMinutes)), BATCH),
+                MessageStatus.PENDING.name(), staleMinutes);
+        // ② 卡死的 STREAMING：进程被杀 / 线程被打断后不会再有流来收尾。
+        //    阈值必须大于「连接上限 10 分钟 + 续传余量」，否则会误杀正在生成的长回答。
+        reapBatch(messageMapper.listStaleStreaming(now.minus(Duration.ofMinutes(staleStreamingMinutes)), BATCH),
+                MessageStatus.STREAMING.name(), staleStreamingMinutes);
+    }
+
+    private void reapBatch(List<Message> stale, String fromStatus, long thresholdMinutes) {
         if (stale.isEmpty()) {
             return;
         }
         int reaped = 0;
         for (Message message : stale) {
-            if (reapOne(message)) {
+            if (reapOne(message, fromStatus)) {
                 reaped++;
             }
         }
-        log.info("回收无人接管的助手消息 {} 条（阈值 {} 分钟）", reaped, staleMinutes);
+        log.info("回收卡在 {} 的助手消息 {} 条（阈值 {} 分钟）", fromStatus, reaped, thresholdMinutes);
     }
 
-    private boolean reapOne(Message message) {
+    private boolean reapOne(Message message, String fromStatus) {
         Instant now = clock.instant();
         Long tenantId = message.getTenantId();
 
-        // 抢锁：只有把 PENDING 改成 FAILED 成功的那一方才继续释放额度
+        // 抢锁：只有把状态改成 FAILED 成功的那一方才继续释放额度
         int moved = messageMapper.transitionStatus(message.getId(), tenantId,
-                MessageStatus.PENDING.name(), MessageStatus.FAILED.name(), now);
+                fromStatus, MessageStatus.FAILED.name(), now);
         if (moved == 0) {
             return false;
         }

@@ -38,6 +38,34 @@ public interface QuotaAccountMapper extends BaseMapper<QuotaAccount> {
                          @Param("userId") Long userId,
                          @Param("quotaType") String quotaType);
 
+    /**
+     * 锁住某用户的额度账户行，直到当前事务结束。
+     *
+     * <p><b>为什么需要它</b>：{@code settle} 与 {@code release} 用的是
+     * 「读流水判断是否已终结 → 改账户 → 写流水」这三步，而它们分处不同事务、
+     * 不同线程（SSE 线程收尾 vs 用户点取消的 HTTP 线程）。{@code version_no}
+     * 乐观锁只能保证「单次 UPDATE 不丢」，管不住「两边各自读到『还没终结』，
+     * 然后一个 settle 一个 release 都成功」——那会让 {@code reserved_amount}
+     * 被多减一次，减掉的是<b>别的并发轮次</b>的预扣（实测 2048 就这么丢的）。
+     *
+     * <p>所以判断与执行必须在同一把行锁下串行化。粒度是单个账户，
+     * 也就是「同一用户的两次对话不并发结算」，这个代价可以接受：
+     * 结算只是一条 UPDATE 的时长，不是上游调用的时长。
+     *
+     * <p>只 SELECT 主键列：{@code FOR UPDATE} 锁的是整行，没必要把 JSON 宽列捞回来。
+     */
+    @Select("""
+            SELECT id FROM quota_account
+             WHERE tenant_id = #{tenantId}
+               AND user_id = #{userId}
+               AND quota_type = #{quotaType}
+               AND deleted_at IS NULL
+             FOR UPDATE
+            """)
+    Long lockAccount(@Param("tenantId") Long tenantId,
+                     @Param("userId") Long userId,
+                     @Param("quotaType") String quotaType);
+
     /** 某用户全部额度账户（GET /me 的额度摘要用）。 */
     @Select("""
             SELECT * FROM quota_account

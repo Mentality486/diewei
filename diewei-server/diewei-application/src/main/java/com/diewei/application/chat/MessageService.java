@@ -250,8 +250,22 @@ public class MessageService {
     /**
      * 取消生成。
      *
-     * <p>契约要求「已生成的内容保留并标 CANCELLED」。所以这里不改 content，
-     * 只把状态改掉；正在跑的流会自己发现状态不是 STREAMING 后停下。
+     * <p>契约要求「已生成的内容保留并标 CANCELLED」，且
+     * <b>「额度按实际已产生 token 结算」</b>（API_SPEC §取消生成）。所以退不退预扣
+     * 取决于「还有没有人会替这一轮结算」：
+     *
+     * <ul>
+     *   <li><b>STREAMING</b>：SSE 那条连接还活着，它收尾时会按 {@code cancelled}
+     *       走 {@link ChatService#settle}，用真实 usage 结算。这里<b>不能</b>退预扣——
+     *       一退一结就把 {@code reserved_amount} 多减一份，减掉的是别人的预扣
+     *       （实测：取消后 reserved 6144 → 4096 → 2048，用户凭空多出 2048）。</li>
+     *   <li><b>PENDING</b>：还没有任何连接接管，{@code StaleTurnReaper} 也只会扫
+     *       PENDING——一旦这里把它推到 CANCELLED，就再没有人会替它释放了，
+     *       预扣会永久占着。所以必须由本方法退。</li>
+     * </ul>
+     *
+     * <p>两条路都已被 {@link QuotaService#release}/{@link QuotaService#settle}
+     * 的终态闸兜住，即便判断失误也不会重复扣减。
      */
     @Transactional
     public MessageView cancel(Long tenantId, Long userId, Long messageId) {
@@ -268,11 +282,16 @@ public class MessageService {
             // 已经是终态，重复取消按幂等处理，返回当前状态而不是报错
             return get(tenantId, userId, messageId);
         }
-        messageMapper.finish(m.getId(), tenantId, null, MessageStatus.CANCELLED.name(),
-                null, null, null, null, null, clock.instant());
-        // 取消即视为「本轮不产生费用」：预扣的额度必须退回，否则用户每取消一次
-        // 就永久损失一次预扣额（PENDING 消息的流不会再结算它）
-        releaseReservation(tenantId, userId, m);
+        // 只有「从 PENDING 取消」才由本方法退额度；STREAMING 交给流自己按实际用量结算。
+        // 用 transitionStatus 抢锁：抢不到说明流刚好收尾了，它会负责结算，这里什么都不做。
+        int moved = messageMapper.transitionStatus(m.getId(), tenantId,
+                MessageStatus.PENDING.name(), MessageStatus.CANCELLED.name(), clock.instant());
+        if (moved == 1) {
+            releaseReservation(tenantId, userId, m);
+            return get(tenantId, userId, messageId);
+        }
+        messageMapper.transitionStatus(m.getId(), tenantId,
+                MessageStatus.STREAMING.name(), MessageStatus.CANCELLED.name(), clock.instant());
         return get(tenantId, userId, messageId);
     }
 
@@ -281,8 +300,12 @@ public class MessageService {
      *
      * <p>助手消息的幂等键是 {@code <用户键>:assistant}，而预扣流水用的键是
      * {@code chat:<用户键>}——两者要在这里对齐。找不到流水（例如旧数据）时静默跳过。
+     *
+     * <p><b>公开的原因</b>：{@code ChatStreamService.failEarly} 也要用同一套键推导。
+     * 两处各写一遍必然有一天只改一处（这正是本次额度泄漏的来源之一）。
+     * 重复调用是安全的：{@link QuotaService#release} 有「一笔预扣只终结一次」的闸。
      */
-    private void releaseReservation(Long tenantId, Long userId, Message assistant) {
+    public void releaseReservation(Long tenantId, Long userId, Message assistant) {
         String assistantKey = assistant.getIdempotencyKey();
         if (assistantKey == null || !assistantKey.endsWith(":assistant")) {
             return;
