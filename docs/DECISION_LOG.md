@@ -1267,6 +1267,24 @@
 
 ---
 
+## D-116 额度预扣的终结必须「锁账户行 + 查终态流水」，且取消不等于退款
+
+- 背景：演示账号查账时发现 `reserved_amount` 挂着两笔 12-04 的预扣（`chat:probe-cancel-1`、`chat:chat-cancel-0001`），账户可用额度被永久放低 4096。复现与排查揭示**三个独立缺陷**：
+  1. **同一笔预扣被终结两次**：`MessageService.cancel()` 无条件 `releaseReservation`，而 SSE 线程随后按 `CANCELLED` 又走 `ChatService.settle(...)`。实测流水 `275 RESERVE -2048 → 276 RELEASE +2048 → 277 SETTLE 0`。两者都「成功」，因为 `QuotaAccountMapper.release/settle` 用的是 `reserved_amount = GREATEST(reserved - ?, 0)`——第二次减法减掉的是**别的并发轮次的预扣**，账户 reserved 6144 → 4096 → 2048，用户凭空多出 2048 可用额度。
+  2. **`ChatStreamService.failEarly(...)` 只把消息标 FAILED、完全不碰额度**，而 `StaleTurnReaper` 只扫 `PENDING`——标成 FAILED 后再没有任何机制处理它的预扣。
+  3. **卡在 `STREAMING` 的消息无人回收**：进程被 kill / SSE 线程被 OOM 打断后，消息永远停在 `STREAMING`，`listStalePending` 只看 `PENDING` 所以扫不到，预扣永久占用。**这是最隐蔽的一条——数据看起来「正在进行中」，不像异常。**
+- 决策：
+  - **终结唯一化**：`QuotaService.settle/release` 开头 `accountMapper.lockAccount(...)`（`SELECT id ... FOR UPDATE`）+ `txMapper.findTerminal(tenantId, key+":settle", key+":release")`，已终结则静默返回。**必须先锁后判**——`version_no` 乐观锁只管单次 `UPDATE` 不丢，管不住两边各自读到「还没终结」然后都执行。
+  - **取消 ≠ 退款**：`MessageService.cancel()` 只在 `PENDING → CANCELLED` 成功时释放；`STREAMING → CANCELLED` 不释放，交给持流方按实际用量 `settle`。依据是契约原文（`API_SPEC.md:938`：「已生成内容保留并标记 CANCELLED……**额度按实际已产生 token 结算**」）。
+  - **`releaseReservation` 提升为 public** 供 `failEarly` 复用：键推导（`<userKey>:assistant` → `chat:<userKey>`）只写一遍。两处各写一遍必然有一天只改一处，这正是缺陷 1 的来源之一。
+  - **回收器补 `STREAMING` 分支**：新增 `MessageMapper.listStaleStreaming`，阈值 `diewei.chat.stale-streaming-minutes` 默认 **15 分钟**——必须大于 `MAX_CONNECTION_DURATION`（10 分钟），否则正常长回答会被误杀。
+  - **对账工具**：`database/scripts/reconcile_quota_reservations.sh`（默认只报告，`--apply` 才改；默认只处理 30 分钟前的预扣，避免释放正在进行的对话）。判定口径**只能用 `:settle`/`:release` 后缀**，不能用 `ref_type/ref_id`——RESERVE 行的 `ref_id` 本来就是 NULL，用 ref 口径对账会把全部预扣都算成未配对（实测 78 笔 vs 真实 2 笔）。
+- 理由：①为什么用 `FOR UPDATE` 而不是继续加重试——两次终结点之间的竞态不是「偶发冲突」，而是**必然同时发生**（取消 API 与 SSE 收尾是同一个事件的两面），乐观锁在这种形态下会一直重试到耗尽；②为什么单账户粒度够用——同一用户两次对话不会并发结算，粒度只覆盖一条 `UPDATE` 的时长；③为什么取消不退款——用户已经看到的 token 是真实成本，退款等于平台为「点了停止」付费。
+- 已钉住：`database/scripts/smoke_quota.sh`（新增）四场景 18 条断言——PENDING 取消恰好一次 RELEASE / 连 SSE 后取消恰好一次 SETTLE / 陈旧 STREAMING 被回收且写 1305 / 修复后无重复终结。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

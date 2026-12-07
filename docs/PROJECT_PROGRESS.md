@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-05（第 7 批：知识库与媒体 + 真实 JobHandler + 对象存储）
-**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成，等待用户审核**
-**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号）
+**最后更新**：2026-12-07（额度预扣泄漏修复，见 §五之十一；第 7 批本体为 2026-12-05）
+**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成，额度泄漏缺陷已修复，等待用户审核**
+**下一阶段**：前端页面原型图（用户已要求「先生成产品原型图，确认之后再实现」）→ 之后是阶段 6 第 8 批（订阅、额度、用量与账号）
 
 ---
 
@@ -1083,6 +1083,73 @@ workbuddy/hy4flash-free        → 400 … model provider's code unsupported_ima
 | 新增：「事务内写失败状态会被回滚」类缺陷 | 已由 D-111 钉住范式（独立 Bean + `REQUIRES_NEW`），后续所有失败落库点必须是这个形态 |
 | 新增：「框架托管列被静默忽略」类缺陷 | 已由 D-112 钉住（`@TableLogic` 列一律显式 SQL），与 `isXxx()` / JSONB / `inet` 三个老坑归入同一处置方式 |
 | 新增：唯一索引参与 `SUCCEEDED` 导致任务永久入不了队 | 已由 D-109 钉住（去重键必须带代号） |
+
+---
+
+## 五之十一、额度预扣泄漏修复（2026-12-07，第 7 批后补，非新增批次）
+
+### 5k.1 怎么发现的
+
+演示账号查账时 `reserved_amount` 挂着 **2 笔 12-04 的预扣**（`chat:probe-cancel-1`、`chat:chat-cancel-0001`），
+账户可用额度被永久压低 4096，而这两笔对应的消息早就 `CANCELLED` 了。
+「额度充足但可用额度莫名变少」这类问题的可怕之处在于：没有任何报错、没有 ERROR 日志、流水表看起来一切正常。
+
+排查过程中**两次判断被实测推翻**：先以为是取消路径整体漏退（场景 A 实测正常释放），
+再以为是 `ref_id` 对账口径写错（改为 `:settle`/`:release` 后缀后仍未配对数从 78 降到 2）。
+最后靠「同一笔预扣的流水按时间排列」才看清真相。
+
+### 5k.2 三个独立缺陷（D-116）
+
+| # | 缺陷 | 现象 | 修法 |
+| --- | --- | --- | --- |
+| 1 | **同一笔预扣被终结两次** | 流水 `275 RESERVE -2048 → 276 RELEASE +2048 → 277 SETTLE 0`。两次都「成功」，因为 `GREATEST(reserved - ?, 0)` 第二次减掉的是**别的并发轮次的预扣** | `QuotaService.settle/release` 加「锁账户行（`FOR UPDATE`）+ 查终态流水」，已终结则静默返回 |
+| 2 | **`failEarly` 不回收预扣** | `rebuildTurn` 失败时只把消息标 `FAILED`，`StaleTurnReaper` 又只扫 `PENDING` → 它的预扣再没人管 | `releaseReservation` 提升为 public，`failEarly` 复用同一套键推导 |
+| 3 | **卡在 `STREAMING` 的消息无人回收** | 进程被 kill / SSE 线程被 OOM 打断 → 消息永远 `STREAMING`，预扣永久占用。**数据看起来「正在进行中」，不像异常** | 新增 `MessageMapper.listStaleStreaming`，回收器补第二路扫描，阈值 15 分钟 |
+
+**关键认知：取消 ≠ 退款。** 契约原文（`docs/04-api/API_SPEC.md:938`）写的是「已生成内容保留并标记 CANCELLED……**额度按实际已产生 token 结算**」。
+用户点停止时已经看到的 token 是真实成本，退掉等于平台为「点了停止」付费。
+所以 `MessageService.cancel()` 改成**只在 `PENDING → CANCELLED` 时释放**；`STREAMING → CANCELLED` 交给持流方按实际用量 `settle`。
+
+### 5k.3 改动清单（7 个文件 + 2 个脚本）
+
+| 文件 | 改动 |
+| --- | --- |
+| `diewei-server/diewei-domain/.../billing/mapper/QuotaTransactionMapper.java` | 新增 `findTerminal(tenantId, settleKey, releaseKey)` |
+| `diewei-server/diewei-domain/.../billing/mapper/QuotaAccountMapper.java` | 新增 `lockAccount(...)`（`FOR UPDATE`） |
+| `diewei-server/diewei-application/.../billing/QuotaService.java` | `settle`/`release` 统一先锁后判；常量 `SETTLE_SUFFIX`/`RELEASE_SUFFIX` |
+| `diewei-server/diewei-application/.../chat/MessageService.java` | `releaseReservation` 改 public；`cancel` 按 `PENDING`/`STREAMING` 分流 |
+| `diewei-server/diewei-application/.../chat/ChatStreamService.java` | `failEarly` 加 `userId` 参数并回收预扣 |
+| `diewei-server/diewei-domain/.../conversation/mapper/MessageMapper.java` | 新增 `listStaleStreaming(...)` |
+| `diewei-server/diewei-application/.../chat/StaleTurnReaper.java` | 双路扫描 + `stale-streaming-minutes`（默认 15） |
+| `database/scripts/reconcile_quota_reservations.sh` | **新增**：对账工具，默认只报告，`--apply` 才补齐；默认只处理 30 分钟前的预扣 |
+| `database/scripts/smoke_quota.sh` | **新增**：四场景 22 条断言 |
+
+### 5k.4 验证
+
+- **`bash database/scripts/smoke_quota.sh` → `PASS=22 FAIL=0` `SMOKE_QUOTA_PASSED`**
+  - 场景 1 PENDING 取消：终态流水恰好 1 条、是 RELEASE 不是 SETTLE、重复取消不多写、`reserved` 回 0
+  - 场景 2 连 SSE 后取消：恰好 1 条 **SETTLE**、`reserved` 回 0
+  - 场景 3 陈旧 `STREAMING`：被回收器接管 → `FAILED` + `1305` + 恰好 1 条 `:release`、`reserved` 回 0
+  - 场景 4 本次运行内无重复终结 + 全库 `available` 自洽
+- **既有 9 套冒烟全部复跑通过**：`smoke_auth` 48 / `smoke_agent` 118 / `smoke_model` 57 / `smoke_byok` 48 / `smoke_chat` 77 / `smoke_memory` 107 / `smoke_worker` 32 / `smoke_knowledge` 86 / `smoke_media` 82 —— **合计 655 条断言零失败**
+- **历史脏数据已对账**：2 笔 12-04 遗留预扣补齐 `:release`，演示账号 `reserved 4096 → 0`、`available 193331 → 197427`
+- `mvn -o -B -q -DskipTests clean package` EXIT=0
+
+### 5k.5 冒烟脚本踩到的三个测试陷阱（写测试时同样会踩）
+
+1. **`trg_message_updated_at` 是 `BEFORE UPDATE`，会把 `updated_at` 强行改成 `now()`** →
+   用 `UPDATE ... SET updated_at = now() - interval '20 minutes'` 伪造「陈旧消息」完全无效
+   （`RETURNING` 显示的是你写的值，`SELECT` 读回来是 `now()`）。必须临时 `DISABLE TRIGGER` 才能造出陈旧行。
+2. **不能靠 INSERT 复制一条陈旧行**：`ux_message_idem` 唯一索引不允许两个消息共用 `idempotency_key`。
+3. **`space` 与 `amount` 的正负**：`RESERVE` 流水 `amount` 是**负数**（-2048），对账时 `sum(-amount)` 才是占用量。
+
+### 5k.6 遗留
+
+| # | 缺口 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| Q1 | 历史那条「双重终结」流水（id 276/277）**删不掉也改不掉**（`trg_quota_transaction_append_only`） | 只影响审计视角；账户口径已由对账脚本校正 | 保留为历史证据，`smoke_quota.sh` 用流水水位把历史与本次运行分开断言 |
+| Q2 | 对账脚本目前靠人工跑 | 若将来再次出现泄漏，不会自动发现 | 第 8 批做额度域时接入定时对账 + 监控指标 |
+| Q3 | 单账户粒度 `FOR UPDATE` | 同一用户并发结算会串行（一条 `UPDATE` 的时长） | 可接受，暂不优化 |
 
 ---
 

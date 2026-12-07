@@ -336,6 +336,19 @@
 - [ ] **K8 `ck_async_job_type` 仍已用满 10 个值**：第 7 批的四个 job 类型都在枚举里，未新增值。第 8 批若要新类型必须先上迁移
 - [ ] **K9 知识空间「同名允许」与库上唯一索引冲突**：实现按库走，契约措辞未改（D-110）。若产品坚持允许同名，需改 `tools/api/` 的幂等描述并新建迁移去掉 `ux_knowledge_space_name`
 
+### 额度预扣泄漏修复（2026-12-07，第 7 批后补）
+
+- [x] **修复同一笔预扣被终结两次**：`QuotaService.settle/release` 先 `lockAccount`（`FOR UPDATE`）再查终态流水，已终结则静默返回（D-116）
+- [x] **修复取消不等于退款**：`MessageService.cancel` 只在 `PENDING → CANCELLED` 时释放预扣；`STREAMING → CANCELLED` 交给持流方按实际用量结算
+- [x] **修复 `failEarly` 不回收预扣**：`releaseReservation` 提升为 public 并复用（此前 `rebuildTurn` 失败后预扣永久泄漏）
+- [x] **修复卡在 `STREAMING` 的消息无人回收**：`listStaleStreaming` + 回收器第二路扫描（阈值 15 分钟）
+- [x] **对账工具** `database/scripts/reconcile_quota_reservations.sh`（默认只报告，`--apply` 才补齐；默认只处理 30 分钟前的预扣）
+- [x] **冒烟** `database/scripts/smoke_quota.sh`：四场景 22 条断言 `PASS=22 FAIL=0`；既有 9 套冒烟 655 条断言全部复跑通过
+- [x] **历史脏数据已对账**：12-04 遗留两笔补齐 `:release`，演示账号 `reserved 4096 → 0`
+- [ ] **Q1 历史那条「双重终结」流水删不掉**（`trg_quota_transaction_append_only` 禁 UPDATE/DELETE）：保留为历史证据，`smoke_quota.sh` 用流水水位把历史与本次运行分开断言
+- [ ] **Q2 对账脚本目前靠人工跑**：若再次泄漏不会自动发现，第 8 批做额度域时接入定时对账 + 监控指标
+- [ ] **Q3 单账户粒度 `FOR UPDATE`**：同一用户并发结算会串行（一条 `UPDATE` 的时长），可接受，暂不优化
+
 ---
 
 ## 环境待办（阻塞后续阶段）
