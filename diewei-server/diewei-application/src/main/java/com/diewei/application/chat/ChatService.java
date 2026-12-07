@@ -1,6 +1,7 @@
 package com.diewei.application.chat;
 
 import com.diewei.application.billing.QuotaService;
+import com.diewei.application.media.MediaImageEncoder;
 import com.diewei.application.media.MediaRefCounter;
 import com.diewei.application.usage.ModelUsageRecorder;
 import com.diewei.common.api.BizException;
@@ -21,6 +22,8 @@ import com.diewei.domain.conversation.entity.MessagePart;
 import com.diewei.domain.conversation.mapper.ConversationMapper;
 import com.diewei.domain.conversation.mapper.MessageMapper;
 import com.diewei.domain.conversation.mapper.MessagePartMapper;
+import com.diewei.domain.media.entity.MediaAsset;
+import com.diewei.domain.media.mapper.MediaAssetMapper;
 import com.diewei.domain.media.mapper.MediaAssetProbeMapper;
 import com.diewei.domain.memory.entity.AgentMemory;
 import com.diewei.domain.memory.mapper.AgentMemoryMapper;
@@ -69,6 +72,14 @@ public class ChatService {
     /** 历史条数上限（列上 CHECK 是 1..200，这里再兜一次）。 */
     private static final int MAX_HISTORY = 200;
     /**
+     * 只发图不写字时补的占位文本。
+     *
+     * <p>OpenAI 兼容协议里一条 {@code role=user} 的消息必须有 {@code content}，
+     * 只带 {@code image_url} 会被部分上游直接拒（400）。补一句中性的话既不
+     * 影响模型对图的判断，也让「用户只发了一张图」这件事在上游看来是合法的。
+     */
+    private static final String IMAGE_ONLY_PLACEHOLDER = "（用户发来了一张图片）";
+    /**
      * 单轮注入上下文的记忆条数上限。
      *
      * <p>取 20 而不是「全部」：记忆是 LLM 正文里最贵的一段，几百条会直接吃掉
@@ -101,6 +112,8 @@ public class ChatService {
     private final AgentPersonaMapper agentPersonaMapper;
     private final AgentMemoryMapper agentMemoryMapper;
     private final MediaAssetProbeMapper mediaAssetProbeMapper;
+    private final MediaAssetMapper mediaAssetMapper;
+    private final MediaImageEncoder imageEncoder;
     private final ModelRouteResolver routeResolver;
     private final ModelGateway modelGateway;
     private final QuotaService quotaService;
@@ -118,6 +131,8 @@ public class ChatService {
                        AgentPersonaMapper agentPersonaMapper,
                        AgentMemoryMapper agentMemoryMapper,
                        MediaAssetProbeMapper mediaAssetProbeMapper,
+                       MediaAssetMapper mediaAssetMapper,
+                       MediaImageEncoder imageEncoder,
                        ModelRouteResolver routeResolver,
                        ModelGateway modelGateway,
                        QuotaService quotaService,
@@ -134,6 +149,8 @@ public class ChatService {
         this.agentPersonaMapper = agentPersonaMapper;
         this.agentMemoryMapper = agentMemoryMapper;
         this.mediaAssetProbeMapper = mediaAssetProbeMapper;
+        this.mediaAssetMapper = mediaAssetMapper;
+        this.imageEncoder = imageEncoder;
         this.routeResolver = routeResolver;
         this.modelGateway = modelGateway;
         this.quotaService = quotaService;
@@ -466,13 +483,61 @@ public class ChatService {
         // 最后一条一定是用户本轮输入：buildContext 已把它排除在 history 之外，
         // 这里显式补上，避免「用户刚说的话没发出去」这种最尴尬的 bug
         String current = turn.userMessage().getContent();
-        if (current != null && !current.isBlank()) {
+        List<String> imageUrls = imageUrlsOf(turn);
+        boolean hasText = current != null && !current.isBlank();
+        if (hasText || !imageUrls.isEmpty()) {
+            // 只发了图没写字时也要构造消息，否则图会被整条丢掉
             messages.add(new ModelProviderAdapter.GatewayMessage(
-                    ModelProviderAdapter.MessageRole.USER, current));
+                    ModelProviderAdapter.MessageRole.USER,
+                    hasText ? current : IMAGE_ONLY_PLACEHOLDER,
+                    imageUrls));
         }
 
         return new ModelProviderAdapter.ChatRequest(
                 turn.route().upstreamName(), messages, temperature, maxTokens, stream, Map.of());
+    }
+
+    /**
+     * 本轮用户消息携带的图片，读成 {@code data:<mime>;base64,...} 列表。
+     *
+     * <p><b>为什么必须读回来</b>：图片在 {@code prepare} 阶段被写进了
+     * {@code message_part}（{@code part_type='IMAGE'}）并给 {@code media_asset.ref_count}
+     * 加了 1，但拼请求时如果只看 {@code message.content}，上游收到的就只有文字——
+     * 用户传了图、模型没看见，问「这图里是什么」得到的是凭空编造的回答，
+     * 而接口一路 200。这条链路曾经就是断的（D-119）。
+     *
+     * <p><b>为什么只发本轮、不发历史轮</b>：历史里的图每轮重传一遍会让
+     * 一个十轮对话的请求体涨到上百 MB，而模型对「上一轮那张图」的记忆价值
+     * 远低于它的带宽代价。用户在需要复述时重发一次即可。
+     *
+     * <p><b>为什么读不到就抛异常</b>：静默跳过等于「用户发了图模型没看见」，
+     * 与这条链路断掉时的表现完全一样，只是更难查。宁可让这一轮失败并明确
+     * 告诉用户图片已失效（{@code 1805}），也不能假装成功。
+     */
+    private List<String> imageUrlsOf(PreparedTurn turn) {
+        List<MessagePart> parts = messagePartMapper.listByMessage(
+                turn.conversation().getTenantId(), turn.userMessage().getId());
+        List<String> urls = new ArrayList<>();
+        for (MessagePart part : parts) {
+            if (!MessagePart.TYPE_IMAGE.equals(part.getPartType()) || part.getMediaId() == null) {
+                continue;
+            }
+            MediaAsset asset = mediaAssetMapper.findOwned(
+                    turn.conversation().getTenantId(),
+                    turn.conversation().getUserId(),
+                    part.getMediaId());
+            if (asset == null) {
+                throw new BizException(ErrorCode.MEDIA_NOT_FOUND, "消息引用的图片不存在或已被删除");
+            }
+            if (!asset.isUsable()) {
+                throw new BizException(ErrorCode.MEDIA_EXPIRED, "消息引用的图片已过期，请重新上传");
+            }
+            urls.add(imageEncoder.dataUrlOf(asset));
+            if (urls.size() >= MAX_MEDIA_PER_MESSAGE) {
+                break;
+            }
+        }
+        return urls;
     }
 
     /**

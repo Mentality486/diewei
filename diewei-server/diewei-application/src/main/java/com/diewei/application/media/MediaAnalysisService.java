@@ -6,7 +6,6 @@ import com.diewei.application.chat.ModelRouteResolver;
 import com.diewei.application.usage.ModelUsageRecorder;
 import com.diewei.common.api.BizException;
 import com.diewei.common.api.ErrorCode;
-import com.diewei.common.port.StorageGateway;
 import com.diewei.gateway.ModelGateway;
 import com.diewei.gateway.provider.ChatChunk;
 import com.diewei.gateway.provider.ModelProviderAdapter;
@@ -35,9 +34,15 @@ import java.util.Map;
  * {@code AnalysisDto} 是直接返回结果的结构，不是为了轮询设计的。
  * 代价是占用一个请求线程，所以网关侧超时（120s）必须小于反向代理的读超时。
  *
- * <p><b>图片以预签名 URL 交给上游，不塞 base64</b>：10MB 图 base64 后是 13.3MB
- * 的 JSON 字符串，2GB 容器里并发几个请求就 OOM；而且 base64 会让每次调用都
- * 重新上传一遍字节。预签名 GET 有效期 10 分钟，上游拿到 URL 自己去取。
+ * <p><b>图片以 base64 data URL 内联交给上游，不用预签名 URL</b>：本机网关
+ * （magpie，`127.0.0.1:3425`）把 {@code image_url} 原样转给云端 provider，
+ * 由**云端**去拉这张图；MinIO 的 {@code http://127.0.0.1:9000/...} 是私网地址，
+ * 云端拉不到，统一返 {@code 400 / 11133}。实测公网 URL 与 base64 两种形态都能识图，
+ * 而项目里的图全在 MinIO 上，所以只有 base64 这条路可用。
+ * 体积实测：1600px 图 7.7MB raw / 10.2MB 请求体、2200px 图 14.5MB raw / 19.4MB 请求体
+ * 均返 200——而图片上传上限是 10MB（{@code MediaService.MAX_IMAGE_BYTES}），
+ * base64 后最多 13.3MB，落在已验证区间内。
+ * 代价是每次调用重新上传一遍字节，换来的是「分析功能在本环境真的能用」。
  *
  * <p><b>非幂等</b>（契约原文）：每次调用都真的消耗上游 token。所以不做
  * 「同参数直接返回缓存」——用户重复点就是要重新看一次。30 秒内带
@@ -67,7 +72,8 @@ public class MediaAnalysisService {
     private final ModelService modelService;
     private final ModelGateway modelGateway;
     private final ModelUsageRecorder usageRecorder;
-    private final StorageGateway storage;
+    /** 读图并按 base64 内联（D-118）。口径与带图对话共用一份，见该类注释。 */
+    private final MediaImageEncoder imageEncoder;
     /**
      * 失败记录走独立事务（D-111）：本方法失败路径是「先落失败行再抛异常」，
      * 同事务写的那行会被 Spring 回滚掉。
@@ -101,12 +107,13 @@ public class MediaAnalysisService {
                 AgentModelConfig.PURPOSE_CHAT, modelCode);
         requireVision(route);
 
-        String imageUrl = storage.presignGet(requireKey(asset), StorageGateway.DEFAULT_GET_TTL);
+        String imageDataUrl = imageEncoder.dataUrlOf(requireKey(asset), asset.getMimeType());
         String instruction = instructionOf(apiType, question);
 
         List<ModelProviderAdapter.GatewayMessage> messages = List.of(
                 new ModelProviderAdapter.GatewayMessage(
-                        ModelProviderAdapter.MessageRole.USER, instruction, List.of(imageUrl)));
+                        ModelProviderAdapter.MessageRole.USER, instruction,
+                        List.of(imageDataUrl)));
         ModelProviderAdapter.ChatRequest request = new ModelProviderAdapter.ChatRequest(
                 route.upstreamName(), messages, TEMPERATURE, MAX_TOKENS, false, Map.of());
 
@@ -120,15 +127,16 @@ public class MediaAnalysisService {
             // 500「服务器内部错误」——用户看不出「是你选的模型不支持图片」
             // 还是「平台挂了」，而这恰恰是他唯一能自己动手解决的问题。
             Integer failedLatency = elapsedMs(startedAt);
-            // 上游对「分析一张图」这个请求回 400，说明它拒绝了这次请求。
-            // 这个请求里唯一可能被拒的东西就是图片本身，所以把它翻译成
-            // 1605（当前模型不支持视觉）——用户能做的事是换一个视觉模型。
-            // 若翻译成 1606（上游服务错误），文案会提示「稍后重试」，
-            // 而重试一百次结果都一样。这是本方法唯一做的一处语义提升。
+            // 上游对「分析一张图」回 400，可能是「模型不接受图片」，也可能是
+            // 「图片根本拿不到」。两者都落到 1605（当前模型不支持图片），因为
+            // 用户能做的动作是一样的：换一个视觉模型再试；若换了还不行，
+            // 文案里的「或图片无法读取」提示他去检查这张图本身。
+            // 不翻译成 1606（上游服务错误）：那会提示「稍后重试」，
+            // 而重试一百次结果都一样。
             boolean imageRejected = e.upstreamStatus() == 400;
             ErrorCode code = imageRejected ? ErrorCode.MODEL_LACKS_VISION : e.errorCode();
             String detail = imageRejected
-                    ? "当前模型不接受图片输入，请更换支持视觉的模型后重试"
+                    ? "当前模型不接受这张图片（也可能是图片无法读取），请更换支持视觉的模型后重试"
                     : "图片分析失败：" + e.errorCode().message();
             recordUsage(tenantId, userId, agentId, route, null, failedLatency, false,
                     code.code());
@@ -299,4 +307,5 @@ public class MediaAnalysisService {
         }
         return key;
     }
+
 }

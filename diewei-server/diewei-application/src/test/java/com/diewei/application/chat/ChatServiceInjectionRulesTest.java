@@ -66,10 +66,10 @@ class ChatServiceInjectionRulesTest {
     }
 
     private static ChatService chatService(AgentMemoryMapper mapper) {
-        // 16 个构造参数，只有第 7 个（AgentMemoryMapper）参与本测试；
+        // 18 个构造参数，只有第 7 个（AgentMemoryMapper）参与本测试；
         // appendMemories 不碰其余依赖，故全部传 null。
         return new ChatService(null, null, null, null, null, null, mapper, null,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
     }
 
     private static String appendMemories(ChatService service, Long tenantId, Long agentId,

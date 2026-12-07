@@ -7,12 +7,11 @@
 # 只断言「接口返回了一个字符串」等于只验了序列化；签名算法、路径风格、
 # bucket 名任一写错都还是会绿。所以这里真的 PUT 上去，再让后端 HEAD 回来。
 #
-# 【本环境没有视觉上游，也没有 ASR/TTS 供应商】三条都验证「明确失败」而不是
-# 伪造成功：
-#   - analyze    → 上游对带图的请求返 400，映射成 1605（换模型可解），不是 1007
+# 【本环境没有 ASR/TTS 供应商】这两条验证「明确失败」而不是伪造成功：
+#   - analyze    → 走 base64 内联，本环境**真的能识图**（D-118），验证成功路径
 #   - transcribe → 1806（平台未配置 ASR）
 #   - speech     → 1807（平台未配置 TTS），且文本仍可读（AC-MM-04）
-# 这三条恰好是 AGENTS §5 第 10 条「不确定的第三方能力必须标注待验证，
+# 后两条恰好是 AGENTS §5 第 10 条「不确定的第三方能力必须标注待验证，
 # 禁止编造」在冒烟里的落地形式。
 set -uo pipefail
 PORT=18099
@@ -246,32 +245,87 @@ psql "UPDATE media_asset SET expires_at = now() + interval '30 days' WHERE id = 
 check "恢复后又能读（说明判定看 expires_at 而不是写死）" "0" \
   "$(curl -s "$BASE/api/v1/media/$IMG_ID" -H "$AUTH" | jget '["code"]')"
 
-echo "=== 8 图片分析：本环境无视觉上游，必须给可行动的错误码 ==="
-# 3425 网关三个模型对带图请求一律 400。这条验证的是「400 被翻译成
-# 1605（换模型可解）」而不是落到兜底 1007（用户只能干瞪眼）。
+echo "=== 8 图片分析：base64 内联真的能识图（D-118）==="
+# 第 7 批时这里断言的是「400 被翻译成 1605」。2026-12-07 复测推翻了那个前提：
+# 网关的 400 不是「不支持视觉」，而是「它把 image_url 透传给云端 provider、
+# 云端拉不到 MinIO 的 127.0.0.1:9000」。改成 base64 内联后本环境真的能识图，
+# 所以这一节从此验证成功路径，而不是验证错误码翻译。
+#
+# 【为什么这里必须另上传一张真 PNG】第 5 节那张 320x200 的 JPEG 是手工拼的
+# stub：只有 SOF0 头和 4000 个 0x00，没有任何扫描数据。它对
+# ImageSanitizer / 尺寸解析足够（那两件事只看字节结构），但云端 provider
+# 解码会失败，实测返回 400 + 400101。拿它做 analyze 断言成功必然变红。
+# 所以这里生成一张能真正解码的纯色 PNG（IHDR + zlib IDAT + IEND）。
+python3 - <<'PY' > /tmp/_media_color.png
+import sys, zlib, struct
+def chunk(tag, data):
+    return (struct.pack('>I', len(data)) + tag + data
+            + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff))
+w, h, rgb = 240, 160, (63, 81, 181)
+raw = b''
+for _ in range(h):
+    raw += b'\x00' + bytes(rgb) * w
+sys.stdout.buffer.write(
+    b'\x89PNG\r\n\x1a\n'
+    + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+    + chunk(b'IDAT', zlib.compress(raw, 9))
+    + chunk(b'IEND', b''))
+PY
+PNG_BYTES=$(stat -c %s /tmp/_media_color.png)
+BODY=$(curl -s -X POST "$BASE/api/v1/media/presign" -H "$AUTH" \
+  -H 'Content-Type: application/json' \
+  -d "{\"type\":\"IMAGE\",\"mime\":\"image/png\",\"size\":$PNG_BYTES}")
+PNG_ID=$(echo "$BODY" | jget '["data"]["assetId"]')
+PNG_URL=$(echo "$BODY" | jget '["data"]["uploadUrl"]')
+check "真 PNG presign 200（assetId 非空）" "True" \
+  "$([ -n "$PNG_ID" ] && [ "$PNG_ID" != "None" ] && echo True || echo False)"
+PNG_PUT=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$PNG_URL" \
+  -H 'Content-Type: image/png' --data-binary @/tmp/_media_color.png)
+check "真 PNG 真 PUT 进桶" "200" "$PNG_PUT"
+BODY=$(curl -s -X POST "$BASE/api/v1/media/$PNG_ID/complete" -H "$AUTH" \
+  -H 'Content-Type: application/json' -d "{\"size\":$PNG_BYTES}")
+check "真 PNG complete 后 READY" "READY" "$(echo "$BODY" | jget '["data"]["status"]')"
+check "PNG 宽度从 IHDR 解析出 240" "240" "$(echo "$BODY" | jget '["data"]["width"]')"
+check "PNG 高度从 IHDR 解析出 160" "160" "$(echo "$BODY" | jget '["data"]["height"]')"
+
 BODY=$(curl -s -w '\n%{http_code}' -X POST \
-  "$BASE/api/v1/media/$IMG_ID/analyze?analysisType=DESCRIBE&agentId=$AGENT_ID" \
+  "$BASE/api/v1/media/$PNG_ID/analyze?analysisType=DESCRIBE&agentId=$AGENT_ID" \
   -H "$AUTH" -H 'Content-Type: application/json' -d '{"prompt":"用一句话描述这张图"}')
 ACODE=$(echo "$BODY" | tail -1)
 AJ=$(echo "$BODY" | sed '$d')
-check "analyze 不是 500 兜底（1007）" "False" \
-  "$([ "$(echo "$AJ" | jget '["code"]')" = "1007" ] && echo True || echo False)"
-check "analyze 报 1605（模型不接受图片）" "1605" "$(echo "$AJ" | jget '["code"]')"
-check_true "analyze 的提示可行动（提到模型/视觉）" \
+check "analyze HTTP 200" "200" "$ACODE"
+check "analyze code=0" "0" "$(echo "$AJ" | jget '["code"]')"
+# 契约值是 SUCCESS（D-099：库 SUCCEEDED → 契约 SUCCESS），库侧仍叫 SUCCEEDED，
+# 下面那条 media_analysis 断言查的是库，所以两边写法不同不是笔误。
+check "analyze status=SUCCESS（契约值）" "SUCCESS" "$(echo "$AJ" | jget '["data"]["status"]')"
+check_true "analyze 返回了非空描述（真的看到了图，不是空串）" \
   "$(echo "$AJ" | python3 -c "
 import sys,json
-m=(json.load(sys.stdin).get('message') or '')
-print('True' if ('模型' in m or '视觉' in m) else 'False')
+t=(json.load(sys.stdin).get('data') or {}).get('resultText') or ''
+print('True' if len(t.strip()) > 1 else 'False')
 " 2>/dev/null)"
-check "失败也被记进 media_analysis（可追溯）" "FAILED" \
-  "$(psql "SELECT status FROM media_analysis WHERE media_id = $IMG_ID AND analysis_type = 'IMAGE_DESCRIBE' ORDER BY id DESC LIMIT 1" | tr -d ' ')"
+check_true "analyze 的描述不含思维链残留（reasoning 兜底没被当正文）" \
+  "$(echo "$AJ" | python3 -c "
+import sys,json
+t=(json.load(sys.stdin).get('data') or {}).get('resultText') or ''
+bad = ('我需要' in t) or ('用户说' in t) or ('用户要求' in t) or ('思考' in t)
+print('False' if bad else 'True')
+" 2>/dev/null)"
+check "成功也被记进 media_analysis（可追溯）" "SUCCEEDED" \
+  "$(psql "SELECT status FROM media_analysis WHERE media_id = $PNG_ID AND analysis_type = 'IMAGE_DESCRIBE' AND status = 'SUCCEEDED' ORDER BY id DESC LIMIT 1" | tr -d ' ')"
+# 同 media + 同 analysisType 只能有一行（ux_media_analysis 部分唯一索引）：
+# 再调一次必须走 upsert 而不是插入第二行。
+curl -s -X POST "$BASE/api/v1/media/$PNG_ID/analyze?analysisType=DESCRIBE&agentId=$AGENT_ID" \
+  -H "$AUTH" -H 'Content-Type: application/json' -d '{"prompt":"再描述一次"}' >/dev/null
+check "同类型重复分析走 upsert（仍只有 1 行）" "1" \
+  "$(psql "SELECT count(*) FROM media_analysis WHERE media_id = $PNG_ID AND analysis_type = 'IMAGE_DESCRIBE'" | tr -d ' ')"
 check "QA 缺 prompt 报 1001" "1001" \
-  "$(curl -s -X POST "$BASE/api/v1/media/$IMG_ID/analyze?analysisType=QA&agentId=$AGENT_ID" \
+  "$(curl -s -X POST "$BASE/api/v1/media/$PNG_ID/analyze?analysisType=QA&agentId=$AGENT_ID" \
      -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jget '["code"]')"
 check "非法 analysisType 报 1001" "1001" \
-  "$(curl -s -X POST "$BASE/api/v1/media/$IMG_ID/analyze?analysisType=WRONG&agentId=$AGENT_ID" \
+  "$(curl -s -X POST "$BASE/api/v1/media/$PNG_ID/analyze?analysisType=WRONG&agentId=$AGENT_ID" \
      -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jget '["code"]')"
-BODY=$(curl -s "$BASE/api/v1/media/$IMG_ID/analysis" -H "$AUTH")
+BODY=$(curl -s "$BASE/api/v1/media/$PNG_ID/analysis" -H "$AUTH")
 check "分析列表 code=0" "0" "$(echo "$BODY" | jget '["code"]')"
 check "分析列表至少 1 条" "True" \
   "$([ "$(echo "$BODY" | jlen '["data"]["items"]')" -ge 1 ] 2>/dev/null && echo True || echo False)"
@@ -345,13 +399,27 @@ echo "=== 12 引用计数：消息带图 → +1 → 1809；硬删会话 → -1 �
 BODY=$(curl -s -X POST "$BASE/api/v1/conversations" -H "$AUTH" \
   -H 'Content-Type: application/json' -d "{\"agentId\":$AGENT_ID,\"title\":\"媒体引用会话\"}")
 REF_CONV=$(echo "$BODY" | jget '["data"]["id"]')
+# 【为什么用 PNG_ID 而不是第 5 节那张 JPEG】图片现在会真的发给上游（D-119），
+# 那张手工 stub 解不了码，上游会 400，这一节就变成了在测错误路径。
 BODY=$(curl -s -m 90 -X POST "$BASE/api/v1/conversations/$REF_CONV/messages" -H "$AUTH" \
   -H 'Content-Type: application/json' -H 'Idempotency-Key: media-smoke-ref-0001' \
-  -d "{\"content\":\"这张图里是什么颜色？\",\"stream\":false,\"mediaAssetIds\":[$IMG_ID]}")
+  -d "{\"content\":\"这张图是什么颜色？只回答颜色。\",\"stream\":false,\"mediaAssetIds\":[$PNG_ID]}")
 check "带图对话成功（真打上游）" "0" "$(echo "$BODY" | jget '["code"]')"
-REF_N=$(psql "SELECT ref_count FROM media_asset WHERE id = $IMG_ID" | tr -d ' ')
+# 断言模型真的看见了图，而不是「接口 200 就算过」：这张 PNG 是纯色 (63,81,181)，
+# 不把图发给上游时模型只会瞎猜，「成功」照样绿——本项目就是这么漏掉 D-119 的。
+# 同步响应只回 assistantMessageId（不回正文），所以正文要从库里读。
+REF_ASST=$(echo "$BODY" | jget '["data"]["assistantMessageId"]')
+REF_TEXT=$(psql "SELECT content FROM message WHERE id = $REF_ASST" | tr -d '\n')
+check_true "带图对话的回复认得出颜色（证明图片真的发到了上游）" \
+  "$(python3 -c "
+import sys
+c = '''$REF_TEXT'''
+keys = ('蓝', '紫', '靛')
+print('True' if any(k in c for k in keys) else 'False')
+" 2>/dev/null)"
+REF_N=$(psql "SELECT ref_count FROM media_asset WHERE id = $PNG_ID" | tr -d ' ')
 check "消息携带媒体后 ref_count=1" "1" "$REF_N"
-BODY=$(curl -s -w '\n%{http_code}' -X DELETE "$BASE/api/v1/media/$IMG_ID" -H "$AUTH")
+BODY=$(curl -s -w '\n%{http_code}' -X DELETE "$BASE/api/v1/media/$PNG_ID" -H "$AUTH")
 check "被引用删除 HTTP 409" "409" "$(echo "$BODY" | tail -1)"
 check "被引用删除报 1809" "1809" "$(echo "$BODY" | sed '$d' | jget '["code"]')"
 check_true "1809 带 refCount（客户端能解释原因）" \
@@ -361,7 +429,7 @@ print('True' if sys.stdin.read().strip() == '1' else 'False')
 " 2>/dev/null)"
 BODY=$(curl -s -w '\n%{http_code}' -X DELETE "$BASE/api/v1/conversations/$REF_CONV?mode=hard" -H "$AUTH")
 check "硬删会话 200" "200" "$(echo "$BODY" | tail -1)"
-REF_N=$(psql "SELECT ref_count FROM media_asset WHERE id = $IMG_ID" | tr -d ' ')
+REF_N=$(psql "SELECT ref_count FROM media_asset WHERE id = $PNG_ID" | tr -d ' ')
 check "硬删会话后 ref_count 归零（否则这张图永远删不掉）" "0" "$REF_N"
 
 echo "=== 13 删除：软删 + 建清理任务 + worker 真删对象 ==="
@@ -423,14 +491,16 @@ check "审计 detail 不含完整预签名 URL" "0" \
 
 echo "=== 16 日志：无预期外 ERROR ==="
 # ASR/TTS 的 1806/1807 在「先探路由再建任务」的设计下根本不该走到 worker；
-# analyze 的上游 400 只记 WARN。所以两边都不该有 ERROR。
+# analyze 改 base64 后走成功路径，失败分支只在真出错时才记 WARN。两边都不该有 ERROR。
 check "api 无 ERROR" "0" "$(grep -c ' ERROR ' "$API_LOG" 2>/dev/null | head -1)"
 # MEMORY_EXTRACT 的 ERROR 来自网关「非流式请求被中断」，与本批媒体链路无关，
 # 且它由 dialogue 触发、不排除的话这条断言会在任何上游抖动时变红。
 check "worker 无媒体相关 ERROR" "0" \
   "$(grep ' ERROR ' "$WORKER_LOG" 2>/dev/null | grep -v 'jobType=MEMORY_EXTRACT' | wc -l | tr -d ' ')"
-check "analyze 的上游失败记了 WARN（可追溯但不炸）" "True" \
-  "$([ "$(grep -c '图片分析上游失败' "$API_LOG" 2>/dev/null | head -1)" -ge 1 ] && echo True || echo False)"
+# 反向断言：成功路径不该打出「图片分析上游失败」这条 WARN。
+# 留着它是为了将来真有人把 base64 改回 URL 时这条会立刻变红。
+check "analyze 走的是成功路径（没有上游失败 WARN）" "0" \
+  "$(grep -c '图片分析上游失败' "$API_LOG" 2>/dev/null | head -1)"
 
 echo
 echo "==== 结果 PASS=$pass FAIL=$fail ===="

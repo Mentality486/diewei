@@ -17,8 +17,10 @@
 # 本批有**两个已知环境缺口**（见 RISK_REGISTER）：
 #   ①3425 没有 embeddings 端点 → 文档向量化必然 1509 失败。第 6 组因此只断言
 #     「检索明确报 1509 且不 500」「向量化失败不污染解析状态」，不断言向量成功；
-#   ②3425 的三个模型都不接受图片输入（R-EXT-10）→ 图片分析无法真跑通。
-#     第 7 组因此只断言「错误可解释（不是 1007）」，不断言分析成功。
+#   ②R-EXT-10 曾判「网关不接受图片输入」，2026-12-07 复测推翻：base64 与公网
+#     URL 都能识图，只有私网 URL（MinIO 127.0.0.1:9000）拉不到。图片链路已改
+#     base64 内联（D-118），故第 7 组现在断言「分析真的成功、正文认得出颜色」，
+#     不再只断言「错误可解释」。
 set -u
 ROOT=/home/wangchong/projects/diewei
 GATEWAY_URL=${DIEWEI_GATEWAY_URL:-http://127.0.0.1:3425}
@@ -118,10 +120,34 @@ EMB_CODE=$(curl -s -o /tmp/g7_emb.json -w '%{http_code}' --max-time 10 \
   -X POST "$GATEWAY_URL/v1/embeddings" -H 'Content-Type: application/json' \
   -d '{"model":"text-embedding-3-small","input":"probe"}')
 echo "EMBEDDINGS_ENDPOINT_HTTP=$EMB_CODE（非 200 属已知缺口 R-EXT-09：向量化待真实上游）"
-VIS_CODE=$(curl -s -o /tmp/g7_vis.json -w '%{http_code}' --max-time 20 \
+# 图片探针用一张**真的** PNG（96x96 纯色），不是 1x1 占位：
+# 1x1 透明图会被上游按「解码失败」拒成 400/400101，和「不支持视觉」不可区分，
+# 拿它探活会得出相反的结论（这正是 R-EXT-10 当初误判的来源之一）。
+VIS_B64=$(python3 - <<'PY'
+import base64, struct, zlib
+w = h = 96
+raw = b''.join(b'\x00' + bytes((63, 81, 181)) * w for _ in range(h))
+def chunk(t, d):
+    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+png = (b'\x89PNG\r\n\x1a\n'
+       + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+       + chunk(b'IDAT', zlib.compress(raw, 9))
+       + chunk(b'IEND', b''))
+print(base64.b64encode(png).decode())
+PY
+)
+VIS_CODE=$(curl -s -o /tmp/g7_vis.json -w '%{http_code}' --max-time 30 \
   -X POST "$GATEWAY_URL/v1/chat/completions" -H 'Content-Type: application/json' \
-  -d '{"model":"group/never-stuck","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"这张图是什么"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="}}]}]}')
-echo "VISION_INPUT_HTTP=$VIS_CODE（非 200 属已知缺口 R-EXT-10：网关不接受图片输入）"
+  -d "{\"model\":\"group/never-stuck\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"只说这张图的主色调\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,$VIS_B64\"}}]}]}")
+GATE8C=1
+if [ "$VIS_CODE" = "200" ]; then
+  echo "VISION_INPUT_HTTP=200（base64 识图可用；R-EXT-10 残留缺口只是私网 URL 不被接受）"
+  GATE8C=0
+else
+  echo "VISION_INPUT_HTTP=$VIS_CODE（base64 识图不可用，第 7 组的 analyze 必然也红）"
+  head -c 300 /tmp/g7_vis.json
+  echo
+fi
 
 # 桶必须存在：presign 用的是给具体 key 签名的 PUT，桶不存在时
 # 签名能生成但上传 404，第 6/7 组的失败会看起来像代码问题。
@@ -136,8 +162,8 @@ else
   echo "S3_HEALTH=$S3_CODE（对象存储不可用，第 6/7 组必然失败）"
 fi
 GATE8=1
-[ "$GATE8A" = "0" ] && [ "$GATE8B" = "0" ] && GATE8=0
-echo "GATE8_GATEWAY=$GATE8A GATE8_S3=$GATE8B GATE8_EXIT=$GATE8"
+[ "$GATE8A" = "0" ] && [ "$GATE8B" = "0" ] && [ "$GATE8C" = "0" ] && GATE8=0
+echo "GATE8_GATEWAY=$GATE8A GATE8_VISION=$GATE8C GATE8_S3=$GATE8B GATE8_EXIT=$GATE8"
 
 echo
 echo "==== 汇总 ===="

@@ -123,7 +123,7 @@ public class MessageService {
         } catch (RuntimeException e) {
             chatService.settle(turn, MessageStatus.FAILED.name(), null, null, null,
                     (int) (System.currentTimeMillis() - start), errorCodeOf(e));
-            throw e;
+            throw translateFailure(e);
         }
         Integer prompt = completion.usage() == null ? null : completion.usage().inputTokens();
         Integer output = completion.usage() == null ? null : completion.usage().outputTokens();
@@ -526,6 +526,45 @@ public class MessageService {
             return up.errorCode().code();
         }
         return ErrorCode.INTERNAL_ERROR.code();
+    }
+
+    /**
+     * 把上游失败翻译成带业务错误码的异常，交给 {@code GlobalExceptionHandler} 原样出码。
+     *
+     * <p><b>为什么必须翻译</b>：同步路径此前是 {@code throw e}，而 {@code
+     * ModelUpstreamException} 在 {@code diewei-gateway} 里、api 层的
+     * {@code GlobalExceptionHandler} 只看 {@code BizException}（它连 gateway 的依赖都没有），
+     * 于是 1603/1604/1606/1607 全部塌成 1007「服务器内部错误」。用户看到 1007 只会
+     * 反复重试，而真实原因（Key 失效 / 模型不存在 / 上游 5xx）一个字也传不出去。
+     * 流式路径没这个问题——它在 {@code ChatStreamService} 里自己推 {@code error} 事件的 code。
+     *
+     * <p><b>为什么 detail 不用 {@code getMessage()}</b>：{@code ModelUpstreamException.getMessage()}
+     * 是上游原始正文，可能包含供应商的英文报错、内部模型名甚至请求片段，直接回显给终端用户
+     * 既不可读也泄露平台内部信息。这里用固定文案，原始细节留在 {@code log.warn} 的 {@code describe()}。
+     */
+    private static RuntimeException translateFailure(RuntimeException e) {
+        if (e instanceof BizException) {
+            return e;
+        }
+        if (e instanceof com.diewei.gateway.error.ModelUpstreamException up) {
+            log.warn("同步对话上游失败 code={} status={} upstreamCode={}：{}",
+                    up.errorCode().code(), up.upstreamStatus(), up.upstreamCode(), up.describe());
+            return new BizException(up.errorCode(), userFacingOf(up.errorCode()));
+        }
+        return e;
+    }
+
+    /** 上游错误码 → 给用户看的文案。未列出的回落到 {@link ErrorCode#message()}。 */
+    private static String userFacingOf(ErrorCode code) {
+        return switch (code) {
+            case MODEL_UPSTREAM_TIMEOUT -> "模型服务响应超时，请稍后重试";
+            case MODEL_NOT_AVAILABLE -> "所选模型当前不可用，请更换模型或稍后重试";
+            case MODEL_LACKS_VISION -> "当前模型不支持图片，请更换支持视觉的模型";
+            case MODEL_UPSTREAM_ERROR -> "模型服务返回错误，请稍后重试";
+            case MODEL_RATE_LIMITED -> "模型服务限流中，请稍后重试";
+            case APIKEY_INVALID, APIKEY_QUOTA -> "模型服务鉴权失败，请检查自有 API Key 或联系平台";
+            default -> code.message();
+        };
     }
 
     /** 供 SSE 端点把 {@code Last-Event-ID} 里的时间戳转成 Instant。 */
