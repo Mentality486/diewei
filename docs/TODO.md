@@ -346,7 +346,8 @@
 - [x] **冒烟** `database/scripts/smoke_billing.sh`：**117 条断言 `PASS=117 FAIL=0`**，含「连续两轮注销」「冷静期内重新登录被 1113 拒」「真发一条对话后 `estimatedCost > 0`」「`FREE` 档第二个 Agent 报 1201」
 - [x] **单测** `BillingRulesTest` 29 条（映射/脱敏边界/区间半开语义/失败率 null/游标往返），application 合计 161
 - [x] **门禁** `bash database/scripts/gate_stage6_batch8.sh`：八组全绿 `ALL_GATES_PASSED`，含**十套既有冒烟回归**（`smoke_auth 48 / smoke_agent 118 / smoke_model 57 / smoke_chat 77 / smoke_byok 48 / smoke_memory 107 / smoke_worker 32 / smoke_quota 22 / smoke_knowledge 86 / smoke_media 91`，全部 0 失败）
-- [ ] **B1 R-ARC-04 额度并发压测仍未做**：连续 7 批未关闭，且本批把额度变成用户可见账本（四列都对用户可见），风险等级上升。第 9 批后台会有「管理员调额度」写入路径，**开工前必须做**
+- [x] ~~**B1 R-ARC-04 额度并发压测**~~ → **2026-12-07 已做**：`bash database/scripts/stress_quota_concurrency.sh` → `PASS=15 FAIL=0` `R_ARC_04_PASSED`（12 并发真打上游，不变式恒等、`RESERVE`/`SETTLE` 各 12 条一一配对、`reserved` 归零、无重复幂等键、`SETTLE` 累计等于 `used_amount`、`model_usage` 12 行无负 token）
+- [ ] **B1b 额度并发压测扩面**：只覆盖了同步路径与 12 并发。第 9 批加「管理员调额度」写入路径之前，扩到 **32 并发 + 覆盖 SSE 异步路径 + 覆盖管理员写入**
 - [ ] **B2 数据导出（`EXPORT`）只有 `JobType` 没有 handler**：第 8 批范围内未做，契约 `AccountDeletionRequest` 附近也没有对应端点；若产品要「注销前导出」，需新增契约 + handler
 - [ ] **B3 冷静期撤销依赖「保留一条会话」**：若用户主动退出那台设备，或换设备，仍无法撤销（`login` 被 1113 拒）→ 需产品决定是否给「凭密码撤销」的独立入口（D-133 的残留）
 - [ ] **B4 `subscription` 表从未被写入**：`POST /subscription/change` 到付费档返 1706（D-131），到 FREE 只改 `auto_renew`，**全仓仍没有任何插入 `subscription` 的代码**。接支付后需要：创建订阅 → 首期账单 → `plan_code` 更新 → `entitlement` 同步
