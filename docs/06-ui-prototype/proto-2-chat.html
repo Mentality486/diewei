@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>② 聊天与记忆 · 迭未 App 原型</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+
+<div class="masthead">
+  <div class="brand"><h1>迭未</h1><span class="en">DIEWEI</span></div>
+  <p class="slogan">② 聊天与记忆 · 8 屏</p>
+  <div class="meta">
+    <span class="chip accent">P-30 / P-32 / P-35 / P-40 / P-42 / P-45</span>
+    <span class="chip">接口：<b>已全部就绪</b>（SSE 五事件流）</span>
+  </div>
+</div>
+
+<nav class="nav">
+  <a href="index.html">总览与设计语言</a>
+  <a href="proto-1-onboard.html">① 认证与首页</a>
+  <a href="proto-2-chat.html" class="on">② 聊天与记忆</a>
+  <a href="proto-3-growth.html">③ 成长与知识库</a>
+  <a href="proto-4-account.html">④ 模型 · 用量 · 我的</a>
+</nav>
+
+<div class="section">
+  <h2><span class="idx">1</span>聊天：四种必须画准的状态</h2>
+  <p class="lede">
+    聊天页是唯一一个「状态变化发生在用户眼前」的页面：字是一个个字出来的、能中途打断、会失败、会引用文档。
+    这四件事画不准，实现出来就一定是「转圈 → 一次性刷出全文 → 出错只弹一个红条」。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">周报的框架该怎么搭</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <div class="msg me">
+              <div class="bubble">周报老是写成流水账，有没有什么框架</div>
+            </div>
+            <div class="msg">
+              <div class="avatar gray" style="width:30px;height:30px;font-size:12px">满</div>
+              <div>
+                <div class="who">小满 · 8 秒前</div>
+                <div class="bubble">
+                  按你之前说的，你领导只关心两件事：有没有卡住、下一步要什么。<br><br>
+                  所以三段就够：<br>
+                  <strong>一、结论</strong>　这周做成了什么，一句话。<br>
+                  <strong>二、证据</strong>　数据或产出，不超过三条。<br>
+                  <strong>三、求助</strong>　需要谁配合，要什么决定。<span class="caret"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">
+            <span class="iconbtn ghost" style="width:28px;height:28px;padding:0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="ph" style="color:var(--ink-3)">正在生成…</span>
+            <span style="width:32px;height:32px;border-radius:50%;background:var(--ink);color:#fff;display:inline-flex;align-items:center;justify-content:center">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </span>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-30 聊天 · 正在流式输出</b>
+        <code>GET /conversations/{id}/messages/stream</code>
+        <span class="note">
+          三个细节：①末尾有闪烁光标，告诉用户「还在写」而不只是「在等」；
+          ②输入框变成<strong>方形停止键</strong>（不是纸飞机），因为此刻唯一的动作是打断；
+          ③气泡右上角显示「8 秒前」而不是精确时间戳 —— 生成过程中用户在等待，精确时间没有意义。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">周报的框架该怎么搭</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <div class="msg me">
+              <div class="bubble">周报老是写成流水账，有没有什么框架</div>
+            </div>
+            <div class="msg">
+              <div class="avatar gray" style="width:30px;height:30px;font-size:12px">满</div>
+              <div>
+                <div class="who">小满 · 已停止</div>
+                <div class="bubble" style="opacity:.92">
+                  按你之前说的，你领导只关心两件事：有没有卡住、下一步要什么。<br><br>
+                  所以三段就够：<br>
+                  <strong>一、结论</strong>　这周做成了什么，一句话。
+                </div>
+                <div class="row" style="gap:8px;margin-top:8px">
+                  <span class="tag gray">已停止</span>
+                  <span class="tiny muted">继续生成 →</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">
+            <span class="iconbtn ghost" style="width:28px;height:28px;padding:0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="ph">继续说…</span>
+            <span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-30 聊天 · 用户点了停止</b>
+        <code>POST /messages/{id}/cancel</code>
+        <span class="note">
+          已生成的字<strong>一个都不收回</strong>，只在气泡下面加两个小元素：「已停止」标签与「继续生成」。
+          不弹「本次消耗 128 token」的提示 —— 那是在用户主动打断后追着他要钱。
+          「继续生成」走重新生成接口，不重新计费上一段。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">周报的框架该怎么搭</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <div class="msg me">
+              <div class="bubble">周报老是写成流水账，有没有什么框架</div>
+            </div>
+            <div class="msg">
+              <div class="avatar gray" style="width:30px;height:30px;font-size:12px">满</div>
+              <div style="width:262px">
+                <div class="who">小满</div>
+                <div class="bubble" style="border:1px solid #f2c9c5;background:#fdf3f2">
+                  <div class="row" style="gap:8px;margin-bottom:6px;color:var(--danger)">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/></svg>
+                    <strong class="small">上游模型响应超时</strong>
+                  </div>
+                  <p class="tiny" style="margin:0;line-height:1.6;color:var(--ink-2)">这次没有产生内容，本次预扣的额度已自动释放，不会算到你头上。</p>
+                  <div class="row" style="gap:8px;margin-top:10px">
+                    <span class="tag" style="background:#fff;border:1px solid var(--line-strong);color:var(--ink-2)">重试</span>
+                    <span class="tag gray">换个模型</span>
+                  </div>
+                </div>
+                <div class="tiny muted" style="margin-top:6px">错误 1603 · <span class="mono">req_2b81f4e0</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">
+            <span class="iconbtn ghost" style="width:28px;height:28px;padding:0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="ph">和小满说点什么…</span>
+            <span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-30 聊天 · 生成失败</b>
+        <code>1603 上游超时 / 1606 上游错误</code>
+        <span class="note">
+          失败信息<strong>就地显示在气泡位置</strong>，而不是顶部弹一条转瞬即逝的红条 —— 用户回头能看见发生了什么。
+          必须写清「额度已释放」：这是用户看到报错时第一个疑虑。错误码对人没用，但对报障有用，所以放在折叠行。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">看看这份合同</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <div class="msg me">
+              <div class="bubble">帮我看看这份合同第 7 条有没有坑</div>
+            </div>
+            <div class="msg">
+              <div class="avatar gray" style="width:30px;height:30px;font-size:12px">满</div>
+              <div>
+                <div class="who">小满</div>
+                <div class="bubble">
+                  有。第 7 条的违约责任只单方面约束乙方，甲方逾期付款没有对应条款。
+                  <div style="margin-top:10px;padding:9px 11px;border-radius:9px;background:#fff;border:1px solid var(--line)">
+                    <div class="row" style="gap:6px;margin-bottom:4px">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary)"><path d="M4 5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M14 3v5h5"/></svg>
+                      <span class="tiny strong">服务合同_v3.pdf</span>
+                      <span class="tiny muted">第 12 页</span>
+                    </div>
+                    <p class="tiny muted" style="margin:0;line-height:1.6">「乙方未按期交付的，每逾期一日按合同总额的 0.5% 支付违约金。」</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">
+            <span class="iconbtn ghost" style="width:28px;height:28px;padding:0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="ph">继续说…</span>
+            <span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-30 聊天 · 引用知识库</b>
+        <code>SSE 事件 citation · POST /knowledge/search</code>
+        <span class="note">
+          引用卡片嵌在正文里而不是列表堆在底部，因为用户需要的是「这句话凭什么这么说」。
+          卡片只显示文件名 + 页码 + 一小段原文 —— 点开才看全文，避免把长文档倒进聊天气泡。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">看看这份合同</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <div class="msg me">
+              <div class="bubble">帮我看看这份合同第 7 条有没有坑</div>
+            </div>
+            <div class="msg">
+              <div class="avatar gray" style="width:30px;height:30px;font-size:12px">满</div>
+              <div class="bubble" style="box-shadow:0 0 0 2px rgba(63,81,181,.18)">有。第 7 条的违约责任只单方面约束乙方……</div>
+            </div>
+          </div>
+          <div class="dim"></div>
+          <div class="sheet">
+            <div class="handle"></div>
+            <div class="sheet-item"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>复制</div>
+            <div class="sheet-item"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>重新生成</div>
+            <div class="sheet-item"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>保存为笔记</div>
+            <div class="sheet-item"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16l-7-5-7 5Z"/></svg>记住这条回答的结论</div>
+            <div class="sheet-item danger"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>删除这条对话</div>
+            <div class="sheet-item cancel">取消</div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-32 长按菜单</b>
+        <span class="note">
+          第五项「记住这条回答的结论」是这个产品独有的一手：把一段对话<strong>主动</strong>沉淀成记忆，
+          而不是只能等自动抽取。它解决的问题是「聊得很好但下次它忘了」。
+          删除项是红色的且放在最后，与其它操作拉开距离。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+<div class="section">
+  <h2><span class="idx">2</span>记忆：让用户看见「它记住了什么」</h2>
+  <p class="lede">
+    记忆是这个产品的核心资产，也是最容易让用户不安的东西 —— 一个 AI 私下记着你的事。
+    所以这一块的设计原则只有一条：<strong>完全透明、随时可改、可以只说「不想被记」</strong>。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <div class="title">记忆</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></span>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="stat-grid" style="margin-bottom:16px">
+              <div class="stat"><div class="n">12</div><div class="l">已确认</div></div>
+              <div class="stat"><div class="n" style="color:var(--primary-strong)">3</div><div class="l">待确认</div></div>
+              <div class="stat"><div class="n">1</div><div class="l">有冲突</div></div>
+            </div>
+
+            <div class="hint" style="margin-bottom:16px">
+              <span>这 12 条会影响它怎么回答你。点任何一条都能改，或者让它忘掉。</span>
+            </div>
+
+            <h3 class="sec">按类型看</h3>
+            <div class="list">
+              <div class="list-item">
+                <span class="tag">偏好</span>
+                <div class="grow"><div class="small strong">6 条</div></div>
+                <span class="tiny muted">最近 5 天前</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <span class="tag">习惯</span>
+                <div class="grow"><div class="small strong">3 条</div></div>
+                <span class="tiny muted">2 天前</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <span class="tag">背景</span>
+                <div class="grow"><div class="small strong">2 条</div></div>
+                <span class="tiny muted">1 周前</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <span class="tag">关系</span>
+                <div class="grow"><div class="small strong">1 条</div></div>
+                <span class="tiny muted">3 周前</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <h3 class="sec">最近记住的</h3>
+            <div class="card" style="margin-bottom:8px">
+              <p class="small" style="margin:0;line-height:1.65">你习惯在周日上午整理下周计划。</p>
+              <div class="tiny muted" style="margin-top:6px">习惯 · 2 天前 · 来自 3 次提及</div>
+            </div>
+            <div class="card">
+              <p class="small" style="margin:0;line-height:1.65">你不喜欢「加油」这类鼓励，更喜欢直接说结论。</p>
+              <div class="tiny muted" style="margin-top:6px">偏好 · 5 天前</div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.4-.6L3 21l1.7-5a8.3 8.3 0 0 1-.7-3.4A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>对话</div>
+          <div class="tab on"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4 4v-4H7a3 3 0 0 1-3-3Z"/></svg>记忆</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 5-6 4 4"/><path d="M3 21h18"/></svg>成长</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M8 12h8M8 16h5"/></svg>知识</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>我的</div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-40 记忆概览</b>
+        <code>GET /agents/{id}/memories · /memories/pending</code>
+        <span class="note">
+          顶部三个数字先说清「已确认 / 待确认 / 有冲突」，因为用户最关心的是「有没有我不知道的事」。
+          类型用中文标签而不是图标 —— 「偏好 / 习惯 / 背景 / 关系」这四类本身就是产品概念，需要被读到，不是被认出来。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">待确认 · 3</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <p class="small muted" style="margin:0 0 14px;line-height:1.7">这是它打算记住的事。确认之后才会影响回答，否则只留 7 天。</p>
+
+            <div class="card" style="margin-bottom:12px">
+              <p class="small" style="margin:0 0 10px;line-height:1.65">你最近在准备换工作，倾向于做产品方向。</p>
+              <div class="tiny muted" style="margin-bottom:12px">背景 · 来自昨天 14:32 的对话 · 置信度 0.82</div>
+              <div class="row" style="gap:8px">
+                <div class="btn sm" style="flex:1">记住</div>
+                <div class="btn sm ghost" style="flex:1">不用了</div>
+              </div>
+            </div>
+
+            <div class="card" style="margin-bottom:12px">
+              <p class="small" style="margin:0 0 10px;line-height:1.65">你住在杭州，通勤单程约 40 分钟。</p>
+              <div class="tiny muted" style="margin-bottom:12px">背景 · 来自昨天 14:35 的对话 · 置信度 0.91</div>
+              <div class="row" style="gap:8px">
+                <div class="btn sm" style="flex:1">记住</div>
+                <div class="btn sm ghost" style="flex:1">不用了</div>
+              </div>
+            </div>
+
+            <div class="card" style="opacity:.75">
+              <div class="row between" style="margin-bottom:8px">
+                <span class="tag bad">敏感</span>
+                <span class="tiny muted">默认不记</span>
+              </div>
+              <p class="small muted" style="margin:0;line-height:1.65">内容涉及健康信息，已折叠。它不会用这条来回答你，除非你打开开关。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-42 待确认记忆</b>
+        <code>GET /memories/pending · POST /memories/{id}/confirm|reject</code>
+        <span class="note">
+          每条都给出<strong>出处（哪天的对话）+ 置信度</strong>，这是「可追溯」的最低要求 —— 用户能判断它是不是误会了。
+          敏感类默认折叠、不参与回答：宁可少记，不可让用户因为一句随口的话被反复提起。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">有冲突的记忆</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="hint warn" style="margin-bottom:16px">
+              <span>它对你的一件事有两种说法，需要你选一个。不选的话两条都不会用。</span>
+            </div>
+
+            <h3 class="sec">你几点起床</h3>
+            <div class="card" style="padding:14px;margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="tag">说法 A</span>
+                <span class="tiny muted">11-20 提到</span>
+              </div>
+              <p class="small" style="margin:0;line-height:1.65">你习惯六点半起床，早上时间最清醒。</p>
+              <div class="btn sm ghost" style="margin-top:12px;width:100%">选这个</div>
+            </div>
+
+            <div class="card" style="padding:14px;margin-bottom:14px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="tag">说法 B</span>
+                <span class="tiny muted">昨天 提到</span>
+              </div>
+              <p class="small" style="margin:0;line-height:1.65">你最近都睡到八点多，很难早起。</p>
+              <div class="btn sm ghost" style="margin-top:12px;width:100%">选这个</div>
+            </div>
+
+            <div class="card noline" style="background:#fafbff;padding:14px">
+              <p class="small" style="margin:0 0 10px;line-height:1.65">都不对，我自己写一条</p>
+              <div class="field" style="background:#fff;min-height:40px"><span class="tiny muted">比如：工作日七点，周末九点</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="footer plain">
+          <div class="btn ghost">两条都不对，都忘掉</div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-45 记忆冲突裁决</b>
+        <code>GET /memories/conflicts · POST /memories/conflicts/{id}/resolve</code>
+        <span class="note">
+          冲突不自动「取最新的」，因为人的习惯会变但也可能是 AI 理解错了 —— 让用户判断。
+          「都不对，都忘掉」是必须给的第二条出口：只有两个选项时，用户会误选一个。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>① 认证与首页 · 迭未 App 原型</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+
+<div class="masthead">
+  <div class="brand"><h1>迭未</h1><span class="en">DIEWEI</span></div>
+  <p class="slogan">① 认证与首页 · 8 屏</p>
+  <div class="meta">
+    <span class="chip accent">P-03 / P-04 / P-08 / P-05 / P-10 / P-20 / P-21</span>
+    <span class="chip">接口：<b>已全部就绪</b></span>
+  </div>
+</div>
+
+<nav class="nav">
+  <a href="index.html">总览与设计语言</a>
+  <a href="proto-1-onboard.html" class="on">① 认证与首页</a>
+  <a href="proto-2-chat.html">② 聊天与记忆</a>
+  <a href="proto-3-growth.html">③ 成长与知识库</a>
+  <a href="proto-4-account.html">④ 模型 · 用量 · 我的</a>
+</nav>
+
+<div class="section">
+  <h2><span class="idx">1</span>登录</h2>
+  <p class="lede">
+    登录页是唯一一个「用户还没信任你」的页面。所以这里不写卖点、不放插画、不做动画，
+    只有一句话说明这个产品是什么，和两个输入框。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar"></div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:24px">
+            <h2 style="margin:0;font-size:26px;font-weight:700;letter-spacing:1px">迭未</h2>
+            <p class="slogan" style="margin:8px 0 0;font-size:13.5px;color:var(--ink-2)">让智能，持续进化。</p>
+            <p class="small muted" style="margin:10px 0 0;line-height:1.7">一个会记住你、并且因此变得<strong style="color:var(--ink-2)">越来越懂你</strong>的助手。</p>
+
+            <div style="margin-top:36px">
+              <p class="flabel">邮箱</p>
+              <div class="field"><span class="value">demo@diewei.local</span></div>
+              <p class="flabel" style="margin-top:16px">密码</p>
+              <div class="field focus">
+                <div class="row between">
+                  <span class="value">••••••••••</span>
+                  <span class="iconbtn ghost" style="width:20px;height:20px;padding:0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+                </div>
+              </div>
+              <div class="row between" style="margin-top:10px">
+                <span class="tiny muted">记住我</span>
+                <span class="tiny" style="color:var(--primary-strong);font-weight:500">忘记密码？</span>
+              </div>
+            </div>
+
+            <div style="margin-top:26px"><div class="btn">登录</div></div>
+
+            <p class="tiny muted" style="text-align:center;margin-top:18px;line-height:1.7">
+              登录即表示同意<a style="color:var(--ink-2)">《用户协议》</a>与<a style="color:var(--ink-2)">《隐私政策》</a>
+            </p>
+            <p class="tiny" style="text-align:center;margin-top:22px;color:var(--ink-2)">
+              还没有账号？<strong style="color:var(--primary-strong)">注册</strong>
+            </p>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-04 登录 · 正常态</b>
+        <code>/auth/login</code>
+        <span class="note">
+          密码框获得焦点时有靛青描边 + 3px 浅光圈，这是全站唯一的「聚焦光效」，用来在长表单里定位当前位置。
+          「记住我」控制 refresh token 是否写进本地安全存储（不勾则只在本次进程内有效）。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar"></div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:24px">
+            <h2 style="margin:0;font-size:26px;font-weight:700;letter-spacing:1px">迭未</h2>
+            <p class="slogan" style="margin:8px 0 0;font-size:13.5px;color:var(--ink-2)">让智能，持续进化。</p>
+
+            <div style="margin-top:36px">
+              <p class="flabel">邮箱</p>
+              <div class="field err"><span class="value">demo@diewei</span></div>
+              <p class="fhelp bad">邮箱格式不正确</p>
+              <p class="flabel" style="margin-top:16px">密码</p>
+              <div class="field"><span class="value">••••••</span></div>
+            </div>
+
+            <div class="hint bad" style="margin-top:20px">
+              <span><strong>邮箱或密码错误</strong><br>连续输错 5 次会锁定 15 分钟。忘记密码可以重置。</span>
+            </div>
+
+            <div style="margin-top:20px"><div class="btn">登录</div></div>
+
+            <p class="tiny muted" style="text-align:center;margin-top:18px">
+              请求编号 <span class="mono">req_7f3a91c2</span> · 长按复制
+            </p>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-04 登录 · 错误态</b>
+        <code>1001 / 1101 / 1102</code>
+        <span class="note">
+          两种错误分开呈现：<strong>字段级</strong>（红框 + 框下小红字，贴着出错的地方）与
+          <strong>整体级</strong>（浅红块，出现在按钮上方）。错误码一律翻成人话，但是 requestId 一定给出来 ——
+          用户报障时能一句话定位。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">注册</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:8px">
+            <p class="small muted" style="margin:0 0 20px;line-height:1.7">注册后你会得到一个月 <strong style="color:var(--ink-2)">20 万 Token</strong> 的免费额度，够聊很久。</p>
+
+            <p class="flabel">邮箱</p>
+            <div class="field"><span class="value">you@example.com</span></div>
+            <p class="fhelp">用于登录与找回密码，我们不发营销邮件。</p>
+
+            <p class="flabel" style="margin-top:16px">密码</p>
+            <div class="field"><span class="value">••••••••••••</span></div>
+            <div class="row" style="gap:4px;margin-top:8px">
+              <div style="flex:1;height:3px;border-radius:2px;background:var(--primary)"></div>
+              <div style="flex:1;height:3px;border-radius:2px;background:var(--primary)"></div>
+              <div style="flex:1;height:3px;border-radius:2px;background:var(--primary)"></div>
+              <div style="flex:1;height:3px;border-radius:2px;background:#e6e8f1"></div>
+            </div>
+            <p class="fhelp">强度：良好 · 至少 10 位，建议含大小写与数字</p>
+
+            <p class="flabel" style="margin-top:16px">昵称（可选）</p>
+            <div class="field"><span class="value ph">怎么称呼你</span></div>
+
+            <div class="hint" style="margin-top:20px">
+              <span>昵称会写进 Agent 的人格设定，比如「称呼我老王」。随时能改。</span>
+            </div>
+
+            <div style="margin-top:24px"><div class="btn">创建账号</div></div>
+
+            <p class="tiny muted" style="text-align:center;margin-top:16px;line-height:1.7">
+              注册即表示同意《用户协议》与《隐私政策》
+            </p>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-03 注册</b>
+        <code>/auth/register</code>
+        <span class="note">
+          密码强度条用四段而不是百分比环：段数表示<strong>离散等级</strong>，用户一眼知道「再多一位就上一级」，进度环反而说不清。
+          昵称是可选的，因为强制起名会让注册多一步思考 —— 而这个名字后面随时能改。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar"><div class="title">验证邮箱</div></div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:40px;text-align:center">
+            <div style="width:64px;height:64px;border-radius:50%;background:var(--primary-soft);display:inline-flex;align-items:center;justify-content:center;color:var(--primary-strong)">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7.5 8.5 6 8.5-6"/></svg>
+            </div>
+            <h3 style="margin:20px 0 8px;font-size:18px;font-weight:600">邮件已发出</h3>
+            <p class="small muted" style="margin:0;line-height:1.8">验证链接已发到<br><strong style="color:var(--ink-2)">you@example.com</strong><br>24 小时内有效。</p>
+
+            <div style="margin-top:32px"><div class="btn ghost">没收到？重新发送 · 55s</div></div>
+
+            <div class="hint" style="margin-top:24px;text-align:left">
+              <span>没收到时先看垃圾邮件。<br>也可以用「跳过验证」先开始用 —— 但找回密码必须先验证邮箱。</span>
+            </div>
+
+            <p class="tiny muted" style="margin-top:20px">换个邮箱地址</p>
+          </div>
+        </div>
+        <div class="footer plain"><div class="btn plain">跳过，先去用</div></div>
+      </div>
+      <figcaption>
+        <b>P-08 邮箱验证</b>
+        <code>/auth/verify-email</code>
+        <span class="note">
+          重发按钮带<strong>倒计时禁用</strong>，这是防连点，也是防我们自己的邮件配额被打满。
+          「跳过」是明确给出口的：强制验证会把一批用户在第一步赶走，而验证真正必要的时刻是「忘记密码」。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+<div class="section">
+  <h2><span class="idx">2</span>首页：有对话与空态</h2>
+  <p class="lede">
+    首页不是「功能聚合页」，是「继续上次」的页面。区别在于：前者需要用户想起要做什么，后者只需要用户看一眼。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor"><path d="M8 10.2 5.6 7.6a3.5 3.5 0 0 1 4.8 0L8 10.2Zm-4.2-4.4a7 7 0 0 1 8.4 0l-1.3 1.4a5.2 5.2 0 0 0-5.8 0L3.8 5.8ZM.6 2.6a11.5 11.5 0 0 1 14.8 0l-1.3 1.4a9.7 9.7 0 0 0-12.2 0L.6 2.6Z"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <div class="avatar soft" style="width:34px;height:34px;font-size:13px">满</div>
+          <div class="title">小满</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="card tinted noline" style="padding:12px 14px;margin-bottom:16px">
+              <div class="row between">
+                <div>
+                  <div class="tiny muted">本月剩余</div>
+                  <div style="font-size:17px;font-weight:700;margin-top:2px">19.7 万 <span class="small muted" style="font-weight:400">/ 20 万</span></div>
+                </div>
+                <div style="width:96px">
+                  <div class="progress thin"><i style="width:98.6%"></i></div>
+                  <div class="tiny muted" style="text-align:right;margin-top:5px">已用 0.3 万</div>
+                </div>
+              </div>
+            </div>
+
+            <h3 class="sec">上次聊到</h3>
+            <div class="card" style="margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="strong ellipsis">周报的框架该怎么搭</span>
+                <span class="tiny muted nowrap">昨天 10:24</span>
+              </div>
+              <p class="small muted" style="margin:0;line-height:1.65">按你上次说的三段式来，先结论后证据……</p>
+            </div>
+
+            <h3 class="sec">它最近记住的</h3>
+            <div class="card" style="margin-bottom:10px">
+              <div class="row" style="gap:8px;margin-bottom:6px">
+                <span class="tag">习惯</span><span class="tiny muted">2 天前确认</span>
+              </div>
+              <p class="small" style="margin:0;line-height:1.65">你习惯在周日上午整理下周计划，晚上不安排需要动脑的事。</p>
+            </div>
+            <div class="card" style="margin-bottom:10px">
+              <div class="row" style="gap:8px;margin-bottom:6px">
+                <span class="tag">偏好</span><span class="tiny muted">5 天前确认</span>
+              </div>
+              <p class="small" style="margin:0;line-height:1.65">你不喜欢「加油」「你可以的」这类鼓励，更喜欢直接说结论。</p>
+            </div>
+
+            <div class="row" style="justify-content:center;margin-top:16px">
+              <span class="small" style="color:var(--primary-strong);font-weight:500">看全部记忆 →</span>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">
+            <span class="iconbtn ghost" style="width:28px;height:28px;padding:0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="ph">和小满说点什么…</span>
+            <span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.4-.6L3 21l1.7-5a8.3 8.3 0 0 1-.7-3.4A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>对话</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4 4v-4H7a3 3 0 0 1-3-3Z"/></svg>记忆</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 5-6 4 4"/><path d="M3 21h18"/></svg>成长</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M8 12h8M8 16h5"/></svg>知识</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>我的</div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-10 Agent 首页 · 有数据</b>
+        <code>GET /agents/{id}/growth · /memories</code>
+        <span class="note">
+          三块内容按「时间近 → 有用」排序：<strong>额度</strong>（今天还能用多少）、<strong>上次聊到</strong>（连续的线索）、
+          <strong>它记住的</strong>（进化的证据）。没有「猜你想问」的推荐问题 —— 那是在替用户决定该聊什么。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar">
+          <div class="avatar soft" style="width:34px;height:34px;font-size:13px">迭</div>
+          <div class="title">迭未</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span>
+        </div>
+        <div class="viewport" style="background:#fafbff">
+          <div class="scroll" style="display:flex;flex-direction:column;justify-content:center;padding-bottom:40px">
+            <div style="text-align:center;margin-bottom:28px">
+              <div style="width:88px;height:88px;border-radius:28px;background:var(--primary-soft);display:inline-flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;color:var(--primary-strong)">迭</div>
+              <h3 style="margin:18px 0 6px;font-size:19px;font-weight:600">你还没有 Agent</h3>
+              <p class="small muted" style="margin:0;line-height:1.8">创建第一个之后，它会从零开始记住你。<br>越用越懂你，而不是每次都从零解释。</p>
+            </div>
+
+            <div class="card" style="margin-bottom:12px">
+              <div class="row" style="gap:12px">
+                <div class="avatar soft" style="width:36px;height:36px;font-size:14px">1</div>
+                <div class="grow">
+                  <div class="strong small">取个名字，说清它是谁</div>
+                  <div class="tiny muted" style="margin-top:2px">三分钟走完，不用写 Prompt</div>
+                </div>
+              </div>
+            </div>
+            <div class="card" style="margin-bottom:12px;opacity:.7">
+              <div class="row" style="gap:12px">
+                <div class="avatar gray" style="width:36px;height:36px;font-size:14px">2</div>
+                <div class="grow">
+                  <div class="strong small">先聊几句，让它认识你</div>
+                  <div class="tiny muted" style="margin-top:2px">记忆会随对话自动生成，你随时能看能改</div>
+                </div>
+              </div>
+            </div>
+            <div class="card" style="opacity:.7">
+              <div class="row" style="gap:12px">
+                <div class="avatar gray" style="width:36px;height:36px;font-size:14px">3</div>
+                <div class="grow">
+                  <div class="strong small">喂点你自己的东西</div>
+                  <div class="tiny muted" style="margin-top:2px">文档、笔记，让它答得像了解你的人</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="footer"><div class="btn">创建我的 Agent</div></div>
+      </div>
+      <figcaption>
+        <b>P-10 首页 · 首次进入（空态）</b>
+        <span class="note">
+          空态不是「一条灰字 + 一个箭头」。这里用三步说明<strong>这个产品怎么用</strong>，
+          因为新用户最大的困惑不是「按钮在哪」，而是「它和我用过的聊天机器人有什么不一样」。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+<div class="section">
+  <h2><span class="idx">3</span>创建 Agent</h2>
+  <p class="lede">
+    创建是这个产品最关键的一步：用户在这一步决定「它是什么样的人」。所以给两条路 ——
+    不想思考的人走引导，想精确控制的人直接写。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">新建 Agent</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:6px">
+            <p class="small muted" style="margin:0 0 20px;line-height:1.75">两种方式做出来的是同一个东西，只是起点不同。之后都能继续改人格。</p>
+
+            <div class="card tinted" style="padding:16px;margin-bottom:14px;border:1.5px solid var(--primary)">
+              <div class="row between" style="margin-bottom:8px">
+                <span class="strong" style="font-size:15px">引导式创建</span>
+                <span class="tag">推荐</span>
+              </div>
+              <p class="small muted" style="margin:0 0 10px;line-height:1.7">回答 4 个问题，帮你把人格写出来。适合没想清楚要什么样的人。</p>
+              <div class="row" style="gap:6px">
+                <span class="tag gray">4 步</span><span class="tag gray">约 3 分钟</span>
+              </div>
+            </div>
+
+            <div class="card" style="padding:16px;margin-bottom:14px">
+              <div class="strong" style="font-size:15px;margin-bottom:8px">写一段描述</div>
+              <p class="small muted" style="margin:0 0 10px;line-height:1.7">直接告诉它「你是谁、说话什么风格、该做什么不该做什么」。适合已经想好的人。</p>
+              <div class="row" style="gap:6px">
+                <span class="tag gray">1 步</span><span class="tag gray">支持 AI 帮你扩写</span>
+              </div>
+            </div>
+
+            <div class="card" style="padding:16px;opacity:.6">
+              <div class="row between" style="margin-bottom:8px">
+                <span class="strong" style="font-size:15px">从模板开始</span>
+                <span class="tag gray">即将开放</span>
+              </div>
+              <p class="small muted" style="margin:0;line-height:1.7">工作助理、学习搭子、写作陪练等现成人格。</p>
+            </div>
+
+            <div class="hint" style="margin-top:18px">
+              <span>每种方式都从「它叫什么名字」开始 —— 名字会影响它的自称，也是你以后想起它的方式。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-20 创建方式选择</b>
+        <span class="note">
+          模板明确标「即将开放」而不是灰掉不解释 —— 不给日期，但让用户知道这条路以后会有。
+          推荐引导式：绝大多数人对「人格」没有具体想法，逼他们写 Prompt 只会产出一堆「你是一个有用的助手」。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">第 2 步 / 共 4 步</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll" style="padding-top:4px">
+            <div class="steps" style="margin-bottom:22px">
+              <div class="st on"></div><div class="st on"></div><div class="st"></div><div class="st"></div>
+            </div>
+
+            <h3 style="margin:0 0 6px;font-size:18px;font-weight:600">它该怎么和你说话？</h3>
+            <p class="small muted" style="margin:0 0 20px;line-height:1.7">选一个最接近的。之后可以在人格里改得更细。</p>
+
+            <div class="list" style="gap:10px">
+              <div class="card" style="padding:14px;border:1.5px solid var(--primary)">
+                <div class="row between" style="margin-bottom:5px">
+                  <span class="strong">克制、直接</span>
+                  <span class="tag">已选</span>
+                </div>
+                <p class="tiny muted" style="margin:0;line-height:1.6">先给结论，不绕弯子，不主动安慰，除非你问。</p>
+              </div>
+              <div class="card" style="padding:14px">
+                <div class="strong" style="margin-bottom:5px">温和、有耐心</div>
+                <p class="tiny muted" style="margin:0;line-height:1.6">解释得细一些，会确认你有没有听懂。</p>
+              </div>
+              <div class="card" style="padding:14px">
+                <div class="strong" style="margin-bottom:5px">像个老朋友</div>
+                <p class="tiny muted" style="margin:0;line-height:1.6">会开玩笑，会记得你说过的琐事，说话随意。</p>
+              </div>
+              <div class="card" style="padding:14px">
+                <div class="strong" style="margin-bottom:5px">严格、挑毛病</div>
+                <p class="tiny muted" style="margin:0;line-height:1.6">指出问题不客气，适合拿它当审稿人。</p>
+              </div>
+            </div>
+
+            <div class="hint" style="margin-top:18px">
+              <span>这四个选项背后对应的是具体的<strong>行为规则</strong>，不是形容词。选完之后你能在人格编辑器里看到写进去的原文。</span>
+            </div>
+          </div>
+        </div>
+        <div class="footer" style="border-top:none">
+          <div class="row" style="justify-content:space-between;align-items:center">
+            <span class="small muted">上一步</span>
+            <div class="btn" style="width:150px">下一步</div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-21 引导式创建 · 第 2 步</b>
+        <code>POST /agents</code>
+        <span class="note">
+          用「具体的一句话描述」而不是「标签词」来呈现选项 —— 用户选的是行为，不是形容词。
+          「这四句话会变成人格里的行为规则」这句提示很关键：它让用户相信这些选择是真的生效的，不是装饰。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+</body>
+</html>

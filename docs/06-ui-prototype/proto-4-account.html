@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>④ 模型 · 用量 · 我的 · 迭未 App 原型</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+
+<div class="masthead">
+  <div class="brand"><h1>迭未</h1><span class="en">DIEWEI</span></div>
+  <p class="slogan">④ 模型 · 用量 · 我的 · 8 屏</p>
+  <div class="meta">
+    <span class="chip accent">P-72 / P-73 / P-80 / P-81 / P-90 / P-96 / P-98</span>
+    <span class="chip">用量与订阅：<b>接口未实现（第 8 批）</b></span>
+  </div>
+</div>
+
+<nav class="nav">
+  <a href="index.html">总览与设计语言</a>
+  <a href="proto-1-onboard.html">① 认证与首页</a>
+  <a href="proto-2-chat.html">② 聊天与记忆</a>
+  <a href="proto-3-growth.html">③ 成长与知识库</a>
+  <a href="proto-4-account.html" class="on">④ 模型 · 用量 · 我的</a>
+</nav>
+
+<div class="section">
+  <h2><span class="idx">1</span>模型与密钥</h2>
+  <p class="lede">
+    这一页的用户是「在意成本或在意模型质量」的人。对普通用户，它应该安静地待在「我的」里面，不需要被打扰。
+    但一旦用户想换模型或用自家 Key，这里必须足够清楚：<strong>换的是哪个用途、花谁的钱、能力够不够</strong>。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">小满用哪个模型</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <p class="small muted" style="margin:0 0 16px;line-height:1.7">不同用途可以选不同模型。日常对话要快，写长文要稳，认图要能看。</p>
+
+            <h3 class="sec">对话</h3>
+            <div class="list" style="gap:10px;display:flex;flex-direction:column">
+              <div class="card" style="padding:13px;border:1.5px solid var(--primary)">
+                <div class="row between" style="margin-bottom:4px">
+                  <span class="strong small">DeepSeek Chat</span>
+                  <span class="tag">使用中</span>
+                </div>
+                <div class="tiny muted" style="line-height:1.6">快、便宜。支持流式与图片理解。</div>
+              </div>
+              <div class="card" style="padding:13px">
+                <div class="row between" style="margin-bottom:4px">
+                  <span class="small strong">DeepSeek Reasoner</span>
+                  <span class="tag gray">更慢</span>
+                </div>
+                <div class="tiny muted" style="line-height:1.6">会先想再答，适合难题。思考过程不下发。</div>
+              </div>
+              <div class="card" style="padding:13px;opacity:.6">
+                <div class="row between" style="margin-bottom:4px">
+                  <span class="small strong">Claude Sonnet</span>
+                  <span class="tag gray">不可用</span>
+                </div>
+                <div class="tiny muted" style="line-height:1.6">需要配置你自己的 Key。</div>
+              </div>
+            </div>
+
+            <h3 class="sec">其他用途</h3>
+            <div class="list">
+              <div class="list-item"><div class="grow"><div class="small strong">标题生成</div><div class="tiny muted">用便宜的小模型</div></div><span class="tiny muted">DeepSeek Chat</span></div>
+              <div class="list-item"><div class="grow"><div class="small strong">记忆抽取</div><div class="tiny muted">从对话里找值得记的事</div></div><span class="tiny muted">DeepSeek Chat</span></div>
+              <div class="list-item"><div class="grow"><div class="small strong">向量化</div><div class="tiny muted">当前环境无可用上游</div></div><span class="tag bad">不可用</span></div>
+            </div>
+
+            <div class="hint warn" style="margin-top:18px">
+              <span>向量化不可用时，知识库检索会一直失败。这是<strong>环境缺少 embedding 上游</strong>导致的，不是配置问题。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-72 模型切换</b>
+        <code>GET /models · PUT /agents/{id}/model-configs</code>
+        <span class="note">
+          按<strong>用途</strong>分组而不是按供应商分组：用户想的是「让它答得更好」，不是「我要切换到 OpenAI」。
+          不可用的模型说明<strong>为什么</strong>不可用（要自己的 Key / 环境没有上游），而不是灰掉不给理由。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">我的 API Key</div>
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="hint" style="margin-bottom:16px">
+              <span>用自己的 Key 时，Token 直接走你的账号，我们不中转、不计费。</span>
+            </div>
+
+            <div class="card" style="padding:14px;margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="strong small">DeepSeek · 个人</span>
+                <span class="tag ok">已验证</span>
+              </div>
+              <div class="row between">
+                <span class="tiny muted mono">sk-••••••••••••••••••7f2a</span>
+                <span class="tiny muted">2 天前验证</span>
+              </div>
+            </div>
+
+            <div class="card" style="padding:14px;margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="strong small">OpenAI · 工作</span>
+                <span class="tag warn">未验证</span>
+              </div>
+              <div class="row between">
+                <span class="tiny muted mono">sk-••••••••••••••••••3c91</span>
+                <span class="tag gray">测试一下</span>
+              </div>
+            </div>
+
+            <div class="card" style="border-style:dashed;text-align:center;padding:18px">
+              <div class="strong" style="color:var(--primary-strong)">＋ 添加 Key</div>
+              <div class="tiny muted" style="margin-top:4px">支持 OpenAI 兼容的服务</div>
+            </div>
+
+            <div class="hint ok" style="margin-top:18px">
+              <span><strong>密钥只显示后 4 位。</strong>存进数据库前会加密，明文不会出现在我们这边。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-73 API Key 列表</b>
+        <code>GET /api-keys · POST /api-keys/{id}/test</code>
+        <span class="note">
+          只显示后 4 位是硬规则（管理后台也遵守）。「已验证 / 未验证」是有用的真实状态：
+          用户填错 Key 是最常见的失败，提前测一次能省掉一次莫名其妙的上游报错。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+<div class="section">
+  <h2><span class="idx">2</span>用量与额度</h2>
+  <p class="lede">
+    <strong>这一屏的接口还没有实现</strong>（<code>GET /usage/summary</code>、<code>/usage/transactions</code>、<code>/subscription</code> 计划在第 8 批）。
+    原型先画出来是为了让你能评审「该展示什么」，实现要等接口就绪。这是本原型里唯一一类「先有设计、后有接口」的页面。
+  </p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">用量</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="card tinted noline" style="padding:18px;margin-bottom:16px;text-align:center">
+              <div class="tiny muted">本月剩余</div>
+              <div style="font-size:32px;font-weight:700;line-height:1.2;margin:4px 0 2px">197,427</div>
+              <div class="tiny muted">Token · 共 200,000 · 12-01 刷新</div>
+              <div class="progress" style="margin-top:14px"><i style="width:98.7%"></i></div>
+              <div class="row between" style="margin-top:8px">
+                <span class="tiny muted">已用 2,573</span>
+                <span class="tiny muted">98.7% 可用</span>
+              </div>
+            </div>
+
+            <h3 class="sec">这 30 天</h3>
+            <div style="display:flex;align-items:flex-end;gap:5px;height:76px;padding:0 2px;margin-bottom:8px">
+              <div style="flex:1;height:18%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:42%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:28%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:64%;background:var(--primary);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:36%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:88%;background:var(--primary);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:24%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:12%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:30%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+              <div style="flex:1;height:46%;background:var(--primary-soft);border-radius:3px 3px 0 0"></div>
+            </div>
+            <div class="row between" style="margin-bottom:18px">
+              <span class="tiny muted">11-28</span><span class="tiny muted">今天</span>
+            </div>
+
+            <h3 class="sec">按用途拆</h3>
+            <div class="list">
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">对话</span><span class="small mono">2,131</span></div>
+                  <div class="progress thin" style="margin-top:6px"><i style="width:83%"></i></div>
+                </div>
+              </div>
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">记忆抽取</span><span class="small mono">312</span></div>
+                  <div class="progress thin" style="margin-top:6px"><i style="width:12%"></i></div>
+                </div>
+              </div>
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">其他</span><span class="small mono">130</span></div>
+                  <div class="progress thin" style="margin-top:6px"><i style="width:5%"></i></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="row" style="justify-content:center;margin-top:16px">
+              <span class="small" style="color:var(--primary-strong);font-weight:500">看全部流水 →</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-80 使用中心 · 接口未实现</b>
+        <code>GET /usage/summary（第 8 批）</code>
+        <span class="note">
+          数字是<strong>当前数据库里演示账号的真实值</strong>（197,427 可用 / 2,573 已用），不是我编的。
+          按用途拆解很重要：用户看到「记忆抽取花了 312 token」才会理解「那些看不见的自动化也在消耗额度」。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">额度流水</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="seg" style="margin-bottom:16px"><span class="on">全部</span><span>消耗</span><span>赠送</span></div>
+
+            <div class="list">
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">周报的框架该怎么搭</span><span class="small mono" style="color:var(--ink-2)">−299</span></div>
+                  <div class="row" style="gap:6px;margin-top:3px"><span class="tiny muted">今天 10:24</span><span class="tag gray">对话</span></div>
+                </div>
+              </div>
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">周报的框架该怎么搭</span><span class="small mono muted">预扣 2048 → 结算</span></div>
+                  <div class="row" style="gap:6px;margin-top:3px"><span class="tiny muted">今天 10:24</span><span class="tag gray">预扣</span></div>
+                </div>
+              </div>
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">记忆抽取</span><span class="small mono" style="color:var(--ink-2)">−46</span></div>
+                  <div class="row" style="gap:6px;margin-top:3px"><span class="tiny muted">今天 10:24</span><span class="tag gray">自动</span></div>
+                </div>
+              </div>
+              <div class="list-item">
+                <div class="grow">
+                  <div class="row between"><span class="small strong">注册赠送</span><span class="small mono" style="color:var(--ok)">+200,000</span></div>
+                  <div class="row" style="gap:6px;margin-top:3px"><span class="tiny muted">12-01</span><span class="tag ok">赠送</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="hint" style="margin-top:16px">
+              <span>「预扣 → 结算」是保护机制：先按上限占住额度，按实际用量退还差额。中途停止也会按实际消耗结算。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-81 额度流水 · 接口未实现</b>
+        <code>GET /usage/transactions（第 8 批）</code>
+        <span class="note">
+          预扣与结算<strong>成对显示</strong>，并且把预扣行淡化成单号色 —— 用户不需要理解预扣，但需要能对上账。
+          那行说明是为「为什么我的额度少了两次」准备的（这也是我这轮刚修掉的那个真实缺陷的用户视角）。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">订阅</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="card tinted noline" style="padding:18px;margin-bottom:18px">
+              <div class="row between" style="margin-bottom:10px">
+                <span class="strong" style="font-size:16px">免费版</span>
+                <span class="tag gray">当前</span>
+              </div>
+              <div class="tiny muted" style="line-height:1.8">
+                每月 20 万 Token · 1 个 Agent · 1 GB 知识库<br>
+                下一期刷新：01-01
+              </div>
+            </div>
+
+            <div class="card" style="padding:18px;border:1.5px solid var(--primary)">
+              <div class="row between" style="margin-bottom:10px">
+                <span class="strong" style="font-size:16px">专业版</span>
+                <span class="strong" style="font-size:16px">￥39<span class="tiny muted" style="font-weight:400">/月</span></span>
+              </div>
+              <div class="tiny" style="line-height:2;color:var(--ink-2)">
+                · 每月 500 万 Token<br>
+                · 最多 3 个 Agent<br>
+                · 10 GB 知识库<br>
+                · 记忆与人格不限次数修改
+              </div>
+              <div class="btn" style="margin-top:16px;background:var(--line);color:var(--ink-3)">
+                即将开放
+              </div>
+              <p class="tiny muted" style="margin:10px 0 0;text-align:center;line-height:1.6">
+                支付能力还未接入，暂不能购买
+              </p>
+            </div>
+
+            <div class="hint" style="margin-top:18px">
+              <span>现在所有功能都能免费用，只是额度有限。专业版开放前不会突然收费。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-82 订阅状态 · 接口未实现</b>
+        <code>GET /subscription（第 8 批）</code>
+        <span class="note">
+          <strong>按钮明确写「即将开放」并置灰，下方再补一句解释。</strong> 这是我在原型里最坚持的一处：
+          做一个能点但点了没反应的付费按钮，是欺骗性设计。宁可不好看，不能假装能付。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+<div class="section">
+  <h2><span class="idx">3</span>我的</h2>
+  <p class="lede">个人中心是「信任的落点」。设备管理、隐私控制、账号注销 —— 这三件事做得不含糊，用户才敢把真实的事说给它听。</p>
+  <div class="rail">
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+          <svg width="25" height="11" viewBox="0 0 25 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="3" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="7" rx="1.6" fill="currentColor"/><path d="M23 4v3a2 2 0 0 0 0-3Z" fill="currentColor" opacity=".5"/></svg>
+        </span></div>
+        <div class="appbar"><div class="title">我的</div></div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="row" style="gap:14px;padding:8px 0 20px">
+              <div class="avatar lg">王</div>
+              <div class="grow">
+                <div class="strong" style="font-size:16px">老王</div>
+                <div class="tiny muted" style="margin-top:2px">w***@163.com</div>
+              </div>
+              <span class="tag gray">免费版</span>
+            </div>
+
+            <div class="card tinted noline" style="padding:14px;margin-bottom:18px">
+              <div class="row between">
+                <span class="small">本月剩余</span>
+                <span class="small strong mono">197,427</span>
+              </div>
+              <div class="progress thin" style="margin-top:8px"><i style="width:98.7%"></i></div>
+            </div>
+
+            <div class="list">
+              <div class="list-item">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--ink-3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+                <div class="grow small">个人资料</div>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--ink-3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                <div class="grow small">隐私与记忆</div>
+                <span class="tiny muted">自动提取：开</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--ink-3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="14" rx="2"/><path d="M15.5 10h4l2 2v4h-6"/><circle cx="6.5" cy="19" r="1.6"/><circle cx="17.5" cy="19" r="1.6"/></svg>
+                <div class="grow small">登录设备</div>
+                <span class="tiny muted">2 台</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--ink-3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"/></svg>
+                <div class="grow small">外观与字号</div>
+                <span class="tiny muted">跟随系统</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+              <div class="list-item">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="var(--ink-3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>
+                <div class="grow small">导出我的数据</div>
+                <span class="tag gray">即将开放</span>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="list" style="margin-top:18px">
+              <div class="list-item">
+                <div class="grow small" style="color:var(--danger)">注销账号</div>
+                <span class="chev"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+              </div>
+            </div>
+
+            <p class="tiny muted" style="text-align:center;margin-top:26px">迭未 1.0.0 · 让智能，持续进化。</p>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.4-.6L3 21l1.7-5a8.3 8.3 0 0 1-.7-3.4A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>对话</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4 4v-4H7a3 3 0 0 1-3-3Z"/></svg>记忆</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 5-6 4 4"/><path d="M3 21h18"/></svg>成长</div>
+          <div class="tab"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M8 12h8M8 16h5"/></svg>知识</div>
+          <div class="tab on"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>我的</div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-90 个人中心</b>
+        <code>GET /me · GET /devices</code>
+        <span class="note">
+          邮箱脱敏显示（<code>w***@163.com</code>），账号注销单独成块并用红色 —— 它不属于「设置项」，
+          把它混在列表里会增加误触。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">登录设备</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <p class="small muted" style="margin:0 0 16px;line-height:1.7">如果看到不认识的设备，立刻下线并改密码。</p>
+
+            <div class="card" style="padding:14px;margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="strong small">Chrome · 本机</span>
+                <span class="tag ok">当前</span>
+              </div>
+              <div class="tiny muted">杭州 · 10.0.0.12 · 刚刚</div>
+            </div>
+
+            <div class="card" style="padding:14px;margin-bottom:10px">
+              <div class="row between" style="margin-bottom:6px">
+                <span class="strong small">Xiaomi 14</span>
+              </div>
+              <div class="tiny muted" style="margin-bottom:10px">杭州 · 10.0.0.8 · 3 小时前</div>
+              <span class="tag" style="background:#fff;border:1px solid var(--line-strong);color:var(--ink-2)">下线这台设备</span>
+            </div>
+
+            <div class="list" style="margin-top:18px">
+              <div class="list-item">
+                <div class="grow small" style="color:var(--danger)">下线全部其他设备</div>
+              </div>
+            </div>
+
+            <div class="hint" style="margin-top:18px">
+              <span>下线不会丢失任何数据。下次登录需要重新输入密码。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-96 设备管理</b>
+        <code>GET /devices · DELETE /devices/{id}</code>
+        <span class="note">
+          当前设备打绿标且<strong>不提供踢自己</strong>的按钮 —— 那是最容易被误点、后果最烦人的操作。
+          IP 完整显示而不是隐藏：这是用户自己账号的安全审计信息，模糊化反而失去意义。
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="screen">
+      <div class="phone">
+        <div class="statusbar"><span>9:41</span><span class="icons">
+          <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+        </span></div>
+        <div class="appbar">
+          <span class="iconbtn ghost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
+          <div class="title">注销账号</div>
+        </div>
+        <div class="viewport">
+          <div class="scroll">
+            <div class="hint bad" style="margin-bottom:20px">
+              <span><strong>注销后 7 天内可以撤销，之后永久删除且无法恢复。</strong></span>
+            </div>
+
+            <p class="small" style="margin:0 0 14px;line-height:1.75;color:var(--ink-2)">会被删除的东西：</p>
+            <div class="card" style="padding:14px;margin-bottom:18px">
+              <div class="tiny" style="line-height:2.1;color:var(--ink-2)">
+                · 2 个 Agent 及其人格<br>
+                · 47 个会话、1,284 条消息<br>
+                · 12 条记忆<br>
+                · 7 个知识库文档<br>
+                · 剩余 197,427 Token
+              </div>
+            </div>
+
+            <p class="small" style="margin:0 0 8px;color:var(--ink-2)">确认请输入你的邮箱：</p>
+            <div class="field" style="margin-bottom:14px"><span class="tiny muted mono">w***@163.com</span></div>
+
+            <div class="row" style="gap:9px;align-items:flex-start">
+              <div style="width:18px;height:18px;border-radius:4px;border:1.8px solid var(--line-strong);flex:0 0 auto;margin-top:1px"></div>
+              <span class="tiny muted" style="line-height:1.6">我知道这会删除全部数据，且 7 天后无法恢复。</span>
+            </div>
+          </div>
+        </div>
+        <div class="footer">
+          <div class="btn" style="background:var(--danger)">申请注销</div>
+          <p class="tiny muted" style="margin:10px 0 0;text-align:center">7 天内可以随时撤销</p>
+        </div>
+      </div>
+      <figcaption>
+        <b>P-98 账号注销</b>
+        <code>DELETE /me（第 8 批）</code>
+        <span class="note">
+          注销页的信息密度故意做高：列出<strong>具体数量</strong>的将失去的东西（2 个 Agent / 1,284 条消息 / 197,427 Token），
+          要求<strong>手输邮箱</strong>而不是点确认框。这是唯一一处我认为「麻烦用户是对的」的地方。
+        </span>
+      </figcaption>
+    </figure>
+
+  </div>
+</div>
+
+</body>
+</html>
