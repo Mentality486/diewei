@@ -1285,6 +1285,51 @@
 
 ---
 
+## D-117 上游错误码必须在 application 层翻译，api 层只认 BizException
+
+- 背景：演示时把 Agent 绑到一个「库里存在但上游没有」的模型（`deepseek-chat` 指向 `api.deepseek.com`，平台 Key 为 null），同步发消息客户端收到 `{"code":"1007","message":"服务器内部错误"}` + HTTP 500，而网关实际返的是 `401 authentication_error`。流式路径同一场景却能正确下发 `1601/1604`——**同一个失败，两条路径给出两种可观测性**。
+- 根因：`MessageService.send` 的同步分支 `catch (RuntimeException e)` 里先 `settle(FAILED, errorCodeOf(e))` 再 `throw e`，把原始的 `ModelUpstreamException` 原样抛给 api 层；而 `GlobalExceptionHandler.handleAny` 只特判了 `AccessDeniedException`/`AuthenticationException`（按类名字符串），其余一律 `INTERNAL_ERROR`。
+- 决策：翻译放在 `application/chat/MessageService`，新增 `translateFailure(RuntimeException)`——`BizException` 原样返回；`ModelUpstreamException` 先 `log.warn("同步对话上游失败 code={} status={} upstreamCode={}：{}", ...)` 再包成 `new BizException(up.errorCode(), userFacingOf(...))`；其余原样（保持 1007 兜底）。新增 `userFacingOf(ErrorCode)` 六档面向用户文案（1603 超时 / 1604 不可用 / 1605 不支持图片 / 1606 返回错误 / 1607 限流 / 1601+1602 鉴权失败，其余回落 `code.message()`）。
+- 理由：①**不在 api 层加 `ModelUpstreamException` 分支**——`diewei-api/pom.xml` 不依赖 `diewei-gateway`，编译期看不到该类，只能像现有两个特例那样字符串匹配类名，改包名就静默失效；②**detail 不透传 `e.getMessage()`**——那是上游原始响应正文，既可能含供应商内部信息，也会把 401 的英文原文直接甩给用户；`describe()`（截断 300 字符）只进日志；③翻译必须与 `ChatStreamService.messageOf(...)` 的文案风格一致，否则同一个错误在同步/流式下措辞不同。
+- 已钉住：`mvn -o -B test` 225+ 用例全绿；同步路径实测返回真实业务码而非 1007。
+- 状态：生效
+
+---
+
+## D-118 图片一律走 base64 内联，且「分析」与「对话」共用同一个编码组件
+
+- 背景：第 7 批把 `media_analysis` 的图片以**预签名 GET URL** 交给上游，理由是「10MB 图 base64 后 13.3MB JSON，2GB 容器并发几个就 OOM」。该判断的前提是「网关会把 URL 原样转给模型」，2026-12-07 复测证明**不成立**：magpie 把 `image_url` 透传给云端 provider 由**云端**去拉取，`http://127.0.0.1:9000/...` 是本机回环，云端拉不到 → 一律 `400 / 11133`，被 `MediaAnalysisService` 翻译成 1605「当前模型不支持视觉」，**把用户引向一个无论换哪个模型都无效的方向**。
+- 复测事实：base64 `data:image/png;base64,...` 形态三个模型**全部 200 且答对**（白底 3 黑点判别：有图答 3、无图对照答 1）；公网 `httpbin.org/image/png` 也 200；私网预签名 URL 全部 400；假图/损坏图（stub JPEG）同样 `400 / 400101`——**同一 400 无法区分「拉不到」「解码失败」「模型不支持」**。体积上限实测：1200px / 1600px / 2200px（raw 14.5MB、请求体 19.4MB）全部 200。
+- 决策：抽 `application/media/MediaImageEncoder`（`dataUrlOf(MediaAsset)` / `dataUrlOf(objectKey, mimeType)` / `static sniffImageMime(byte[])`），`MediaAnalysisService` 与 `ChatService` 共用它，**统一把图读成 base64 data URL 内联**；mime 为空时按文件头嗅探（PNG/JPEG/WEBP/GIF，兜底 `image/jpeg`）。
+- 理由：①**唯一在真实上游可用的通道**，预签名 URL 只对公网可达的存储有效；②**上传侧上限 10MB 已经把最坏情况钉死在 base64 后 13.3MB**，而 `StorageProperties.maxObjectBytes=32MB` 的读护栏足够，不需要「超大对象回退预签名」的分支；③OOM 担心不成立——`ImageSanitizer` 是纯字节操作不解码，`read()` 返回 `byte[]` 而不是 `BufferedImage`；④**必须抽成组件**：两处各写一遍编码，「一处改了 base64、另一处还是 URL」就是这次缺陷的成因形态。
+- 同时修正错误语义：仍在 `400` 时文案改为「当前模型不接受这张图片（也可能是图片无法读取）」，**不再断言「模型不支持视觉」**；真正的「模型没有视觉能力」由 `requireVision(ModelRoute)` 在调用前用 `model_capability` 判定并抛 1605（带 `availableVisionModels`）。
+- 已钉住：`smoke_media.sh` 第 8 节由「验证失败被翻译成 1605」改为「验证真的识图成功」——生成 240x160 纯色 `(63,81,181)` 真 PNG 上传后分析，断言 `status=SUCCESS`、正文非空、且不含思维链残留。
+- 状态：生效
+
+---
+
+## D-119 `model_definition` 的价格列是 per-1K，网关报的是 per-token；`billing_rule` 因精度不足留空
+
+- 背景：`V9__local_gateway_provider.sql` 把 magpie `/v1/models` 报的 `pricing.prompt`/`pricing.completion`（每 token 价，`0.00000015` / `0.0000006`）直接写进了 `input_price_per_1k` / `output_price_per_1k`——**列名是 per-1K，数值是 per-token，小 1000 倍**。同时这三个模型在 `billing_rule` 里一条规则都没有（`V6` 的 `billing_rule` 插入只覆盖当时已存在的 4 个 CHAT 模型）。
+- 决策：新建 `V12__fix_local_gateway_price_unit.sql`（**已交付迁移只增不改**，不动 V9）：`never-stuck` / `deepseek-v4.1` 改为 `0.000150` / `0.000600`，`hy4flash-free` 保持 `0`/`0`；迁移带三段 `DO $$ ... RAISE EXCEPTION` 自检（两个模型价格必须等于新值、免费模型必须为 0、三个模型可见数必须为 3），并 `COMMENT ON COLUMN` 把「网关报 per-token，写入 per-1K 列前必须 ×1000」钉在列上。
+- **不给这三个模型补 `billing_rule`**：`billing_rule.unit_price` 是 `numeric(14,6)`，per-token 价 `1.5e-7` / `6e-7` 除以 1000 得 `1.5e-10` / `6e-10`，**写进去会被四舍五入成 `0.000000`**。一条「价格为 0」的规则比没有规则更危险——将来接计费引擎会安静地算成免费。真实精度需求出现时再改列类型并重算，不在本批顺手做。
+- 理由：①价格目前**只经 `ModelView.inputPricePer1k` 展示**（`billing_rule` 全仓 Java 零读取），不影响任何计算，所以这是「让展示可信」而非「修计费」；②用户已定「先只记 token 不记钱」（`model_usage.amount` 保持 `BigDecimal.ZERO`），本决策不改变该口径；③冒烟脚本无任何价格断言，改价不打红既有门禁。
+- 已钉住：迁移执行后实测 `9|never-stuck|0.000150|0.000600`、`10|hy4flash-free|0.000000|0.000000`、`11|deepseek-v4.1|0.000150|0.000600`，`billing_rule` 仍 11 行、local-gw 模型规则 0 条。
+- 状态：生效
+
+---
+
+## D-120 带图对话必须把消息里的图片分段读回来发给上游
+
+- 背景：`ChatService.insertParts` 把 `part_type='IMAGE'` + `media_id` 写进 `message_part`，`mediaRefCounter.acquire` 也真的加引用——**写链路是完整的，但 `toRequest` 拼 messages 时只发文本**（全仓 `new GatewayMessage(...)` 只有 `MediaAnalysisService` 那一处传了第三个参数）。后果：用户发图问「这是什么颜色」，模型收不到图却照样回答，`smoke_media.sh` 那条「带图对话成功（`code=0`）」**在图片根本没发出去时也是绿的**——绿得毫无意义。
+- 决策：`toRequest` 末尾改用 `imageUrlsOf(turn)`：`messagePartMapper.listByMessage(tenantId, userMessage.getId())` 过滤 `TYPE_IMAGE` 取 `mediaId` → `mediaAssetMapper.findOwned(tenantId, conversation.getUserId(), mediaId)` → `imageEncoder.dataUrlOf(asset)`，作为本轮 USER 的 `GatewayMessage` 第三参；最多 `MAX_MEDIA_PER_MESSAGE`（4）张。**读不到图必须抛**（`MEDIA_NOT_FOUND` / `MEDIA_EXPIRED`），不能静默跳过——静默跳过与缺陷本身同性质（用户发了图，模型没看见）。纯图无文字时正文用占位「（用户发来了一张图片）」，部分上游对「只有 image_url 没有 content」会 400。
+- **只发本轮的图，不发历史轮**：`ChatContext.ChatTurn` 不携带 mediaId，历史图片每次对话重传会让 token 成本随轮次线性膨胀，且历史图片的语义已由当时的回答固化在文本里。
+- 理由：①图片是用户显式输入，不是可选装饰；②`GatewayMessage` 的三参构造本来就支持 `imageUrls`，缺的只是「读回来」这一步；③`ChatService` 构造器从 16 参加到 18 参（`MediaAssetMapper` + `MediaImageEncoder`），测试 `ChatServiceInjectionRulesTest` 同步补 null——**这是有意的显式依赖，不用 setter 注入绕过**。
+- 已钉住：`smoke_media.sh` 第 12 节改为「问颜色 → 断言 assistant 正文认得出蓝/紫/靛」，从 `SELECT content FROM message WHERE id = <assistantMessageId>` 读正文（`SendMessageView` 不含正文，只看接口返回验不出来）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

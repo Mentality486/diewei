@@ -326,7 +326,7 @@
 
 ### 阶段 6 第 7 批遗留待决
 
-- [ ] **K1 本环境网关不接受图片输入**：三个模型对 `image_url` 全部 400（`workbuddy/hy4flash-free` 明确报 `unsupported_image`），`/v1/models` 的 `modalities.input` 只是路由组元数据。`analyze` 只验证了失败路径与 1605 翻译。**需换支持 VISION 的上游补一次真实分析**（R-EXT-10）
+- [x] ~~**K1 本环境网关不接受图片输入**~~ → **2026-12-07 复测推翻，已修复**：base64 `data:image/png;base64,...` 形态三个模型**全部 200 且答对**（3 黑点判别：有图答 3、无图对照答 1；最大测到 1600px / 7502KB），公网 URL 也 200；**只有私网 URL 不行**——magpie 把 `image_url` 透传给云端 provider 由云端去拉，`127.0.0.1:9000` 拉不到 → `400/11133`。已把 `analyze` 与带图对话统一改为 base64 内联（`MediaImageEncoder`，D-118/D-120），冒烟第 8 节由「验证 1605 翻译」改为「验证真的识图成功」。**残留**：第三方场景仍不能用预签名 URL；假图/损坏图与「模型不支持」返回同一个 400/400101，错误码不可区分（R-EXT-10 已改写措辞）
 - [ ] **K2 本环境仍无 embedding 上游**（第 6 批 M1 未关闭）：`POST /knowledge/search` 稳定 1509，**向量召回 / HNSW / `halfvec` 读写 / 融合排序的真实效果一条都没验证过**（R-EXT-09，现在它同时挡住记忆与知识库两条路）
 - [ ] **K3 ASR / TTS 无供应商**：`transcribe` / `speech` 只返回 1806 / 1807。接真实供应商后再验证（TBD-02）
 - [ ] **K4 WEBP 不剥 EXIF**：`ImageSanitizer` 只处理 JPEG/PNG。手机拍的 WEBP 仍会把 GPS 坐标留在对象存储里（R-SEC-07）。删 WEBP 的 EXIF chunk 要重算 RIFF 长度与 chunk 顺序，风险大于收益，先观察真实上传类型分布
@@ -348,6 +348,17 @@
 - [ ] **Q1 历史那条「双重终结」流水删不掉**（`trg_quota_transaction_append_only` 禁 UPDATE/DELETE）：保留为历史证据，`smoke_quota.sh` 用流水水位把历史与本次运行分开断言
 - [ ] **Q2 对账脚本目前靠人工跑**：若再次泄漏不会自动发现，第 8 批做额度域时接入定时对账 + 监控指标
 - [ ] **Q3 单账户粒度 `FOR UPDATE`**：同一用户并发结算会串行（一条 `UPDATE` 的时长），可接受，暂不优化
+
+### 三缺陷 + 一隐性缺陷修复（2026-12-07，第 7 批后补，非新增批次）
+
+- [x] **缺陷①同步路径丢错误码**：`POST /conversations/{id}/messages`（不带 `stream`）在模型不可用时返 `1007 服务器内部错误`，而流式路径同场景能正确给出 `1601/1604`。根因是 `MessageService.send` 的 `catch` 里 `throw e` 把 `ModelUpstreamException` 原样抛给 api 层，而 `GlobalExceptionHandler` 只特判两个 Spring Security 异常。修法：application 层 `translateFailure` + `userFacingOf` 六档文案，`BizException` 原样 rethrow（D-117）
+- [x] **缺陷②`analyze` 误报 1605**：图片以预签名 URL 交给上游，magpie 透传给云端 provider 由它去拉，`127.0.0.1:9000` 拉不到 → `400/11133` → 被翻译成「当前模型不支持视觉」，把用户引向无效方向。修法：改 base64 内联，400 文案不再断言「不支持视觉」（D-118）
+- [x] **缺陷③价格单位小 1000 倍**：`V9` 把 magpie 的 per-token 价写进 per-1K 列。新建 `V12__fix_local_gateway_price_unit.sql`（`never-stuck`/`deepseek-v4.1` → `0.000150`/`0.000600`，带三段 `RAISE EXCEPTION` 自检 + 列注释）；**不补 `billing_rule`**——`numeric(14,6)` 存不下 `1.5e-10`，一条「价格为 0」的规则比没有规则更危险（D-119）
+- [x] **缺陷④带图对话从未把图发给上游**：`insertParts` 写了 `part_type='IMAGE'`、`ref_count` 也真的加，但 `toRequest` 只发文本（全仓 `new GatewayMessage(...)` 只有 `MediaAnalysisService` 传了 `imageUrls`）。后果是用户发图问颜色、模型收不到图照样回答，而冒烟那条「带图对话成功」**在图片没发出去时也是绿的**。修法：`ChatService.imageUrlsOf` 读回图片分段 → `MediaImageEncoder` 编码 → 作为本轮 USER 的 `imageUrls`；读不到图必须抛（不能静默跳过）；只发本轮不发历史轮（D-120）
+- [x] **冒烟全部改成能证伪的断言**：`smoke_media.sh` 91/91（原 82）——新增「回复认得出蓝/紫/靛」「分析返回非空描述」「analyze 走成功路径没有上游失败 WARN」；带图对话从 `$IMG_ID`（假 JPEG，网关必拒）改用真 PNG
+- [x] **门禁第 8 组的视觉探针换成真 PNG**：原用 1x1 透明占位图，会被上游按「解码失败」拒成 400，与「不支持视觉」不可区分——**这正是 R-EXT-10 当初误判的来源之一**。现在探针是 96x96 纯色 PNG，且 `VISION_INPUT_HTTP` 从「记录」升级为**参与门禁判定**（`GATE8C`）
+- [ ] **V1 `analyze` 的 detail 仍合并了两种成因**：「图片拉不到」与「模型不接受图片」返回同一个 400，只能给合并文案。要分开需上游提供可区分的错误码（当前 `11133` 通用）
+- [ ] **V2 历史轮图片不发**：多轮里用户引用上一轮的图（「刚才那张图再描述一遍」）模型看不到。要做需给 `ChatContext.ChatTurn` 加 mediaId 并权衡 token 成本
 
 ---
 

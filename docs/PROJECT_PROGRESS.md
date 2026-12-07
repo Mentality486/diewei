@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-07（额度预扣泄漏修复 §五之十一；App 端产品原型 v1 §五之十二）
-**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成，额度泄漏已修复，App 产品原型 v1 已出，等待用户审核**
-**下一阶段**：等用户确认原型里的 D1~D6 → 实现 Flutter 页面 → 之后是阶段 6 第 8 批（订阅、额度、用量与账号）
+**最后更新**：2026-12-07（三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一；App 端产品原型 v1 §五之十二）
+**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成**；第 7 批后补的三项缺陷与「带图对话不发图」已全部修完并验证，等待用户审核
+**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号，11 端点）；App 端 Flutter 页面实现等用户对原型 D1~D6 拍板后并行推进
 
 ---
 
@@ -1194,6 +1194,63 @@ workbuddy/hy4flash-free        → 400 … model provider's code unsupported_ima
 ### 5l.5 下一步
 
 等用户对 **D1~D6** 拍板后，再按原型实现 Flutter 页面（先做认证 + 首页 + 对话这 3 个 P0 页，其余按页签推进）。**未确认不动代码。**
+
+---
+
+## 五之十三、三缺陷 + 一隐性缺陷修复（2026-12-07，第 7 批后补，非新增批次）
+
+用户在审核第 7 批时问「推荐聊天对接哪个 agent」，横评三个模型的过程中发现四处真实缺陷。按用户指示「先修改完 再开新批」，先修完再开第 8 批。
+
+### 5m.1 模型选型结论（D-087 的补充事实）
+
+| 维度 | `group/never-stuck` | `workbuddy/deepseek-v4.1-flash` | `workbuddy/hy4flash-free` |
+| --- | --- | --- | --- |
+| 首字延迟 | 800~1961ms | **805~878ms** | 3789~5237ms |
+| 整段延迟 | 2534~3619ms | 1816~2455ms | 4276~5255ms |
+| 上下文 | 1000000 | 1000000 | 960000 |
+| 单价（入/出，每 token） | 1.5e-7 / 6e-7 | 1.5e-7 / 6e-7 | 0（免费） |
+| reasoning 档位 | none/low/high/max | none/low/high/max | **只有 high（不能降）** |
+| 小 `max_tokens` 下正文 | 正常 | 正常 | **恒为空，思维链被当正文吐出** |
+| 视觉（base64） | 可用 | 可用 | 可用 |
+
+**结论**：默认 `group/never-stuck`（路由组自动切换，可用性最好），需要确定行为时手动绑 `deepseek-v4.1-flash`（最快、最省 token），**`hy4flash-free` 不做 CHAT 默认**——`max_output_tokens ≤ 200` 时正文必为空，用户会直接看到「嗯，用户说他最近总是拖延……」这类思维链。另经实测确认 `group/never-stuck` 的路由目标就是 `workbuddy/deepseek-v4.1-flash`（embeddings 报错里暴露了 `11351:embedding model [deepseek-v4.1-flash] not found`，且两者耗时与 token 分布几乎一致）。
+
+### 5m.2 四个缺陷
+
+1. **同步路径丢错误码**：`POST /conversations/{id}/messages`（不带 `stream`）在模型不可用时返 `{"code":"1007"}` + HTTP 500，日志真相是上游 `401 authentication_error`；而流式路径同场景能正确给 `1601/1604`——同一个失败两条路径给出两种可观测性。根因：`MessageService.send` 的 `catch (RuntimeException e)` 里 `throw e` 把 `ModelUpstreamException` 原样抛给 api 层，`GlobalExceptionHandler.handleAny` 只特判两个 Spring Security 异常。**修法**：application 层 `translateFailure` + `userFacingOf` 六档文案（D-117）。
+2. **`analyze` 误报 1605**：图片以预签名 URL 交给上游，magpie 把 `image_url` **透传给云端 provider 由它去拉**，`http://127.0.0.1:9000/...` 是回环地址云端拉不到 → `400/11133` → 被翻译成「当前模型不支持视觉」，**把用户引向一个换哪个模型都无效的方向**。**修法**：改 base64 内联，并抽 `MediaImageEncoder` 统一编码口径（D-118）。
+3. **价格单位小 1000 倍**：`V9__local_gateway_provider.sql` 把 magpie 报的 per-token 价（`0.00000015`）写进了 per-1K 列，小 1000 倍。**修法**：新建 `V12__fix_local_gateway_price_unit.sql` → `0.000150`/`0.000600`，带三段 `RAISE EXCEPTION` 自检 + `COMMENT ON COLUMN` 钉住换算口径；**不补 `billing_rule`**（D-119）。
+4. **带图对话从未把图发给上游（隐性，最严重）**：`insertParts` 真的写了 `part_type='IMAGE'`、`ref_count` 也真的加了，但 `ChatService.toRequest` 只发文本——全仓 `new GatewayMessage(...)` 只有 `MediaAnalysisService` 那一处传了第三个参数。后果：用户发图问颜色，模型收不到图却照样回答，而 `smoke_media.sh` 那条「带图对话成功（code=0）」**在图片根本没发出去时也会绿**——绿得毫无意义。**修法**：`ChatService.imageUrlsOf` 读回图片分段 → `MediaImageEncoder` 编码 → 作为本轮 USER 的 `imageUrls`；读不到图必须抛（`MEDIA_NOT_FOUND`/`MEDIA_EXPIRED`），不能静默跳过（D-120）。
+
+### 5m.3 R-EXT-10 被推翻
+
+第 7 批登记的「本环境网关不接受图片输入」**不成立**。2026-12-07 复测：
+
+- `data:image/png;base64,...` 形态**三个模型全部 200 且答对**。判别性测试（白底 3 个黑圆点问数量）：有图答 `3`、无图对照只给同一句文字答 `1`——不是猜的。
+- 尺寸 128 / 512 / 1024 / 1600px 全部可用，最大测到 base64 **7502KB**；2200px（raw 14.5MB、请求体 19.4MB）也 200。
+- 公网 URL（`httpbin.org/image/png`）同样 200；**只有私网 URL 不行**。
+- 假图/损坏图（stub JPEG）返回 `400/400101`，与「拉不到」「不支持」**同一个 400，无法靠错误码区分**。
+
+第 7 批之所以判错，一半是当时只试了 URL 形态，另一半是**探针本身用了 1x1 透明占位图**——那种图会被上游按「解码失败」拒成 400，与「不支持视觉」不可区分。门禁第 8 组的探针已换成 96x96 纯色 PNG，且 `VISION_INPUT_HTTP` 从「只记录」升级为**参与门禁判定**（`GATE8C`）。
+
+### 5m.4 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `mvn -o -B test` | **225 用例全绿**（application 132 + common 26 + domain 9 + security 32 + gateway 18 + boot ArchUnit 8），BUILD SUCCESS |
+| `mvn -o -B clean package` | EXIT=0，jar **95043580** 字节 |
+| `smoke_media.sh` | **PASS=91 FAIL=0**（第 7 批 82）——新增「回复认得出蓝/紫/靛」「分析返回非空描述」「analyze 走成功路径没有上游失败 WARN」 |
+| `smoke_knowledge.sh` | PASS=86 FAIL=0（无回归） |
+| `smoke_chat.sh` | PASS=77 FAIL=0 |
+| `smoke_quota.sh` | PASS=22 FAIL=0（`SMOKE_QUOTA_PASSED`） |
+| V12 迁移 | `12|fix local gateway price unit|true`；价格实测 `0.000150/0.000600`、免费模型 `0/0`；`billing_rule` 仍 11 行 |
+| 门禁第 8 组 | `GATEWAY_MODELS` 三模型在、`EMBEDDINGS_ENDPOINT_HTTP=404`（已知缺口）、`VISION_INPUT_HTTP=200`、`S3_HEALTH=200` |
+
+**一处失败需要说明**：完整门禁 `gate_stage6_batch7.sh` 第 5 组（`flutter analyze`）报 21 issue / 12 error，全部集中在 `diewei-app/lib/features/{account,chat,knowledge,memory}/` 与 `lib/core/widgets/state_views.dart` —— 这些是**App 页面实现工作正在进行的文件**（不在本批范围内，且与后端修复无交集）。后端 8 组里的第 1/2/3/4/6/7/8 组全绿。
+
+### 5m.5 决策
+
+D-117（错误码翻译位置）/ D-118（图片一律 base64 + 共用编码组件）/ D-119（价格 per-1K 口径 + `billing_rule` 留空）/ D-120（带图对话必须读回图片分段）。
 
 ---
 
