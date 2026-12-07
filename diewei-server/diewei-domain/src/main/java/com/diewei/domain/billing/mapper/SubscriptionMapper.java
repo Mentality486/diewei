@@ -5,6 +5,9 @@ import com.diewei.domain.billing.entity.Subscription;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.Instant;
 
 /**
  * 订阅 Mapper。
@@ -29,4 +32,30 @@ public interface SubscriptionMapper extends BaseMapper<Subscription> {
              LIMIT 1
             """)
     Subscription findActive(@Param("tenantId") Long tenantId, @Param("userId") Long userId);
+
+    /**
+     * 关掉自动续费（契约 {@code POST /subscription/cancel}）。
+     *
+     * <p><b>为什么不改 {@code status}</b>：取消自动续费不等于立即失效——契约写明
+     * 「当前周期结束前仍可用，到期后 status=EXPIRED」。这里只置 {@code auto_renew=false}
+     * 并记 {@code cancelled_at}，到期由周期扫描任务改成 EXPIRED（第 8 批只做前者）。
+     *
+     * <p>用显式 SQL 而不是 {@code updateById}：{@code updateById} 会忽略 null 字段，
+     * 而 {@code cancelled_at} 恰好可能为 null（将来支持「恢复自动续费」时要清空它）。
+     */
+    @Update("""
+            UPDATE subscription
+               SET auto_renew = #{autoRenew},
+                   cancelled_at = #{cancelledAt},
+                   cancel_reason = #{cancelReason},
+                   updated_at = now()
+             WHERE id = #{id}
+               AND tenant_id = #{tenantId}
+               AND deleted_at IS NULL
+            """)
+    int updateAutoRenew(@Param("tenantId") Long tenantId,
+                        @Param("id") Long id,
+                        @Param("autoRenew") boolean autoRenew,
+                        @Param("cancelledAt") Instant cancelledAt,
+                        @Param("cancelReason") String cancelReason);
 }

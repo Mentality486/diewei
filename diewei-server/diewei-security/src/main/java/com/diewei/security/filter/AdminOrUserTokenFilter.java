@@ -50,6 +50,10 @@ public class AdminOrUserTokenFilter extends OncePerRequestFilter {
             "/api/v1/auth/refresh",
             "/api/v1/auth/forgot-password",
             "/api/v1/auth/reset-password",
+            // 套餐目录是全平台唯一的公开业务接口（契约 auth: NONE）：落地页与支付前的
+            // 比价页要在未登录状态下列套餐。注意公开路径上「有效 Token」仍会被解析并
+            // 设置租户上下文，所以 App 内带 Token 调同一个接口也拿得到身份。
+            "/api/v1/plans",
             "/actuator/health",
             "/actuator/info"
     );

@@ -49,4 +49,31 @@ public interface JobQueue {
      *         （此时不应重复处理，但也不算失败）
      */
     boolean enqueue(JobType type, String dedupKey, String payloadJson, int priority, int maxAttempts);
+
+    /**
+     * 入队一个任务，并显式指定归属租户。
+     *
+     * <p><b>为什么需要这一版</b>：{@code async_job.tenant_id} 默认取自
+     * {@code TenantContext}，而定时任务（注销到期扫描、媒体过期清理）跑在
+     * {@code @Scheduled} 线程里，<b>没有 HTTP 请求也就没有租户上下文</b>，
+     * 落库时 {@code tenant_id} 会是 {@code null}。这不是"平台内部任务"该有的样子：
+     * 它删的是某个具体租户的数据，事后按租户查任务、按租户对账、按租户做审计
+     * 全都查不到（实测：{@code account-deletion:3} 任务执行成功但
+     * {@code tenant_id} 为空，冒烟按租户查就断言不到）。
+     *
+     * <p>默认实现忽略 {@code tenantId} 直接委托——只有 Redis 实现会用它落库，
+     * 其它实现（测试替身）保持原行为即可。
+     *
+     * @param type        任务类型
+     * @param tenantId    归属租户；{@code null} 表示确实无租户的平台任务
+     * @param dedupKey    去重键
+     * @param payloadJson 载荷 JSON 文本
+     * @param priority    优先级（1 最高，5 为默认）
+     * @param maxAttempts 最大尝试次数
+     * @return 同 {@link #enqueue(JobType, String, String, int, int)}
+     */
+    default boolean enqueue(JobType type, Long tenantId, String dedupKey, String payloadJson,
+                            int priority, int maxAttempts) {
+        return enqueue(type, dedupKey, payloadJson, priority, maxAttempts);
+    }
 }

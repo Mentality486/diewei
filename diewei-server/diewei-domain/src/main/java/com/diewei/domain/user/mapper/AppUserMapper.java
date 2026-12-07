@@ -113,4 +113,26 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
     int updatePasswordHash(@Param("id") Long id,
                            @Param("passwordHash") String passwordHash,
                            @Param("now") Instant now);
+
+    /**
+     * 改账号状态（注销申请置 {@code PENDING_DELETION}、撤销时改回 {@code ACTIVE}）。
+     *
+     * <p><b>为什么不走 {@code updateById}</b>：{@code @TableLogic} 列
+     * （{@code deleted_at}）在 {@code updateById} 里会被静默忽略，改成显式 SQL
+     * 就不会踩到「以为改了其实没改」的坑（第 7 批 D-112 踩过一次）。
+     *
+     * <p>{@code WHERE deleted_at IS NULL} 是必须的：手写 SQL 不受 {@code @TableLogic} 管辖，
+     * 漏写会把已注销账号的状态改回来。
+     *
+     * <p><b>不做状态机校验</b>：{@code ACTIVE → PENDING_DELETION → ACTIVE} 这条路径
+     * 由 application 层判定（它知道当前状态与申请记录），这里只保证并发下不丢更新。
+     */
+    @Update("""
+            UPDATE app_user
+               SET status     = #{status},
+                   updated_at = #{now}
+             WHERE id = #{id}
+               AND deleted_at IS NULL
+            """)
+    int updateStatus(@Param("id") Long id, @Param("status") String status, @Param("now") Instant now);
 }

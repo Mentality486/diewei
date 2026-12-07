@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -69,4 +70,40 @@ public interface QuotaTransactionMapper extends BaseMapper<QuotaTransaction> {
             """)
     Optional<Long> latestBalanceAfter(@Param("tenantId") Long tenantId,
                                       @Param("accountId") Long accountId);
+
+    /**
+     * 用户自己的额度流水，游标 {@code (created_at DESC, id DESC)}。
+     *
+     * <p><b>为什么游标是两列而不是单列 id</b>：{@code id} 是全局序列，跨租户单调但不保证
+     * 与 {@code created_at} 同序（并发插入时先拿到 id 的事务可能后提交）。
+     * 只按 id 翻页会在高并发下漏掉「id 更小但更晚提交」的行。用 {@code (created_at,id)}
+     * 复合游标与 {@code ix_quota_tx_user (tenant_id, user_id, created_at DESC)} 的排序同构。
+     *
+     * <p><b>必须带 {@code created_at} 范围下限</b>：这张表按 {@code tenant_id} HASH 分区，
+     * 单个租户只落一个分区，所以这里不带时间范围也不会扫全表；但索引是
+     * {@code (tenant_id,user_id,created_at DESC)}，不带时间条件仍能走索引前缀。
+     * 之所以还要 {@code quotaType} 可选过滤，是因为筛选「只看存储额度」是用户真实诉求。
+     *
+     * <p><b>不返回 {@code operator_id} 与备注原文</b>：契约明确「不返回管理员备注原文」。
+     * 这里仍然 SELECT 整行，脱敏在 application 层做——SQL 里做字符串替换没法写测试，
+     * 而「哪些字段算敏感」是会变的业务规则。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM quota_transaction
+             WHERE tenant_id = #{tenantId} AND user_id = #{userId}
+            <if test="quotaType != null"> AND quota_type = #{quotaType} </if>
+            <if test="cursorCreatedAt != null and cursorId != null">
+               AND (created_at, id) &lt; (#{cursorCreatedAt}, #{cursorId})
+            </if>
+             ORDER BY created_at DESC, id DESC
+             LIMIT #{limit}
+            </script>
+            """)
+    List<QuotaTransaction> pageOfUser(@Param("tenantId") Long tenantId,
+                                      @Param("userId") Long userId,
+                                      @Param("quotaType") String quotaType,
+                                      @Param("cursorCreatedAt") java.time.Instant cursorCreatedAt,
+                                      @Param("cursorId") Long cursorId,
+                                      @Param("limit") int limit);
 }

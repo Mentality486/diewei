@@ -1,12 +1,12 @@
 package com.diewei.application.me;
 
 import com.diewei.application.auth.UserView;
+import com.diewei.application.billing.QuotaQueryService;
+import com.diewei.application.billing.QuotaSummaryView;
+import com.diewei.application.billing.SubscriptionService;
+import com.diewei.application.billing.SubscriptionView;
 import com.diewei.common.api.BizException;
 import com.diewei.common.api.ErrorCode;
-import com.diewei.domain.billing.entity.QuotaAccount;
-import com.diewei.domain.billing.entity.Subscription;
-import com.diewei.domain.billing.mapper.QuotaAccountMapper;
-import com.diewei.domain.billing.mapper.SubscriptionMapper;
 import com.diewei.domain.user.entity.AppUser;
 import com.diewei.domain.user.entity.UserProfile;
 import com.diewei.domain.user.entity.UserSetting;
@@ -40,19 +40,19 @@ public class MeService {
     private final AppUserMapper appUserMapper;
     private final UserProfileMapper userProfileMapper;
     private final UserSettingMapper userSettingMapper;
-    private final QuotaAccountMapper quotaAccountMapper;
-    private final SubscriptionMapper subscriptionMapper;
+    private final QuotaQueryService quotaQueryService;
+    private final SubscriptionService subscriptionService;
 
     public MeService(AppUserMapper appUserMapper,
                      UserProfileMapper userProfileMapper,
                      UserSettingMapper userSettingMapper,
-                     QuotaAccountMapper quotaAccountMapper,
-                     SubscriptionMapper subscriptionMapper) {
+                     QuotaQueryService quotaQueryService,
+                     SubscriptionService subscriptionService) {
         this.appUserMapper = appUserMapper;
         this.userProfileMapper = userProfileMapper;
         this.userSettingMapper = userSettingMapper;
-        this.quotaAccountMapper = quotaAccountMapper;
-        this.subscriptionMapper = subscriptionMapper;
+        this.quotaQueryService = quotaQueryService;
+        this.subscriptionService = subscriptionService;
     }
 
     /**
@@ -207,66 +207,34 @@ public class MeService {
     }
 
     /**
-     * 额度摘要：把 TOKEN 与 STORAGE 两个账户拆成两个具名对象。
+     * 额度摘要：委托给 {@link QuotaQueryService}。
      *
-     * <p>{@code resetAt} 恒为 {@code null}：周期刷新是定时任务的职责（阶段 6 第 8 批），
-     * 现在编一个日期等于假装功能已存在。
+     * <p><b>第 8 批把这段实现搬走了</b>：{@code GET /quota} 与 {@code GET /me} 里的
+     * quota 块必须是同一份口径，否则用户会在「我的」页看到 196974、在额度页看到
+     * 另一个数——两个接口各自算一遍余额，迟早对不上。现在只有一处实现。
+     *
+     * <p><b>但 /me 不能因此挂掉</b>：{@code QuotaQueryService.summary} 在 TOKEN 账户
+     * 缺失时抛 1701，那是额度页该有的行为；而 /me 是整个 App 的启动请求，
+     * 额度账户缺失不该让首页打不开。故这里兜住异常返回 null，
+     * 由前端渲染「暂无额度信息」。
      */
     private QuotaSummaryView quotaSummary(Long tenantId, Long userId) {
-        List<QuotaAccount> accounts = quotaAccountMapper.listOfUser(tenantId, userId);
-        QuotaAccount tokenAccount = null;
-        QuotaAccount storageAccount = null;
-        for (QuotaAccount account : accounts) {
-            if ("TOKEN".equals(account.getQuotaType()) && tokenAccount == null) {
-                tokenAccount = account;
-            } else if ("STORAGE".equals(account.getQuotaType()) && storageAccount == null) {
-                storageAccount = account;
-            }
-        }
-        String planCode = resolvePlanCode(tenantId, userId);
-        return new QuotaSummaryView(
-                toQuotaView(tokenAccount),
-                toQuotaView(storageAccount),
-                planCode,
-                null,
-                byokAllowed());
-    }
-
-    /** 套餐 code：有活跃订阅取订阅的，否则回落 FREE（种子里所有用户默认 FREE）。 */
-    private String resolvePlanCode(Long tenantId, Long userId) {
-        Subscription active = subscriptionMapper.findActive(tenantId, userId);
-        return active != null && active.getPlanCode() != null ? active.getPlanCode() : "FREE";
-    }
-
-    /**
-     * BYOK 是否可用。
-     *
-     * <p>契约把它定义为「额度耗尽时的备选路径」，真正的判定要读
-     * {@code system_config.quota.byok_priority} 与套餐 {@code features.byok}（D-015 要求经 ConfigService 读）。
-     * 本批还没有 ConfigService，先按 FREE 套餐种子里 {@code byok=true} 返回 true，
-     * 已在阶段 6 验收报告登记为「待接配置」。
-     */
-    private boolean byokAllowed() {
-        return true;
-    }
-
-    private SubscriptionView subscription(Long tenantId, Long userId) {
-        Subscription active = subscriptionMapper.findActive(tenantId, userId);
-        if (active == null) {
+        try {
+            return quotaQueryService.summary(tenantId, userId);
+        } catch (BizException e) {
+            log.warn("聚合 /me 时额度查询失败 tenantId={} userId={}：{}", tenantId, userId, e.getMessage());
             return null;
         }
-        return new SubscriptionView(
-                active.getId(),
-                active.getPlanCode(),
-                // plan_name 需要 join subscription_plan；本批不引那张表的实体，
-                // 先用 code 顶上，契约里 planName 也没有标必填
-                active.getPlanCode(),
-                active.getStatus(),
-                active.getBillingCycle(),
-                active.getCurrentPeriodStart(),
-                active.getCurrentPeriodEnd(),
-                Boolean.TRUE.equals(active.getAutoRenew()),
-                active.getCancelledAt());
+    }
+
+    /** 订阅摘要：委托给 {@link SubscriptionService}（含 entitlements 与真实 planName）。 */
+    private SubscriptionView subscription(Long tenantId, Long userId) {
+        try {
+            return subscriptionService.subscription(tenantId, userId);
+        } catch (BizException e) {
+            log.warn("聚合 /me 时订阅查询失败 tenantId={} userId={}：{}", tenantId, userId, e.getMessage());
+            return null;
+        }
     }
 
     static UserView toUserView(AppUser user, UserProfile profile) {
@@ -307,26 +275,6 @@ public class MeService {
                 setting.getMemoryConfirmThreshold(),
                 setting.getContextMessageLimit() == null ? 20 : setting.getContextMessageLimit(),
                 setting.getDefaultModelId());
-    }
-
-    private static QuotaAccountView toQuotaView(QuotaAccount account) {
-        if (account == null) {
-            return null;
-        }
-        return new QuotaAccountView(
-                account.getQuotaType(),
-                nullToZero(account.getTotalGranted()),
-                nullToZero(account.getUsedAmount()),
-                nullToZero(account.getReservedAmount()),
-                nullToZero(account.getAvailableAmount()),
-                account.getPeriodStart(),
-                account.getPeriodEnd(),
-                account.getStorageUsedBytes(),
-                account.getStorageQuotaBytes());
-    }
-
-    private static long nullToZero(Long value) {
-        return value == null ? 0L : value;
     }
 
     private static String trimToNull(String value) {

@@ -1,5 +1,6 @@
 package com.diewei.worker.job.handler;
 
+import com.diewei.application.billing.AccountPurgeService;
 import com.diewei.application.chat.JsonSupport;
 import com.diewei.common.enums.JobType;
 import com.diewei.domain.memory.entity.AgentMemory;
@@ -9,6 +10,8 @@ import com.diewei.domain.memory.mapper.MemoryDeletionTaskMapper;
 import com.diewei.domain.memory.mapper.MemorySourceMapper;
 import com.diewei.domain.system.entity.AsyncJob;
 import com.diewei.domain.system.mapper.AsyncJobMapper;
+import com.diewei.domain.user.entity.DataDeletionRequest;
+import com.diewei.domain.user.mapper.DataDeletionRequestMapper;
 import com.diewei.worker.job.JobEnvelope;
 import com.diewei.worker.job.JobHandler;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 执行记忆删除任务（{@code DELETION}，{@code payload.scopeType} 区分范围）。
@@ -52,6 +56,8 @@ public class MemoryDeletionJobHandler implements JobHandler {
     private final MemoryDeletionTaskMapper taskMapper;
     private final AgentMemoryMapper memoryMapper;
     private final MemorySourceMapper sourceMapper;
+    private final DataDeletionRequestMapper deletionRequestMapper;
+    private final AccountPurgeService purgeService;
 
     @Override
     public String jobType() {
@@ -78,8 +84,14 @@ public class MemoryDeletionJobHandler implements JobHandler {
         }
         if (!MemoryDeletionTask.SCOPE_SINGLE_MEMORY.equals(scopeType)
                 && !MemoryDeletionTask.SCOPE_MESSAGE_RANGE.equals(scopeType)) {
-            // 账号注销（FULL_ACCOUNT）或知识库删除走别的处理器。
-            // 这里不抛异常：反复重投只会得到同样一条 warn。
+            if (DataDeletionRequest.SCOPE_FULL_ACCOUNT.equals(scopeType)) {
+                // 账号注销复用同一个处理器（D-095 的口径：job_type 只有十个取值，
+                // 「删一批数据」在语义上是同一件事，按 scopeType 分派）。
+                // 不能另注册一个 JobHandler：JobDispatcher 构造期会因重复 jobType 启动失败。
+                handleFullAccount(envelope, payload);
+                return;
+            }
+            // 其它未知范围：不抛异常，反复重投只会得到同样一条 warn。
             log.info("非记忆删除任务，跳过：{} scopeType={}", envelope.describe(), scopeType);
             return;
         }
@@ -206,6 +218,75 @@ public class MemoryDeletionJobHandler implements JobHandler {
     private Long findJobId(Long taskId) {
         AsyncJob job = jobMapper.findActiveByDedup(JobType.DELETION.name(), "memory-deletion:" + taskId);
         return job == null ? null : job.getId();
+    }
+
+    /**
+     * 账号注销的执行分支（{@code scopeType=FULL_ACCOUNT}）。
+     *
+     * <p><b>状态机在两张表上</b>：{@code data_deletion_request.status} 是用户读的真相
+     * （COOLING→RUNNING→SUCCEEDED/FAILED），{@code async_job.status} 只负责这一条消息的
+     * 投递生命周期。两者都要推进，否则 {@code ux_async_job_dedup} 会认为「还在跑」。
+     *
+     * <p><b>为什么失败不回退 PENDING</b>：删到一半崩溃时库里是「事务回滚后的完整旧状态」
+     * （清除是一个事务），所以重试是安全的；但「失败」这个事实必须留痕——
+     * 自动回退会让用户以为注销取消了，而实际上下一次扫描会再删一遍。
+     *
+     * <p><b>为什么找不到申请就直接成功返回</b>：申请可能已被撤销（CANCELLED）或
+     * 被人工删掉了。此时任务无事可做，报失败只会无限重投。
+     */
+    private void handleFullAccount(JobEnvelope envelope, com.fasterxml.jackson.databind.JsonNode payload) {
+        Long requestId = optionalLong(payload, "requestId");
+        if (requestId == null) {
+            throw new IllegalArgumentException(
+                    "DELETION(FULL_ACCOUNT) 载荷缺少 requestId：" + envelope.describe());
+        }
+        DataDeletionRequest request = deletionRequestMapper.findById(requestId);
+        if (request == null) {
+            log.info("注销申请不存在，跳过 requestId={}", requestId);
+            return;
+        }
+        if (!DataDeletionRequest.STATUS_SCHEDULED.equals(request.getStatus())
+                && !DataDeletionRequest.STATUS_RUNNING.equals(request.getStatus())) {
+            // CANCELLED / SUCCEEDED / FAILED：不该再执行
+            log.info("注销申请状态 {} 不需执行，跳过 requestId={}", request.getStatus(), requestId);
+            return;
+        }
+        if (DataDeletionRequest.STATUS_SCHEDULED.equals(request.getStatus())
+                && deletionRequestMapper.claim(requestId) == 0) {
+            log.info("注销申请已被抢占，跳过 requestId={}", requestId);
+            return;
+        }
+
+        try {
+            Map<String, Object> counts = purgeService.purge(request, envelope.jobId());
+            purgeService.finish(request, counts);
+            settleAccountJob(requestId, true, null);
+            log.warn("账号注销执行完成 requestId={} tenantId={} userId={}",
+                    requestId, request.getTenantId(), request.getUserId());
+        } catch (RuntimeException e) {
+            purgeService.fail(requestId, truncate(e.toString()));
+            settleAccountJob(requestId, false, truncate(e.toString()));
+            log.error("账号注销执行失败 requestId={}：{}", requestId, e.getMessage(), e);
+            throw e;
+        }
+    }
+
+    /** 按去重键回查并收敛 {@code async_job}（键是 {@code account-deletion:{requestId}}）。 */
+    private void settleAccountJob(Long requestId, boolean success, String error) {
+        AsyncJob job = jobMapper.findActiveByDedup(
+                JobType.DELETION.name(), "account-deletion:" + requestId);
+        if (job == null) {
+            return;
+        }
+        try {
+            if (success) {
+                jobMapper.markSucceeded(job.getId(), "{\"requestId\":" + requestId + "}");
+            } else {
+                jobMapper.markFailed(job.getId(), error);
+            }
+        } catch (RuntimeException e) {
+            log.warn("更新 async_job 状态失败 requestId={}：{}", requestId, e.toString());
+        }
     }
 
     /** 先取库里的 payload，缺了再退回 Stream 字段里的 payload 副本（兼容手工 XADD）。 */

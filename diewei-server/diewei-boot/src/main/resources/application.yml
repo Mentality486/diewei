@@ -185,6 +185,16 @@ diewei:
   # 而不是启动失败——平台对话不依赖它。
   crypto:
     aes-master-key: ${AES_MASTER_KEY:}
+    # 主体哈希的盐（SubjectHasher，D-128）。
+    #
+    # 用途：注销时三张事实表（quota_transaction / audit_log / model_usage）
+    # 要「脱敏保留 3 年」——主体标识必须被抹掉，但又必须保留「同一个人」的可追溯性
+    # （例如用同一盐重算能证明某条流水属于某人，而不暴露 user_id）。
+    #
+    # 刻意不设默认值：没有盐时 SubjectHasher 返回 null（该列为空），而不是退回
+    # 裸 sha256(user_id)。后者对从 1 开始的整数几秒就能反查，等于没脱敏；
+    # 而「空值」与「裸哈希」在库里长得一样，事后无法区分哪个库被这样处理过。
+    subject-salt: ${DIEWEI_SUBJECT_SALT:}
   # 对象存储（StorageProperties / S3StorageGateway，D-101）。
   # 开发态指向本地 MinIO（docker/docker-compose.yml 里 9000/9001），
   # 生产同样走 S3 协议，只换 endpoint 与凭据。

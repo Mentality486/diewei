@@ -56,9 +56,16 @@ public class RedisJobQueue implements JobQueue {
     @Override
     public boolean enqueue(JobType type, String dedupKey, String payloadJson,
                            int priority, int maxAttempts) {
+        return enqueue(type, currentTenantIdOrNull(), dedupKey, payloadJson, priority, maxAttempts);
+    }
+
+    @Override
+    public boolean enqueue(JobType type, Long tenantId, String dedupKey, String payloadJson,
+                           int priority, int maxAttempts) {
         String payload = (payloadJson == null || payloadJson.isBlank()) ? "{}" : payloadJson;
         AsyncJob job = new AsyncJob();
-        job.setTenantId(currentTenantIdOrNull());
+        // 定时任务线程没有 TenantContext，调用方可以显式传租户（见 JobQueue 重载的注释）。
+        job.setTenantId(tenantId != null ? tenantId : currentTenantIdOrNull());
         job.setJobType(type.name());
         job.setDedupKey(dedupKey);
         job.setPayload(payload);

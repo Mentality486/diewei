@@ -477,11 +477,14 @@ public class AuthService {
         }
 
         AppUser user = appUserMapper.selectById(session.getUserId());
-        if (user == null || !user.isLoginable()) {
+        if (user == null) {
             throw new BizException(ErrorCode.REFRESH_TOKEN_INVALID, "登录状态已失效，请重新登录");
         }
-        if ("PENDING_DELETION".equals(user.getStatus())) {
-            throw new BizException(ErrorCode.ACCOUNT_PENDING_DELETION, "账号正在注销处理中");
+        // 注销冷静期内的账号允许刷新：「撤销注销」必须能调得到。
+        // 契约里 refresh 的 errors 列表本来就没有 1113（只有 login 有），
+        // 而 access token 只活 15 分钟——若这里也拦，用户提交申请后就再也没法反悔了。
+        if (!user.isLoginable() && !"PENDING_DELETION".equals(user.getStatus())) {
+            throw new BizException(ErrorCode.REFRESH_TOKEN_INVALID, "登录状态已失效，请重新登录");
         }
 
         // 设备指纹不一致：可能是同一张票被搬到另一台设备用，直接按无效处理

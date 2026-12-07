@@ -1,6 +1,8 @@
 package com.diewei.application.me;
 
 import com.diewei.application.auth.UserView;
+import com.diewei.application.billing.QuotaSummaryView;
+import com.diewei.application.billing.SubscriptionView;
 
 /**
  * {@code GET /api/v1/me} 的聚合结果（对应契约 {@code MeResponse}）。
