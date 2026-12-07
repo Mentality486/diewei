@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
 import '../features/auth/login_page.dart';
-import '../features/home/home_page.dart';
+import '../features/shell/home_shell.dart';
 
 /// 首屏决策点：启动中 → 转圈；未登录 → 登录页；已登录 → 首页。
 ///
@@ -23,7 +23,7 @@ class BootstrapView extends StatelessWidget {
           return const _SplashScreen();
         }
         return state.isLoggedIn
-            ? HomePage(state: state)
+            ? HomeShell(state: state)
             : LoginPage(state: state);
       },
     );

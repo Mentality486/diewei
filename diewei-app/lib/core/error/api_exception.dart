@@ -77,6 +77,13 @@ class ApiException implements Exception {
   /// 身份失效：调用方应清 token 并跳登录，而不是提示「操作失败」。
   bool get isAuthFatal => ErrorCodes.authFatal.contains(code);
 
+  /// 网络层失败（连不上、超时、响应不是 JSON）。
+  ///
+  /// 判据是「没有 HTTP 状态码且 code 为空」——服务端只要回了响应，
+  /// 就一定带着状态码和业务码；两者都缺只可能是请求根本没到达或回包不可解析。
+  /// 用它来决定错误态该说「连不上服务器」还是「出了点问题」。
+  bool get isNetwork => httpStatus == null && code.isEmpty;
+
   /// 网络层失败（连不上、超时）。code 用空串而非编一个后端不存在的码，
   /// 避免上层把网络故障误判成业务错误。
   factory ApiException.network(String message, {String? requestId}) =>

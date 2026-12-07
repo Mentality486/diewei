@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-07（三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一；App 端产品原型 v1 §五之十二）
-**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成**；第 7 批后补的三项缺陷与「带图对话不发图」已全部修完并验证，等待用户审核
-**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号，11 端点）；App 端 Flutter 页面实现等用户对原型 D1~D6 拍板后并行推进
+**最后更新**：2026-12-07（App 端 Flutter 五页签实现 + 6 个真缺陷修复 §五之十四；三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一；App 端产品原型 v1 §五之十二）
+**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成**；第 7 批后补的三项缺陷与「带图对话不发图」已修完并验证；**App 端 Flutter 五个页签已实现并接真后端**，等待用户审核
+**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号，11 端点）；App 端剩余页（模型选择、用量明细、密钥管理）随第 8 批接口推进
 
 ---
 
@@ -1251,6 +1251,94 @@ workbuddy/hy4flash-free        → 400 … model provider's code unsupported_ima
 ### 5m.5 决策
 
 D-117（错误码翻译位置）/ D-118（图片一律 base64 + 共用编码组件）/ D-119（价格 per-1K 口径 + `billing_rule` 留空）/ D-120（带图对话必须读回图片分段）。
+
+---
+
+## 五之十四、App 端 Flutter 页面实现（2026-12-07，按原型 D1~D6 落地）
+
+用户看到 `docs/06-ui-prototype/` 的 33 屏原型后说「开始实现」。本轮把**底部五页签的主干全部写成真页面并接真后端**，不是静态壳、不是假数据。
+
+### 5n.1 代码规模
+
+`diewei-app/lib` 共 **38 个 Dart 文件 / 10532 行**，本次新增约 **6000 行**（新增目录 8 个）。
+
+| 层 | 文件 |
+| --- | --- |
+| 模型 `domain/models/` | `agent.dart` 408、`conversation.dart` 411、`knowledge.dart` 364、`memory.dart` 450、`me.dart` 298、`api_key.dart` 163 |
+| 仓库 `data/repositories/` | `agent_repository.dart` 162、`conversation_repository.dart` 130、`memory_repository.dart` 157、`knowledge_repository.dart` 121、`me_repository.dart` 71 |
+| 网络 `core/` | `sse_client.dart` 226（逐行切 SSE）、`payload.dart` 45（JSON 类型安全取值）、`format/formatters.dart` 153、`widgets/state_views.dart` 223（6 态骨架） |
+| 页面 `features/` | `shell/home_shell.dart` 151（五页签）、`chat/chat_tab.dart` 774 + `chat_controller.dart` 536 + `message_bubble.dart` 257、`memory/memory_tab.dart` 818 + `memory_editor.dart` 248、`growth/growth_tab.dart` 736、`knowledge/knowledge_tab.dart` 599、`account/account_tab.dart` 967 |
+
+### 5n.2 页面完成度（对着原型的 P 编号）
+
+| 页签 | 已完成 | 明确置灰并写原因 |
+| --- | --- | --- |
+| 对话 | 会话列表（今天/昨天/本周/更早四段分组）、新建/重命名/归档/删除（二次确认带消息条数）、消息气泡（用户/助手、流式光标、失败态、token 用量与时间）、输入与发送、停止生成、重新生成、删除单条 | — |
+| 记忆 | 列表、搜索、编辑、锁定、删除、待确认队列、冲突裁决 | 向量召回相关提示走后端 1509 文案 |
+| 成长 | 三个真实计数（对话轮次 / 记住的事 / 知识文档）、熟悉话题、人格版本时间线、成长摘要 | 无等级/经验/亲密度（品牌红线） |
+| 知识 | 空间列表、文档列表、状态徽标 | 上传与检索依赖 S3 预签名，可用但无 embedding 上游时检索返 1509 |
+| 我的 | 资料、额度、设置、登录设备、退出登录 | 「导出我的数据」「注销账号」明写「接口未实现（第 8 批）」并给出缺什么 |
+
+### 5n.3 联调中发现并修掉的 6 个真缺陷
+
+前 4 个是「页面能画出来但用不了」，后 2 个是活体测试打出来的。
+
+1. **登录后四个页签永远显示「还没有 Agent」**。`bootstrap()` 里有 `await loadAgents()`，但走登录页进来的路径没有——`LoginPage._submit` 只调 `onLoggedIn(user)`，而它只设 `_user` 就 `notifyListeners()`。修法：`onLoggedIn` 改 `async` 并在通知后 `await loadAgents()`（D-121）。
+2. **对话页永远停在转圈**。`didUpdateWidget` 里比较 `oldWidget.state.currentAgent` 与 `widget.state.currentAgent`——两者是**同一个 `AppState` 实例**，读到的永远是最新值，比较恒为「没变」。首帧建控制器时 `currentAgent` 还是 null，此后通知到达也不重建。修法：四个页签各留一个 `int? _boundAgentId` 快照字段参与比较（D-122）。
+3. **`ApiException` 缺 `isNetwork`**，无网络时页面走到「未知错误」分支而不是「网络不可用」的 6 态之一。补 `bool get isNetwork => httpStatus == null && code.isEmpty;`。
+4. **发送键没有可访问名**（纯图标 `IconButton`），无头浏览器按 `aria-label` 找不到它。给发送/停止两个按钮各套 `Tooltip(message: '发送')` / `Tooltip(message: '停止生成')`。**这不是为了测试好看**：TalkBack 与 VoiceOver 同样读不出来。
+5. **用户自己发的消息状态永远是 `pending`**（活体测试打出来的）。占位换真消息时只 `copyWith(id:, seq:)` 没改 `status`，而「删除这条消息」要求 `status.isTerminal` → 用户那句话永久置灰直到重进会话。修法：`copyWith(id:, seq:, status: MessageStatus.completed)`（D-125）。
+6. **流式收尾后不补模型与用量**。`modelCode` / `promptTokens` / `completionTokens` / `latencyMs` 只在落库行上，SSE 事件里没有，不回拉则气泡底部那行要退出会话再进来才出现。修法：`case 'done':` 末尾 `unawaited(_reloadMessage(messageId))`（D-125）。
+
+### 5n.4 三层验收证据
+
+| 层 | 命令 | 结果 |
+| --- | --- | --- |
+| 静态检查 | `flutter analyze` | **No issues found!** |
+| 组件测试 | `flutter test test/widget_test.dart` | **2/2** |
+| 活体端到端 | `DIEWEI_LIVE_BASE=http://127.0.0.1:8080 flutter test test/live_chat_test.dart` | **LIVE_CHAT_OK** |
+| Web 构建 | `flutter build web --release --dart-define=API_BASE_URL=http://localhost:8080` | EXIT=0 |
+| 界面截图 | `bash database/scripts/shot_app.sh` / `--chat` | 8 张，见下 |
+
+活体测试的实测输出（真令牌、真 SSE、真模型）：
+
+```
+LIVE_CHAT_OK agent=45 conversation=170 userMessage=284 assistantMessage=285
+deltaCount=40 replyChars=66 promptTokens=177 completionTokens=64
+latencyMs=1340 model=never-stuck
+```
+
+`deltaCount=40` 证明回复是**逐段流进来的**（记的是每次通知时助手正文长度的去重序列），不是一次性填充。
+
+截图：`docs/05-engineering/assets/app/` 下 `01-login` / `02-chat` / `03-memory` / `04-growth` / `05-knowledge` / `06-account` / `07-chat-list` / `08-chat-history`，视口 430×932。
+
+### 5n.5 一个必须写下来的验收边界：CDP 打不进 Flutter 输入框
+
+原计划「无头浏览器打字 → 点发送 → 截到流式回复」**做不到**，试了 12 轮探针后判定：
+
+- `Input.insertText`、`Input.dispatchKeyEvent`、直接改 `textarea.value` 三种都能把字写进 Flutter 的语义镜像 DOM，**截图看着完全正常**，但 Dart 侧 `TextEditingController` 不更新，`_composer.text` 仍是空，点发送被 `if (text.trim().isEmpty) return;` 吃掉——**一个网络请求都不会发出**。界面看起来一切正常，这是最误导人的地方。
+- 真实编辑元素在 `flt-text-editing-host` 里的 `<input class="transparentTextEditing">`，但它 `rect=[0,0,0,0]`，focus 与 `insertText` 都无效。
+- 登录页的两个输入框走同一条镜像路径**却完全可用**——差异原因未查明，但足以证明「不是 CDP 一律不行」。
+
+于是证据链改成两段互相咬合：**「能发能收」由 `test/live_chat_test.dart` 证明**（跑的是 App 自己的 `ConversationRepository` + `SseClient` + `ChatController`，只是不经过浏览器）；**「后端写的那条正文能渲染到用户眼前」由截图 + 列表卡片断言证明**（D-123/D-124）。
+
+第二个边界：进到会话页后，**气泡正文不在语义树里**——`document.body.innerText` 只剩 34 字（返回 / Agent 名 / 会话标题 / 新建对话），`flt-semantics` 节点数掉到 0。CanvasKit 把文本画进画布，只有带交互语义的节点才被提升到 DOM，气泡是纯展示。所以那条断言只能落在**会话列表卡片的消息预览**上（预览来自库里真数据），会话内正文靠截图。**像素正确不等于可断言**，这条要写进门禁说明，否则下一个人会以为截图绿了就等于验过了。
+
+### 5n.6 复现
+
+```bash
+bash database/scripts/start_demo.sh                    # 后端 8080
+bash database/scripts/build_web.sh                     # flutter analyze + test + build web
+bash database/scripts/serve_web.sh                     # 前端 8081
+DIEWEI_LIVE_BASE=http://127.0.0.1:8080 \
+  (cd diewei-app && flutter test test/live_chat_test.dart)   # 活体端到端
+bash database/scripts/shot_app.sh                      # 六张静态页截图
+bash database/scripts/shot_app.sh --chat               # 列表断言 + 会话截图
+```
+
+### 5n.7 决策
+
+D-121（登录成功即补拉 Agent 列表）/ D-122（页签绑定用快照 id 而非比较同一实例）/ D-123（活体测试作为第三层证据，默认 skip）/ D-124（CDP 不能验证 Flutter 输入；断言只落在语义树暴露的节点）/ D-125（用户消息立即 completed + 流结束后回拉一条）。
 
 ---
 

@@ -1330,6 +1330,57 @@
 
 ---
 
+## D-121 登录成功必须顺带补拉一次 Agent 列表
+
+- 背景：`AppState.bootstrap()` 在「带着旧 token 冷启动」时会 `await loadAgents()`，但**走登录页进来的路径没有**——`LoginPage._submit` 只调 `onLoggedIn(user)`，而 `onLoggedIn` 只设 `_user` 就 `notifyListeners()`。后果：登录后四个页签全是「还没有 Agent」空态，而库里明明有 Agent。这个缺陷是截图时发现的：页面渲染完全正常，只是数据是空的。
+- 决策：`onLoggedIn(User user)` 改 `async`，`notifyListeners()` 之后 `await loadAgents()`，并 catch `ApiException` 清空 `_agentChoices` / `_currentAgent` 再通知一次。
+- 理由：①Agent 是**所有页签的入口参数**（对话、记忆、成长、知识都要 `agentId`），拉不到它等于整个 App 只有「我的」可用；②把补齐逻辑放进 `onLoggedIn` 而不是 `LoginPage`，是因为「已登录」这个状态一旦成立就必须自洽，任何新增的登录入口都不会再漏；③失败不能吞——清空选择让页面走到空态，比留着一份「看起来有 Agent 但点不动」的状态更诚实。
+- 已钉住：截图 `docs/05-engineering/assets/app/02-chat.png` 与 `07-chat-list.png` 里能看到会话列表的真实数据。
+- 状态：生效
+
+---
+
+## D-122 页签与 Agent 的绑定用快照 id 判断，比较 `oldWidget.state` 是无效的
+
+- 背景：对话/成长/知识/记忆四个页签都在 `didUpdateWidget` 里判断「当前 Agent 是否换了」，写法是 `oldWidget.state.currentAgent?.id != widget.state.currentAgent?.id`。**这两个读的是同一个 `AppState` 实例**，永远读到最新值，条件恒为 false。后果：首帧建控制器时 `currentAgent` 还是 null，此后通知到达也不重建，对话页永远停在转圈。
+- 决策：每个页签状态类各加一个 `int? _boundAgentId` 快照字段，在 `_bind()` / `_reload()` 里赋值，`didUpdateWidget` 改为比较 `_boundAgentId != widget.state.currentAgent?.id`。
+- 理由：①`oldWidget.state` 与 `widget.state` 引用相等是 Flutter 里 `InheritedWidget` **之外**的常见陷阱——只有 `InheritedWidget` 才会在值变化时给出不同的 `oldWidget`；②快照字段把「我上一次绑定的是谁」变成显式状态，比依赖框架的时机更可靠；③顺带修了对话页重建控制器前漏掉的 `removeListener`（原来只 `dispose`，监听器仍挂在被弃用的对象上）。
+- 已钉住：登录后对话页从转圈变为正常渲染，截图见 `02-chat.png`。
+- 状态：生效
+
+---
+
+## D-123 加一层「活体测试」：默认跳过、需显式给 base URL 才跑
+
+- 背景：后端有冒烟脚本（`smoke_*.sh`，验 HTTP 契约），前端有 `flutter test`（验纯函数与 widget）。中间那层**没人验**：`ConversationRepository` 拼的请求体对不对、`SseClient` 的逐行切分对不对、`ChatController` 的状态收敛对不对。这三段出错时后端日志完全干净，`flutter test` 也全绿，最终只表现为「用户看到的东西不对」。
+- 决策：新增 `diewei-app/test/live_chat_test.dart`，默认 `skip`，用 `DIEWEI_LIVE_BASE=http://127.0.0.1:8080` 显式启用。它拿真令牌、建真会话、发真消息、收真 SSE，断言「恰好 2 条消息 / 用户消息 completed / 助手消息有正文与 `finishedAt` / 正文增量次数 > 1 / 落库正文与界面正文一致」。
+- 理由：①它跑的是**App 自己的代码**，不是另写一份 HTTP 客户端——这才是「前端能不能用」的证据；②默认 skip 是因为它需要后端、模型上游、数据库同时在线，塞进 `flutter test` 默认路径会让 CI 与离线开发变红；③`setUpAll(() { HttpOverrides.global = null; })` 必须加，否则 `TestWidgetsFlutterBinding` 把所有真实 HTTP 变成 400，报出来是「服务无响应（HTTP 400）」，与网络故障不可区分；④令牌走 `_MemoryTokenStore` 覆写公开方法，只替换「存哪儿」，网络与解析逻辑原样。
+- 已钉住：`LIVE_CHAT_OK agent=45 conversation=170 ... deltaCount=40 replyChars=66 promptTokens=177 completionTokens=64 latencyMs=1340 model=never-stuck`。
+- 状态：生效
+
+---
+
+## D-124 CDP 验证不了 Flutter 的文字输入；断言只能落在语义树暴露的节点上
+
+- 背景：原计划让无头浏览器「打字 → 点发送 → 截流式回复」。试了 12 轮探针后判定**做不到**。
+- 事实：①`Input.insertText`、`Input.dispatchKeyEvent`、直接改 `textarea.value` 三种都能把字写进 Flutter 的语义镜像 DOM，**截图看着完全正常**，但 Dart 侧 `TextEditingController` 不更新，`_composer.text` 仍是空，点发送被 `if (text.trim().isEmpty) return;` 吃掉，**一个网络请求都不发**；②真实编辑元素在 `flt-text-editing-host` 的 `<input class="transparentTextEditing">`，但 `rect=[0,0,0,0]`，focus 与 `insertText` 均无效；③登录页两个输入框走同一条镜像路径却完全可用，差异原因未查明，但足以证明「不是 CDP 一律不行」；④**进到会话页后气泡正文不在语义树里**——`body.innerText` 只剩 34 字，`flt-semantics` 节点数掉到 0。CanvasKit 把文本画进画布，只有带交互语义的节点才提升到 DOM，气泡是纯展示。
+- 决策：**放弃「浏览器里打字发送」这条证据链**，改为两段互相咬合：能发能收由 D-123 的活体测试证明；「后端写的那条正文能渲染到用户眼前」由截图 + **会话列表卡片的消息预览**断言证明（预览来自库里真数据）。`cdp_app_chat.py` 顶部写清了为什么不做打字。
+- 理由：①**像素正确不等于可断言**——如果只留一张截图，下一个人会以为绿了就验过了；②在错误的前提下加更多断言只会制造假绿，宁可把边界写在脚本头部与门禁说明里；③列表卡片断言仍然咬住了「库里的真内容」，只是换了个能读到的位置。
+- 已钉住：`shot_app.sh --chat` 输出 `LIST_OK` + `HISTORY_OK`，卡片文本实测为 `App 活体测试 / 11 分钟前 / 我是「第5批探测 Agent」，一个用于验证第 5 批对话链路的测试助手…`。
+- 状态：生效
+
+---
+
+## D-125 用户消息落地即 `completed`；流式结束后回拉一次消息
+
+- 背景：①活体测试断言 `userMsg.status == completed` 失败，实际 `pending`——占位换真消息时只 `copyWith(id:, seq:)` 没改 `status`，而「删除这条消息」要求 `status.isTerminal`，于是用户自己那句话永久置灰直到重进会话；②首次成功跑出 `promptTokens=null completionTokens=null model=null`——这些字段只在落库行上，SSE 事件里没有，不回拉则气泡底部「模型 + 用量」那行永远不出现。
+- 决策：①替换占位时 `copyWith(id:, seq:, status: MessageStatus.completed)`；②`case 'done':` 末尾 `unawaited(_reloadMessage(messageId))`。
+- 理由：①用户消息在服务端落库时就是 `COMPLETED`，它**不是流式产出的那一条**，本地保持 `pending` 是把两种语义混成一个；②用量与模型名是展示给用户的真实信息，SSE 协议里没有就要主动补，不能靠「退出再进来」；③用 `unawaited` 而不是 `await`：`done` 之后的回拉不该阻塞流的收尾（用户看到回复完成先于详情补齐，是可接受的顺序）。
+- 已钉住：`LIVE_CHAT_OK ... promptTokens=177 completionTokens=64 latencyMs=1340`，截图 `08-chat-history.png` 气泡底部显示 `177 + 64 tokens · 17:52`。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

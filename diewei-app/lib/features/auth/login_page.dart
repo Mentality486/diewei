@@ -61,7 +61,7 @@ class _LoginPageState extends State<LoginPage> {
       if (!mounted) {
         return;
       }
-      widget.state.onLoggedIn(user);
+      await widget.state.onLoggedIn(user);
     } on ApiException catch (e) {
       if (!mounted) {
         return;
