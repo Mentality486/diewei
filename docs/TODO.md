@@ -333,8 +333,27 @@
 - [ ] **K5 无 `pg_trgm` GIN 索引**：`knowledge_chunk.content ILIKE` 目前走顺序扫。千级切片可接受，数据量上来前加索引
 - [ ] **K6 未配 `diewei.storage.endpoint` 时整个应用起不来**：`S3StorageGateway` 用 `@ConditionalOnProperty(matchIfMissing=false)`，而 `KnowledgeDocumentService` 构造器注入 `StorageGateway`。本地有 yml 默认值不受影响，**多环境部署与运维文档必须写明**（或改成条件注入 + 启动时告警）
 - [ ] **K7 `AgentPersona` 无 `voice_code` 字段**：契约「音色由 agent_persona 决定」无法照做，当前取「请求显式指定 > 平台默认」（D-107）。要真正实现需加列（迁移）+ 人格编辑接口
-- [ ] **K8 `ck_async_job_type` 仍已用满 10 个值**：第 7 批的四个 job 类型都在枚举里，未新增值。第 8 批若要新类型必须先上迁移
+- [ ] **K8 `ck_async_job_type` 仍已用满 10 个值**：第 8 批的注销复用 `DELETION`（按 `scopeType` 分派，D-126），未新增值。**第 9 批若要新类型必须先上迁移**
 - [ ] **K9 知识空间「同名允许」与库上唯一索引冲突**：实现按库走，契约措辞未改（D-110）。若产品坚持允许同名，需改 `tools/api/` 的幂等描述并新建迁移去掉 `ux_knowledge_space_name`
+
+### 阶段 6 第 8 批：订阅 / 额度 / 用量 / 账号注销（2026-12-07）
+
+- [x] **11 个端点全部落地**：`GET /plans`（公开）、`GET /quota`、`GET /quota/transactions`（游标）、`GET /usage/summary`、`GET /usage/by-model`、`GET /subscription`、`POST /subscription/change`、`POST /subscription/cancel`、`POST /account/deletion-request`（202）、`GET /account/deletion-request`、`POST /account/deletion-request/cancel`
+- [x] **`GET /plans` 进 `PUBLIC_PATHS`**：全平台唯一公开业务接口，白名单语义不变（有效 Token 仍设租户上下文）（D-130）
+- [x] **注销全链路**：提交（校验密码 → `data_deletion_request` → `app_user.status=PENDING_DELETION` → 吊销其余会话）→ 冷静期 7 天可撤销 → `AccountDeletionSweeper` 每 10 分钟扫到期 → `DELETION` 任务 → `AccountPurgeService` 按外键拓扑序清 44 张表 + 三张事实表脱敏 + 删 `app_user`/`tenant`（D-126）
+- [x] **四张表状态机与契约对齐**：`COOLING`↔`PENDING/SCHEDULED`、`ADJUST`→`ADMIN_ADJUST`、库 `tier`(int)→契约 `tier`(string)、`data:null` 被 `non_null` 省略（D-127 / D-135）
+- [x] **`MeService` 收掉三处将就**：`planName` 取 `subscription_plan.name`、`entitlements` 取套餐 `features`、`byokAllowed()` 读 `features.byok`（D-135）
+- [x] **冒烟** `database/scripts/smoke_billing.sh`：**117 条断言 `PASS=117 FAIL=0`**，含「连续两轮注销」「冷静期内重新登录被 1113 拒」「真发一条对话后 `estimatedCost > 0`」「`FREE` 档第二个 Agent 报 1201」
+- [x] **单测** `BillingRulesTest` 29 条（映射/脱敏边界/区间半开语义/失败率 null/游标往返），application 合计 161
+- [x] **门禁** `bash database/scripts/gate_stage6_batch8.sh`：八组全绿 `ALL_GATES_PASSED`，含**十套既有冒烟回归**（`smoke_auth 48 / smoke_agent 118 / smoke_model 57 / smoke_chat 77 / smoke_byok 48 / smoke_memory 107 / smoke_worker 32 / smoke_quota 22 / smoke_knowledge 86 / smoke_media 91`，全部 0 失败）
+- [ ] **B1 R-ARC-04 额度并发压测仍未做**：连续 7 批未关闭，且本批把额度变成用户可见账本（四列都对用户可见），风险等级上升。第 9 批后台会有「管理员调额度」写入路径，**开工前必须做**
+- [ ] **B2 数据导出（`EXPORT`）只有 `JobType` 没有 handler**：第 8 批范围内未做，契约 `AccountDeletionRequest` 附近也没有对应端点；若产品要「注销前导出」，需新增契约 + handler
+- [ ] **B3 冷静期撤销依赖「保留一条会话」**：若用户主动退出那台设备，或换设备，仍无法撤销（`login` 被 1113 拒）→ 需产品决定是否给「凭密码撤销」的独立入口（D-133 的残留）
+- [ ] **B4 `subscription` 表从未被写入**：`POST /subscription/change` 到付费档返 1706（D-131），到 FREE 只改 `auto_renew`，**全仓仍没有任何插入 `subscription` 的代码**。接支付后需要：创建订阅 → 首期账单 → `plan_code` 更新 → `entitlement` 同步
+- [ ] **B5 `entitlement` 表仍 0 行且全仓零引用**：当前 `entitlements` 取套餐 `features`（D-135）；若要做「单独授予」（促销、补偿），需接 `entitlement` 表
+- [ ] **B6 套餐 `PRO.agent_limit=1` 与 FREE 相同**：疑似漏填，用户未表态，按占位走
+- [ ] **B7 `billing_rule` 全仓零读取**：11 条规则只用于展示，不参与任何计算；`amount` 仍恒 `BigDecimal.ZERO`（D-119 / D-135）
+- [ ] **B8 `subject_hash` 盐只在 `docker/.env`**：丢失则存量哈希作废、泄露则「不可逆」不成立（R-SEC-08，D-129）
 
 ### 额度预扣泄漏修复（2026-12-07，第 7 批后补）
 

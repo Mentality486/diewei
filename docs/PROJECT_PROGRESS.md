@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-07（App 端 Flutter 五页签实现 + 6 个真缺陷修复 §五之十四；三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一；App 端产品原型 v1 §五之十二）
-**当前阶段**：阶段 6（模块开发）第 7 批 — **已完成**；第 7 批后补的三项缺陷与「带图对话不发图」已修完并验证；**App 端 Flutter 五个页签已实现并接真后端**，等待用户审核
-**下一阶段**：阶段 6 第 8 批（订阅、额度、用量与账号，11 端点）；App 端剩余页（模型选择、用量明细、密钥管理）随第 8 批接口推进
+**最后更新**：2026-12-07（阶段 6 第 8 批：订阅 / 额度 / 用量 / 账号注销 §五之十五；App 端五页签 §五之十四；三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一）
+**当前阶段**：阶段 6（模块开发）第 8 批 — **已完成**（11 端点 + 注销全链路，冒烟 117/117、门禁八组全绿）；App 端五页签已实现，等待用户审核
+**下一阶段**：阶段 6 第 9 批（后台接口 + RBAC，54 端点）；**开工前必须先做 R-ARC-04 额度并发压测**（连续 7 批未关闭，本批已把额度变成用户可见账本）
 
 ---
 
@@ -18,7 +18,7 @@
 | 3 | 数据库设计 | ✅ 完成 | 空库一次性执行成功 | ⏳ 等待用户确认 |
 | 4 | API 设计 | ✅ 完成 | OpenAPI 可解析 | ⏳ 等待用户审核 |
 | 5 | 工程结构落地 | ✅ 完成 | 编译/构建/analyze/compose 通过 | ⏳ 等待用户审核 |
-| 6 | 模块开发（11 批） | 🟡 进行中（7/11 批） | 每批 DoD 通过 | — |
+| 6 | 模块开发（11 批） | 🟡 进行中（8/11 批） | 每批 DoD 通过 | — |
 | 7 | 集成测试 + 业务闭环 | ⬜ 未开始 | E2E 13 条全绿 | — |
 | 8 | 部署上线 + 交付 | ⬜ 未开始 | 备份恢复演练通过 | — |
 
@@ -1339,6 +1339,97 @@ bash database/scripts/shot_app.sh --chat               # 列表断言 + 会话�
 ### 5n.7 决策
 
 D-121（登录成功即补拉 Agent 列表）/ D-122（页签绑定用快照 id 而非比较同一实例）/ D-123（活体测试作为第三层证据，默认 skip）/ D-124（CDP 不能验证 Flutter 输入；断言只落在语义树暴露的节点）/ D-125（用户消息立即 completed + 流结束后回拉一条）。
+
+---
+
+## 五之十五、阶段 6 完成明细（第 8 批：订阅 / 额度 / 用量 / 账号注销）
+
+> 本批的 11 个端点里，有 9 个是「查询自己有什么」，真正的难点在最后两个：
+> 「注销一个账号」要把 44 张业务表按外键拓扑序清掉、三张事实表脱敏保留、
+> 再删掉用户与租户——而这一切发生在异步任务里，用户看不到任何中间过程。
+
+### 5o.1 端点清单（11 个，契约 `API_SPEC.md` subscription/quota/usage/account 段）
+
+| # | 方法 | 路径 | 说明 |
+| --- | --- | --- | --- |
+| 1 | GET | `/api/v1/plans` | 套餐列表，**`auth=NONE` 公开接口**（落地页与 App 套餐页） |
+| 2 | GET | `/api/v1/quota` | TOKEN/STORAGE 两类账户；`availableAmount` 直接读库不重算 |
+| 3 | GET | `/api/v1/quota/transactions` | 流水游标分页倒序；管理员备注脱敏为「运营调整」 |
+| 4 | GET | `/api/v1/usage/summary` | 按日聚合 token/成本/调用数/失败率，默认 30 天 |
+| 5 | GET | `/api/v1/usage/by-model` | 按模型聚合，倒序 |
+| 6 | GET | `/api/v1/subscription` | 当前订阅；**无订阅时 `data` 为 null 而不是 1705** |
+| 7 | POST | `/api/v1/subscription/change` | 变更订阅；升级即时、降级周期末；**付费档返 1706 不伪造成功** |
+| 8 | POST | `/api/v1/subscription/cancel` | 取消自动续费；幂等，不改 `status` |
+| 9 | POST | `/api/v1/account/deletion-request` | 提交注销，**返 202**；7 天冷静期 |
+| 10 | GET | `/api/v1/account/deletion-request` | 查询状态；`PENDING_DELETION` 下仍可调（1103 例外） |
+| 11 | POST | `/api/v1/account/deletion-request/cancel` | 撤销注销；仅冷却期可撤（1905 表示已开始执行） |
+
+### 5o.2 注销全链路（本批最重的一块）
+
+```
+POST /account/deletion-request (202)
+  ├─ 校验密码（1907）
+  ├─ data_deletion_request(scope=FULL_ACCOUNT, status=PENDING, execute_at=now+7d)
+  ├─ app_user.status = PENDING_DELETION
+  └─ 吊销其余会话（保留发起申请这一条，D-133）
+        ↓ 7 天冷静期（随时可撤销 → CANCELLED + ACTIVE）
+        ↓ AccountDeletionSweeper（@Scheduled 每 10 分钟）
+        ↓ PENDING → SCHEDULED → jobQueue.enqueue(DELETION, tenantId 显式传, D-134)
+        ↓ MemoryDeletionJobHandler 按 scopeType 分派 FULL_ACCOUNT（D-126）
+        ↓ AccountPurgeService.purge()
+            ├─ SET LOCAL diewei.allow_append_only_mutation='on'
+            ├─ 44 张业务表按外键拓扑序 DELETE
+            ├─ 3 张事实表脱敏（quota_transaction 键改写为 anonymized:<id>，D-128）
+            ├─ 每阶段写 step_status（断点可续）
+            ├─ DELETE app_user
+            └─ 租户内无用户 → DELETE tenant
+```
+
+**为什么必须开 `diewei.allow_append_only_mutation`**：`audit_log` 与 `quota_transaction` 挂着 `trg_*_append_only`（`BEFORE DELETE OR UPDATE`），任何 UPDATE 都会被拒成 `restrict_violation`。`SET LOCAL` 随事务结束失效，不会漏到连接池的下一次请求。
+
+**为什么必须改写 `idempotency_key`**：`ux_quota_tx_idem (tenant_id, idempotency_key)` 在 `tenant_id` 被压成 0 后，两个租户的 `chat:<消息id>:settle` 会撞键——**第一个账号注销成功、第二个必然抛 `DuplicateKeyException`**。这个坑第一轮冒烟（只注销一个账号）是绿的。
+
+### 5o.3 库 ↔ 契约的四处错位（都在出口映射，不动库）
+
+| 库值 | 契约值 | 处理 |
+| --- | --- | --- |
+| `data_deletion_request.status` = `PENDING`/`SCHEDULED` | `COOLING` | 折叠（D-127）；改库要重建两个部分索引 |
+| `quota_transaction.tx_type` = `ADJUST` | `ADMIN_ADJUST` | 改名（D-095 口径） |
+| `subscription_plan.tier` = `int` | `tier` = `string` | `String.valueOf` |
+| `data: null` | 契约要求字段存在 | `non_null` 会整个省掉字段 → 冒烟用「字段不存在」判 |
+
+### 5o.4 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `database/scripts/smoke_billing.sh` | **PASS=117 FAIL=0**（三轮 `71→91→117`） |
+| 单测 | **161**（application，含新增 `BillingRulesTest` **29**）+ `ArchitectureTest` 8 |
+| `bash database/scripts/gate_stage6_batch8.sh` | **`ALL_GATES_PASSED`**（八组） |
+| 既有十套冒烟回归 | `auth 48 / agent 118 / model 57 / chat 77 / byok 48 / memory 107 / worker 32 / quota 22 / knowledge 86 / media 91`，**全部 0 失败** |
+| 打包 | jar **95107926** 字节 |
+| 契约生成器 | 157 接口 / 111 错误码 / 219 schema，`--check` 全过 |
+| 规模 | 新增 **33 个 Java 文件 / 3010 行**，改 **15 文件 `+336/-147`**；全仓 main **373 文件 40569 行**、test **21 文件 3797 行**；**本批无新增迁移**（仍 12 份） |
+
+**冒烟里值得记住的几条断言**（都是「能证伪」的写法，不是「返回 200 就算过」）：
+
+- 连续两轮注销——第二轮才炸出脱敏撞唯一索引
+- 冷静期内**重新登录被 1113 拒**（契约要求），而撤销用的是申请时那条 token
+- 真发一条对话后断言 `estimatedCost > 0`、`totalTokens > 0`（否则「返回 200」验的是空数据）
+- FREE 档建第二个 Agent 断言 **1201**——把 `agent_limit=1` 这条产品约束钉住
+- 注销执行后断言五张表行数归零 + 两张事实表已脱敏 + `async_job` 收敛为 `SUCCEEDED` 且 `tenant_id` 非空
+
+### 5o.5 决策
+
+**D-126**（注销复用 `JobType.DELETION` 按 `scopeType` 分派，`JobType` 已用满 10 值）/ **D-127**（`COOLING` ↔ `PENDING`/`SCHEDULED` 在出口折叠）/ **D-128**（脱敏要开 append_only 开关且必须重写 `idempotency_key`）/ **D-129**（`subject_hash` 盐无默认值，缺配置写 `null` 不写裸哈希）/ **D-130**（`GET /plans` 进白名单）/ **D-131**（未接支付时返 1706 + 失败审计，不伪造成功）/ **D-132**（失败留痕必须 `REQUIRES_NEW`）/ **D-133**（冷静期保留发起会话 + `refresh` 放行 `PENDING_DELETION`）/ **D-134**（`JobQueue` 需显式 `tenantId`）/ **D-135**（视图迁到 billing + `estimatedCost` 现算）。
+
+### 5o.6 本批的四个隐性缺陷（都是「第一轮全绿、第二轮才炸」型）
+
+1. **失败审计被自身事务回滚**——`@Transactional` 里写 `RESULT_FAILURE` 再 `throw`，审计跟着回滚，「意向已记录」是谎（D-132）。
+2. **注销后无法撤销**——吊销全部会话 + `login` 1113 = 冷静期变成倒计时（D-133）。
+3. **定时任务线程没有租户上下文**——`async_job.tenant_id` 落 NULL，注销任务被标成「平台内部任务」（D-134）。
+4. **脱敏撞唯一索引**——第二个账号永远注销不完（D-128）。
+
+**共性**：四者都只在「真实执行第二次」时暴露，静态检查与单次冒烟全都看不到。
 
 ---
 

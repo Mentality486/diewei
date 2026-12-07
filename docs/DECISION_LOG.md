@@ -1381,6 +1381,106 @@
 
 ---
 
+## D-126 账号注销复用 `JobType.DELETION`，按载荷 `scopeType` 分派
+
+- 背景：第 6 批给记忆删除建了 `JobType.DELETION` 与 `MemoryDeletionJobHandler`，处理器里明确写着「账号注销（`FULL_ACCOUNT`）走别的处理器」。第 8 批要接账号注销时，最自然的做法是新建 `AccountDeletionJobHandler`——但 `JobDispatcher` 在构造期按 `jobType()` 建表，**两个处理器返回同一个 jobType 会让应用启动直接失败**。
+- 决策：不新建处理器，在 `MemoryDeletionJobHandler.handle()` 开头按 `scopeType` 分派：`FULL_ACCOUNT` → `handleFullAccount(envelope, payload)`（读 `data_deletion_request`、`claim`、`purgeService.purge`、`settleAccountJob`），其余走原有记忆删除逻辑。
+- 理由：①`ck_async_job_type` 目前**已用满 10 个值**（K8），新增类型必须先上迁移，而本批不需要新语义——`DELETION` 本来就是「删用户数据」；②两种删除共用「`async_job` 状态机由 WorkerRuntime 统一维护、handler 失败必须抛」这套铁律，分成两个类会让这两条规矩有两份实现；③分派键放在载荷里（`scopeType`）而不是去猜表——载荷真相源本来就是 `async_job.payload`（第 6 批铁律①）。
+- 已钉住：`smoke_billing.sh` 第 16 节真实跑完一次注销，`async_job` 收敛为 `SUCCEEDED`、`step_status` 非空、`agent`/`conversation`/`app_user`/`tenant`/`quota_account` 全 0 行。
+- 状态：生效
+
+---
+
+## D-127 注销状态对外叫 `COOLING`，库里的 `PENDING`/`SCHEDULED` 在出口处折叠
+
+- 背景：契约 `AccountDeletionResponse.status` 的枚举是 `COOLING/RUNNING/SUCCEEDED/FAILED/CANCELLED`，而 `data_deletion_request.ck_deletion_status` 是 `PENDING/SCHEDULED/RUNNING/SUCCEEDED/FAILED/CANCELLED`——库里把冷却期拆成两个值（刚提交 / 已排进扫描队列），契约只有一个。
+- 决策：`AccountDeletionMappings.apiStatus()` 把 `PENDING` 与 `SCHEDULED` 都映射成 `COOLING`；`cancellable()` 单独一个方法（同样只认这两个），不写成 `"COOLING".equals(status)`。
+- 理由：①**改库不现实**——`ix_deletion_due`（`WHERE status IN ('PENDING','SCHEDULED')`）与 `ux_deletion_active`（`WHERE status IN ('PENDING','SCHEDULED','RUNNING')`）两个部分索引的条件把字面量写死了，改枚举值要重建索引 + 回填存量，收益只是「名字好听」；②「可撤销」与「现在算什么阶段」是两件事：将来加上「已进入队列但还没开始搬数据」这类中间态时，撤销判定会比状态值本身更复杂，所以分开写、由服务端算好再下发，不让客户端按 status 猜（猜错就是「按钮亮着，点了报 1905」）。
+- 状态：生效
+
+---
+
+## D-128 注销脱敏必须开 `diewei.allow_append_only_mutation`，且必须重写 `idempotency_key`
+
+- 背景：D-041 要求注销后 `audit_log` / `quota_transaction` / `model_usage` 三张事实表**脱敏保留 3 年**。其中 `audit_log` 与 `quota_transaction` 挂着 `trg_*_append_only`（`BEFORE DELETE OR UPDATE`），任何 UPDATE 都会被 `diewei_forbid_append_only_mutation()` 拒成 `restrict_violation`。
+- **第二个坑（冒烟第二轮才炸出来）**：`quota_transaction` 的唯一索引是 `ux_quota_tx_idem (tenant_id, idempotency_key)`。脱敏把 `tenant_id` 全压成 0 之后，两个不同租户的 `chat:<消息id>:settle` 会在 `tenant_id=0` 这一格里撞键——**第一个账号注销成功，第二个账号注销时整个事务抛 `duplicate key value violates unique constraint "quota_transaction_p0_tenant_id_idempotency_key_idx"`，注销永远做不完**。而且这个键本身带主体信息（能从键反查到具体消息），保留它等于脱敏脱了一半。
+- 决策：①`AccountPurgeMapper.allowAppendOnlyMutation()` 先 `SET LOCAL diewei.allow_append_only_mutation = 'on'`（`SET LOCAL` 随事务结束自动失效，不会漏到连接池的下一次请求）；②`anonymizeQuotaTransactions` 同时把 `idempotency_key` 改成 `'anonymized:' || id`——仍非空、仍唯一、不再指向任何业务对象；③三处 UPDATE 都加 `AND anonymized_at IS NULL`，重复执行不重复改动。
+- 理由：①`model_usage` **没有** append_only 触发器（只有 `trg_model_usage_updated_at`），三张表里只有两张要开闸——按表分别处理，不要图省事全局开；②脱敏后必须满足各自的 `ck_*_anonymized`（`tenant_id=0 AND user_id=0 AND ...` 或 `audit_log` 的全 NULL 形态），这些约束就是「脱敏有没有做干净」的机器判定；③用 `id` 派生新键而不是随机 UUID：脱敏是幂等的，重跑同一条不会产生第二套键。
+- 已钉住：`smoke_billing.sh` 第 16 节断言 `quota_transaction` 该租户 0 行（已脱敏移出）、`anonymized_at` 非空、`audit_log` 该租户 0 行；**第二次注销能成功**这一条由冒烟账号的连续两轮注销覆盖。
+- 状态：生效
+
+---
+
+## D-129 `subject_hash` 的盐没有默认值，缺配置时写 `null` 而不是裸哈希
+
+- 背景：`data_deletion_request.subject_hash` 的用途是「用户行被物理删除后，仍能把这条申请对上一串不可逆的标识」。阶段 3 的注销脚本要求调用方传 `-v subject_salt=...`，但盐存哪里一直没定（`TODO` 里的「`subject_hash` 的盐管理未定」）。
+- 决策：新增 `SubjectHasher`（`@Component`，读 `diewei.crypto.subject-salt`），`hash(tenantId, userId)` = `sha256(salt + ':' + tenantId + ':' + userId)`；**盐为空时直接返回 `null`**，并在启动日志里 `warn`。配置项在 `application.yml` 里写 `subject-salt: ${DIEWEI_SUBJECT_SALT:}`，默认空串。
+- 理由：①**无盐的 `sha256(user_id)` 不是假名化**——`user_id` 是从 1 开始的整数，彩虹表几秒就能把 137 个用户全还原，而且库里「空值」与「裸哈希」长得一模一样，事后无法区分哪些是安全写的、哪些是敷衍写的；②写 `null` 是**可观测的缺陷**（查询能看出这行没做假名化），写裸哈希是**不可观测的缺陷**；③不设默认盐：默认盐会跟着代码进仓库，等于没有盐（`AGENTS.md` §5 第 6 条）。
+- 已钉住：`docker/.env` 有 `SUBJECT_SALT=dev-subject-salt-change-me`、`smoke_billing.sh` 导出 `DIEWEI_SUBJECT_SALT`，第 11 节断言 `subject_hash` 非空。
+- 状态：生效
+
+---
+
+## D-130 `GET /api/v1/plans` 进白名单——全平台唯一公开业务接口
+
+- 背景：契约把 `GET /plans` 标成 `auth=NONE`（「供落地页与 App 内套餐页使用」），而 `AdminOrUserTokenFilter.PUBLIC_PATHS` 原本只有 7 个 `auth/*` 与 2 个 actuator。
+- 决策：`PUBLIC_PATHS` 加 `"/api/v1/plans"`。公开路径的既有语义保留：**有效 Token 仍会设置租户上下文**（所以登录用户也能正常调），只有「没有 Token 或 Token 无效」时不 401。
+- 理由：①白名单的语义是「漏加一个即 401，比黑名单漏加一个即裸奔安全」，所以新增公开接口必须显式加；②套餐列表里没有任何用户数据（只有 `FREE`/`PRO` 两行配置），公开不构成泄露；③落地页要展示价格，强制登录会让「先看看多少钱」这一步断掉。
+- 已钉住：`smoke_billing.sh` 第 2 节裸 curl（不带 Authorization）断言 HTTP 200 + `code=0` + `tier` 序列化成 `"0"`/`"1"` 字符串。
+- 状态：生效
+
+---
+
+## D-131 支付未接入时，变更到付费套餐返 1706 并留失败审计，不伪造成功
+
+- 背景：`POST /subscription/change` 的契约写着「升级即时生效并按比例折算；**支付未接入前该接口只记录意向**（V1 由后台人工处理）」。三种实现都可能：返 200 并把 `plan_code` 改成 PRO（伪造成功）、返 200 但什么都不做（静默无效）、返 4xx 明确拒绝。
+- 决策：**返 `1706 SUBSCRIPTION_STATE_INVALID`**，文案「支付通道尚未接入，暂不支持自助变更到付费套餐；已记录你的意向，请联系客服开通（目标套餐：X）」，并在此之前写一条 `RESULT_FAILURE` 审计，`detail.intent = "PAYMENT_CHANNEL_UNAVAILABLE"` 带上目标套餐与账单周期。**降到 FREE 不收费，直接执行**（把 `auto_renew` 置 false，周期末降级）。
+- 理由：①返 200 改 `plan_code` 等于「用户没付钱就拿到了付费权益」，这是钱的问题，不是体验问题；②返 200 什么都不做让用户以为生效了，下个月发现还是 FREE 会更糟；③「只记录意向」需要一个地方存意向——库里没有这张表，为一行记录新建旁路表不值，**写进 `audit_log` 已经是可搜索、可追溯、带操作者的记录**，后台人工处理时从审计里捞即可；④降级免费不需要支付通道，没有理由一并挡住。
+- 已钉住：`smoke_billing.sh` 第 8 节断言 1706、审计有 `PAYMENT_CHANNEL_UNAVAILABLE`、且 `subscription` 表没有新增行。
+- 状态：生效
+
+---
+
+## D-132 事务里写「失败留痕」必须 `REQUIRES_NEW`，否则会被随后的异常一起回滚
+
+- 背景：`SubscriptionService.change()` 是 `@Transactional`，付费档被拒时先 `audit.record(..., RESULT_FAILURE, ...)` 再 `throw new BizException(1706)`——冒烟断言「意向进了审计」拿到 0 行。**审计行被那个 `throw` 一起回滚了**。这与第 7 批 D-111（失败状态必须 `REQUIRES_NEW`）是同一个形态，只是这次发生在审计上。
+- 决策：`BillingAudit` 加三个方法——`record(...)`（跟随调用方事务，成功路径用）、`recordIndependent(...)`（`TransactionTemplate` + `PROPAGATION_REQUIRES_NEW`，**后续要抛异常时用**）、`recordAnonymized(...)`（`tenant_id=null`、`actorType=SYSTEM`，注销执行完时用）。**注释里写「不用自调用注解」**：同一个 Bean 内 `this.record()` 不走 AOP 代理，注解是装饰。
+- 理由：①「失败留痕」的价值全在「事务回滚之后仍然存在」——如果它跟着回滚，那它记录的是「什么都没发生过」；②用 `TransactionTemplate` 而不是新建一个 `AuditRecorder` Bean：后者也能解决，但会让每个调用方多注入一个依赖，而 `BillingAudit` 本来就是审计的唯一入口；③两个方法并存而不是统一改成独立事务：成功路径的审计应该与业务同生共死（业务没成，审计也不该说成了）。
+- 已钉住：`smoke_billing.sh` 第 8 节断言失败审计行数 = 1。
+- 状态：生效
+
+---
+
+## D-133 冷静期保留发起申请那条会话，`refresh` 放行 `PENDING_DELETION`
+
+- 背景：契约里三条约束同时成立时互相矛盾——①`POST /account/deletion-request`「吊销全部会话」；②「7 天冷静期内可撤销」；③`login` 的 errors 含 `1113`（账号注销处理中）。执行①+③的结果是：用户提交注销那一刻就被锁死，access token 15 分钟后过期，登录被 1113 拒，**撤销接口永远调不到，7 天后必被删**——「冷静期」变成了「倒计时」。
+- 决策：①`revokeAllOfUser(userId, currentSessionId, ...)`，**保留发起申请的那台设备**（它刚刚用密码确认过身份，是当下最强的身份证据）；②`AuthService.refresh` 不再对 `PENDING_DELETION` 抛 1113，改为与「不可登录状态」同等处理之外的放行——依据是**契约 `refresh` 端点的 errors 列表里本来就没有 1113**，只有 `login` 有；③`login` 的 1113 闸**保留不动**（契约明确要求）。
+- 理由：①「吊销全部会话」的意图是「别的地方不要再用这个账号」，不是「本人也不能反悔」；②三条约束里能改的只有会话策略——`login` 的 1113 是契约明文，撤销窗口是产品承诺，两者都不能动，那就让「保留一条已认证会话」来兑现承诺；③refresh 放行不会让业务接口可用：`AuthorizationFilter` 只判有没有身份，业务侧该拦的地方仍拦，而注销期间本来也没有别的业务可做。
+- 已钉住：`smoke_billing.sh` 第 11 节断言「未吊销会话恰好 1 条」、第 12 节断言「冷静期内重新登录被 1113 拒」（契约要求）、第 13/14 节用**申请时那条 token** 完成查询与撤销。
+- 状态：生效
+
+---
+
+## D-134 `JobQueue` 需要能显式传 `tenantId`——定时任务线程没有租户上下文
+
+- 背景：注销到期扫描 `AccountDeletionSweeper` 跑在 `@Scheduled` 线程，没有 HTTP 请求就没有 `TenantPrincipal`；而 `RedisJobQueue.enqueue` 落 `async_job.tenant_id` 时读的是 `TenantContext.peek()` → 写进去的是 `NULL`。冒烟断言「`async_job` 收敛为 SUCCEEDED」查不到行，因为查询条件带了 `tenant_id = $TID`。**执行本身是成功的**（注销真的删干净了），只有这条任务的归属丢了。
+- 决策：`JobQueue` 端口新增 `default boolean enqueue(JobType, Long tenantId, String dedupKey, String payloadJson, int priority, int maxAttempts)`，默认实现忽略 `tenantId` 委托旧方法（测试替身与既有实现不受影响）；`RedisJobQueue` 覆写它，`tenantId` 为空时才回落到上下文取值。
+- 理由：①`async_job.tenant_id` 为 NULL 在设计上表示「平台内部任务」，而注销删的是**具体租户**的数据，标成平台任务是错的；②加默认方法而不是改签名：`JobQueue` 有测试替身，改接口会让所有实现一起改，而「显式传租户」只有定时任务需要；③不选「在 sweeper 里手工 `TenantContext.set`」——那要求线程里伪造一个 principal，任何忘记清理的路径都会把租户上下文泄给下一个任务。
+- 已钉住：`smoke_billing.sh` 第 16 节断言 `async_job` 行按 `dedup_key = 'account-deletion:$REQ2'` 能查到且 `tenant_id` 非空。
+- 状态：生效
+
+---
+
+## D-135 额度/订阅视图迁到 `application.billing`，`estimatedCost` 按 `model_definition` 单价现算
+
+- 背景：①第 1 批把 `QuotaAccountView` / `QuotaSummaryView` / `SubscriptionView` 放在 `application.me` 下（当时只有 `/me` 一个消费方），第 8 批的 `/quota` 与 `/subscription` 也要用，从 billing 反向依赖 me 是错的方向；②`MeService` 里三处将就：`planName` 直接用 `planCode` 顶上、`byokAllowed()` 硬返 `true`、`SubscriptionView` 缺 `entitlements`；③契约 `UsageSummaryDto.estimatedCost` 是必填，而 `model_usage.amount` 恒为 `BigDecimal.ZERO`（第 5 批起的占位，用户已定「先只记 token 不记钱」）。
+- 决策：①三个视图迁到 `application.billing`，删掉 `me` 下的旧文件，`MeService` 的额度与订阅改**委托** `QuotaQueryService` / `SubscriptionService`（包 `BizException` → 返回 null，因为 `/me` 是启动请求，不能因 1701 打不开首页）；②`planName` 从 `subscription_plan.name` 取，`entitlements` 从套餐 `features`（JSONB）解析，`byokAllowed` 读 `features.byok`；③`estimatedCost` 在 SQL 里按 `prompt/1000*input_price_per_1k + completion/1000*output_price_per_1k` 现算（`V12` 之前这三个 local-gw 模型价格是错的，算出来的数会小 1000 倍）。
+- 理由：①同一口径只能有一处实现，否则「我的」页与额度页会显示两个余额；②`entitlements` 取套餐 `features` 而不是 `entitlement` 表——后者是促销/补偿用的「单独授予」，至今 0 行，把它当权益真相源会让所有用户都没有权益；③成本现算而不是留 0：契约必填、字段叫 `estimatedCost` 就是为了不让它对账，而「恒 0 的成本」在用量页上会让用户以为**平台不收费**，比一个估算值更误导。
+- 已钉住：单测 `BillingRulesTest` 29 条；`smoke_billing.sh` 第 6 节断言「真发一条对话后 `estimatedCost > 0`、`totalTokens > 0`、`failureRate = 0`」。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
