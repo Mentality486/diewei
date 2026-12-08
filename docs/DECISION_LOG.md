@@ -1584,6 +1584,28 @@
 
 ---
 
+## D-146 App 端预签名直传统一走 `ApiClient.putBytes`：去 Authorization、ETag 可为空、错误分类
+
+- 背景：第 11 批首次在 App 端做「客户端直传对象存储」——图片对话（P-34）与知识库上传（P-62）都是 presign → PUT 到 MinIO → complete 三步。这一步有几个易错点：①预签名 URL 的签名在 query 里，**再带 `Authorization` 头会让 S3 签名校验失败**（`SignatureDoesNotMatch` 403）；②浏览器跨域读不到响应头里未 expose 的 `ETag`；③对象存储的 4xx 与后端 API 的 `ApiException` 语义不同，不能混。
+- 决策：新增统一入口 `ApiClient.putBytes(uploadUrl, bytes, {headers})`——强制移除 `Authorization`；`Content-Type` 优先用 presign 返回的 `headers`、缺省 `application/octet-stream`（**必须与签名里的 SignedHeaders 一致，否则 403**）；成功只认 2xx 并返回 ETag（**可为 null**，MinIO CORS 默认不 expose ETag）；`SocketException`/`TimeoutException`/`ClientException` 归类为网络错误，非 2xx 抛带状态码的 `ApiException`「对象存储拒绝上传…可能预签名已过期」。
+- 理由：①这套逻辑三处调用（媒体、知识文档、未来任何直传）都一样，收在一处才不会再各自踩「多带 Authorization」的坑；②ETag 空值必须容忍——实测后端 `complete` 接受空 `etag`（回源自算），若强求 ETag 会让 Web 端上传必失败；③CORS 已实测：MinIO 对 `Origin: http://localhost:8081` 回 `Allow-Methods: PUT` / `Allow-Headers: content-type`，可直传。
+- 已钉住：真后端 `curl` 验通 media（presign→PUT 200→complete READY）与 knowledge（presign→PUT→complete PARSING）；字段与 `MediaPresign`/`MediaAsset`/`PresignTicket`/`KnowledgeDocument` 逐一对齐。
+- 状态：生效
+
+---
+
+## D-147 图片消息「先上传后发送」+ 记忆详情用局部锁定态（Memory 无 copyWith）
+
+- 背景：P-34 图片发送与 P-43 记忆详情页各有一个实现约束。
+- 决策：
+  1. **图片先上传拿 `assetId`，再作为 `mediaAssetIds` 随消息发送**：composer 选中图片后立即逐张 `uploadImage`（presign→PUT→complete）得到 READY 的 assetId，发送时只把已就绪的 id 列表传给 `POST /messages`；尚未传完的图片挡住发送并提示「图片还在上传」。不在发送请求里夹带字节——消息接口只认媒体 id，字节直传对象存储是另一条链路。
+  2. **记忆详情页的锁定/解锁用页面内局部 `bool _locked` 反映，不改 `Memory` 模型**：`Memory` 是不可变且**没有 `copyWith`**，锁定后若强行重建 Memory 只会制造不一致；改为「调接口成功后翻转本地 `_locked`、并让父列表 `onChanged` 重新拉取」。
+- 理由：①图片链路把「上传」与「发送」解耦，失败只影响单张图（可重试），不会让整条消息失败；②不给 `Memory` 补 `copyWith` 只为详情页一个开关服务，是过度设计；局部状态 + 列表重拉更简单且正确。
+- 影响：`chat_controller.send` 增 `mediaAssetIds` 形参；`memory_detail_page.dart` 用 `_locked` 局部态。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

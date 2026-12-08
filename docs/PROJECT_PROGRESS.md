@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 第 9 批后：B1b 额度并发四路扩面压测 + D-145 修复 §五之十七）
-**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；**B1b 额度并发扩面已完成**（四路并发 PASS=23，发现并修复 1310 预扣泄漏 D-145）；App 端五页签与后台 8 页已实现，等待用户审核
-**下一阶段**：阶段 6 第 11 批（App 补页面：会话/记忆/知识库）；第 10 批（后台前端 39 页）由另一会话负责
+**最后更新**：2026-12-08（阶段 6 第 11 批：App 补页面 会话/记忆/知识库，见 §五之十八）
+**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；**B1b 额度并发扩面已完成**（四路并发 PASS=23，发现并修复 1310 预扣泄漏 D-145）；**第 11 批 App 补页面已完成**（会话图片发送 / 记忆分类筛选+详情 / 知识库上传+文档详情+检索，analyze 零 issue、5 测试全绿、web 构建 EXIT=0）
+**下一阶段**：阶段 6 第 11 批已完成、等待审核；第 10 批（后台前端 39 页）由另一会话负责
 
 ---
 
@@ -1539,6 +1539,31 @@ POST /account/deletion-request (202)
 
 ---
 
+## 五之十八、阶段 6 完成明细（第 11 批：App 补页面 会话／记忆／知识库）
+
+**背景**：第 11 批＝App 端补页面（会话/记忆/知识库）。勘察发现三个页签在阶段 5～6 早期已有较完整实现，本批补的是原型里缺的功能点：会话图片发送（P-34）、记忆分类筛选（P-41）/详情页（P-43）、知识库文件上传（P-62）/文档详情（P-63）/检索 UI。**第 10 批（后台前端 39 页）由另一会话负责，不在本批范围。**
+
+**做了什么（`diewei-app/`）**
+- **会话 P-34 图片发送**：`chat_controller.dart` 的 `send(text)` 增 `{List<int> mediaAssetIds = const []}` 形参并透传 `conversations.send(..., mediaAssetIds:)`（空判改为「文本与图片都空才拒绝」）；`chat_tab.dart` composer 加图片按钮 → `FilePicker.pickFiles(type: image, allowMultiple, withData)`（单条 ≤9 张）→ 逐张 `media.uploadImage`（sha256→presign→PUT→complete）→ 缩略图条预览/上传中转圈/失败标红重试/可删；`message_bubble.dart` 按 `message.parts` 里 `isImage` 且有 `mediaUrl` 的分段渲染 `Image.network`（纯图无文字只显图）。
+- **记忆 P-41/P-43**：新建 `features/memory/memory_detail_page.dart`（P-43 详情：正文/置信度/来源人话/层级/版本/强化次数/时间，锁定+删除，编辑走 P-44）；`memory_tab.dart` 的「全部」页签加**类型筛选栏**（`_TypeChip`，多类型才出现、带计数），tile 点击从「打开编辑器」改为「打开详情页」。
+- **知识库 P-62/P-63**：新建 `features/knowledge/upload_sheet.dart`（P-62：`FilePicker` 多选、格式/大小前置校验 50MB、逐条进度 5 阶段、失败单条重试）、`document_detail_page.dart`（P-63：元信息/解析状态/错误原因/切片数 5s 轮询、片段预览走检索接口过滤本文档）、`search_sheet.dart`（检索 UI，1509 单独解释）；`knowledge_tab.dart` 的 SpaceDetailPage AppBar 加上传/检索/刷新、空态加上传入口、`_DocumentTile` 可点进详情。
+- **新增基础设施**：`domain/models/media.dart`（MediaAsset/MediaPresign）、`data/repositories/media_repository.dart`（presign/complete/upload/uploadImage/get/delete）、`core/util/file_utils.dart`（sha256Hex/mimeFromFileName）、`ApiClient.putBytes`（预签名直传，去 Authorization、返回 ETag、CORS/超时/网络错误归类）；`app_state.dart` 加 `media` 仓库；`pubspec.yaml` 加 `crypto`/`file_picker`。
+
+**验证**
+- `flutter analyze`：**No issues found**（0 error / 0 info）。
+- `flutter test`：**5 passed / 1 skipped**（skip 是 live_chat_test，需真后端；新增 `test/memory_detail_test.dart` 3 条渲染测试——正文/置信度/来源、敏感不露正文、已锁定状态）。
+- `flutter build web --release`：**EXIT=0，✓ Built build/web**。
+- **真后端端到端验证**（`curl` 打 8080 + MinIO 9000）：
+  - 媒体：`POST /media/presign`（type=IMAGE/mime/size）→ 响应 `{assetId, uploadUrl, method:"PUT", headers:{Content-Type}}` → `PUT` 字节到 MinIO（无鉴权）HTTP 200 → `POST /media/{id}/complete {size,sha256}` → `status:"READY"`、`GET /media/{id}` 同形。**字段与 App 的 `MediaPresign`/`MediaAsset` 完全对齐**。
+  - 知识：`POST /knowledge/spaces` → `POST /knowledge/documents/presign {spaceId,fileName,size,mime,sha256}` → `PUT` → `POST .../complete {etag,sha256}` → `status:"PARSING"`、`GET /knowledge/documents/{id}` 同形。**字段与 `KnowledgeSpace`/`PresignTicket`/`KnowledgeDocument` 对齐**。
+  - **MinIO CORS**：`OPTIONS` 预检对 `Origin: http://localhost:8081` 返回 `Allow-Methods: PUT`、`Allow-Headers: content-type`、`Allow-Origin` 回显 → Web 端可直传。**唯一注意**：响应未 `Expose-Headers: ETag`，浏览器读不到 ETag → complete 传空 etag；实测后端接受空 etag（照样 PARSING），故不影响。
+
+**未做/边界**：①记忆 P-44 仍复用 `showMemoryEditor` bottom sheet（未拆独立整页），P-41 未做「按状态/时间筛选、多选删除」（现只有类型筛选）；②知识片段预览依赖检索，本环境无向量模型（R-EXT-09）只能显示 1509 解释、无法列出真实切片；③图片发送在 Flutter Web 端无法用 CDP 驱动文件选择框自动测（同 D-123），只能靠 curl 验链路 + 人工点选。
+
+**改文件**：App 新增 8 文件（media 模型/仓库、file_utils、3 个知识页、memory_detail_page、memory_detail_test）+ 改 8 文件（chat_controller/chat_tab/message_bubble/memory_tab/knowledge_tab/app_state/api_client/pubspec）。**无后端改动、无迁移。** 决策：D-146。
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -1589,7 +1614,7 @@ POST /account/deletion-request (202)
 | 8 | ✅ 第 8 批 | 订阅、额度、用量与账号（含注销冷静期与撤销），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
 | 9 | ✅ 第 9 批 | **后台接口**（`diewei-admin` 首次有纵向切片）+ **RBAC 到按钮级**（`PermissionAspect` + 权限码驱动），51 个新增端点（后台累计 54） | `ADMIN_PAGE_LIST.md` |
 | 10 | 第 10 批 | 后台前端补页面（39 页，按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
-| 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
+| 11 | ✅ 第 11 批 | App 补页面（会话/记忆/知识库）：聊天图片发送、记忆分类筛选+详情页、知识库上传+文档详情+检索 | `APP_PAGE_LIST.md` |
 | — | 跨批 | ~~`docker build` 打通 api/worker（AC-P5-09）~~ **已补齐**；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
 ### 7.0 开工前需定夺（2026-12-04 第 5 批后现状）
