@@ -92,13 +92,28 @@ public class StreamController {
             handle = chatStreamService.open(tenantId, userId, id,
                     ticket, resumeMessageId != null ? resumeMessageId
                             : parseMessageId(lastEventId));
-            chatStreamService.acquireSlot(handle.userId());
         } catch (BizException e) {
+            // open 失败：票据可能未被消费、消息仍是 PENDING，交给 StaleTurnReaper 回收即可，
+            // 这里不能标 FAILED（否则一条本可被合法重放的消息被打死）
             try {
                 FilterErrorWriter.write(response, e.errorCode(), e.displayMessage());
             } catch (IOException io) {
-                // 连错误都写不出去：说明连接已经断了，没有别的事可做
                 log.debug("写流式鉴权错误失败：{}", io.getMessage());
+            }
+            return null;
+        }
+
+        // 到这里 open() 已成功：票据已消费、消息已被 claimActive 占用、且发票据时已预扣额度。
+        // 若紧接着占并发名额失败（1310），这条流永远不会 run()，预扣与占用标记必须立刻归还，
+        // 否则 reserved_amount 要等 StaleTurnReaper 几分钟后才回收（B1b 压测发现的泄漏）。
+        try {
+            chatStreamService.acquireSlot(handle.userId());
+        } catch (BizException e) {
+            chatStreamService.abortClaimed(handle.tenantId(), handle.userId(), handle.messageId());
+            try {
+                FilterErrorWriter.write(response, e.errorCode(), e.displayMessage());
+            } catch (IOException io) {
+                log.debug("写流式并发上限错误失败：{}", io.getMessage());
             }
             return null;
         }

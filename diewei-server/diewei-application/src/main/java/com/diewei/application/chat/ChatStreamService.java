@@ -479,6 +479,42 @@ public class ChatStreamService {
                 .orElse(false);
     }
 
+    /**
+     * 中止一条「已占用（claimActive 成功）但永远不会真正运行」的流：
+     * 典型场景是 {@code open()} 成功后 {@code acquireSlot()} 抛 1310（单用户并发已满）。
+     *
+     * <p><b>为什么必须有它（本次 B1b 压测发现）</b>：{@code send(stream=true)} 在发票据时
+     * 就已经 {@code quotaService.reserve} 预扣了额度，而 {@code open()} 又用
+     * {@code claimActive} 占了「进行中」标记。若紧接着 {@code acquireSlot()} 因并发上限失败，
+     * 这条消息既没有流会来 settle，也没人退它的预扣——{@code reserved_amount} 会一直占着，
+     * 直到 {@code StaleTurnReaper}（PENDING 5 分钟 / STREAMING 15 分钟）才回收。
+     * 用户连续触发并发上限 3 次以上，就能在几分钟内让可用额度凭空缩水。
+     *
+     * <p>这里立刻做两件事：把消息标 FAILED 并退预扣（复用
+     * {@link MessageService#releaseReservation}），再归还并发/进行中标记。重复调用是安全的
+     * （{@code release} 有「一笔预扣只终结一次」的闸，{@code releaseSlot} 见 0 归 0）。
+     *
+     * <p><b>只在「open 成功之后」调用</b>：open 失败（票据无效/过期/并发已占用标记）
+     * 时 ticket 可能未被消费，此时消息仍是 PENDING，交给 StaleTurnReaper 更合适——
+     * 贸然标 FAILED 会把一条本可被合法重放取走票据的消息打死。
+     */
+    public void abortClaimed(Long tenantId, Long userId, Long messageId) {
+        try {
+            Message assistant = messageMapper.findById(tenantId, messageId).orElse(null);
+            if (assistant != null) {
+                // 只把非终态的消息收尾，避免覆盖另一条并发流可能已写入的 COMPLETED
+                messageMapper.finish(messageId, tenantId, null, MessageStatus.FAILED.name(),
+                        null, null, null, ErrorCode.STREAM_CONCURRENCY_LIMIT.code(),
+                        null, java.time.Instant.now());
+                messageService.releaseReservation(tenantId, userId, assistant);
+            }
+        } catch (RuntimeException e) {
+            log.warn("中止未启动流时收尾失败 messageId={}：{}", messageId, e.getMessage());
+        } finally {
+            releaseSlot(userId, messageId);
+        }
+    }
+
     private void flush(Long messageId, StringBuilder content) {
         try {
             store.set(bufferKey(messageId), content.toString(), BUFFER_TTL);
