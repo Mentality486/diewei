@@ -9,6 +9,7 @@ import com.diewei.gateway.provider.ModelProviderAdapter;
 import com.diewei.gateway.route.ModelRoute;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -44,6 +45,17 @@ public class MemoryVectorizer {
     private final ModelGateway modelGateway;
 
     /**
+     * 无真实向量上游时是否允许用本地哈希向量兜底（{@link LocalHashingEmbedder}）。
+     *
+     * <p>默认关：哈希向量不是语义模型，静默替代会让人误以为「语义检索已实现」。
+     * 演示/离线环境显式打开（{@code DIEWEI_EMBEDDING_LOCAL_FALLBACK=true}），
+     * 让向量写入、pgvector 召回与融合排序这些链路能真实跑通；写入的
+     * {@code embedding_model} 会标 {@code local-hashing-1536}，可事后区分与重算。
+     */
+    @Value("${diewei.embedding.local-fallback:false}")
+    private boolean localFallback;
+
+    /**
      * 向量化结果：向量 + 实际用的模型。
      *
      * <p>把 {@code modelCode} 一起带出来是因为 {@code agent_memory.embedding_model}
@@ -64,6 +76,10 @@ public class MemoryVectorizer {
             route = routeResolver.resolveForPurpose(tenantId, userId, agentId,
                     AgentModelConfig.PURPOSE_EMBEDDING, null);
         } catch (BizException e) {
+            if (localFallback) {
+                log.warn("无可用 embedding 模型，使用本地哈希向量兜底（非语义模型）：{}", e.displayMessage());
+                return fallbackEmbedded(text);
+            }
             // 1604「没有可用的 embedding 模型」在语义上是「这个能力当前不可用」，
             // 对用户应该报 1509（可重试的服务不可用），而不是让他去改模型配置
             throw new BizException(ErrorCode.EMBEDDING_FAILED,
@@ -77,19 +93,36 @@ public class MemoryVectorizer {
         } catch (BizException e) {
             throw e;
         } catch (RuntimeException e) {
+            if (localFallback) {
+                log.warn("向量化调用失败 model={}，使用本地哈希向量兜底：{}", route.modelCode(), e.toString());
+                return fallbackEmbedded(text);
+            }
             log.warn("向量化调用失败 model={}：{}", route.modelCode(), e.toString());
             throw new BizException(ErrorCode.EMBEDDING_FAILED, "向量化失败，请稍后重试");
         }
 
         List<float[]> vectors = result == null ? null : result.vectors();
         if (vectors == null || vectors.isEmpty() || vectors.get(0) == null) {
+            if (localFallback) {
+                log.warn("向量服务返回空结果，使用本地哈希向量兜底");
+                return fallbackEmbedded(text);
+            }
             throw new BizException(ErrorCode.EMBEDDING_FAILED, "向量服务返回了空结果");
         }
         float[] vector = vectors.get(0);
         if (vector.length != DIMENSIONS) {
+            if (localFallback) {
+                log.warn("向量维度不符（期望 {}，实际 {}），使用本地哈希向量兜底", DIMENSIONS, vector.length);
+                return fallbackEmbedded(text);
+            }
             throw new BizException(ErrorCode.EMBEDDING_FAILED,
                     "向量维度不符：期望 " + DIMENSIONS + "，实际 " + vector.length);
         }
         return new Embedded(route.modelCode(), vector);
+    }
+
+    /** 本地哈希兜底：确定性、1536 维、非语义模型；标识写进 {@code embedding_model} 以便区分。 */
+    private Embedded fallbackEmbedded(String text) {
+        return new Embedded(LocalHashingEmbedder.MODEL_CODE, LocalHashingEmbedder.embed(text));
     }
 }

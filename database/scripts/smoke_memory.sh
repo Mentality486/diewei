@@ -369,11 +369,17 @@ check "区间缺参数 1001" "1001" \
      -H 'Content-Type: application/json' \
      -d "{\"agentId\":$AGENT_ID,\"scopeType\":\"MESSAGE_RANGE\"}" | jget '["code"]')"
 
-echo "=== 16 语义检索：本环境无 embedding 上游，必须是 1509 而不是 500 ==="
+echo "=== 16 语义检索：无上游时 1509；有本地哈希兜底时 200 且召回非空 ==="
 BODY=$(curl -s -m 60 -X POST "$BASE/api/v1/agents/$AGENT_ID/memories/search" -H "$AUTH" \
   -H 'Content-Type: application/json' \
   -d "{\"agentId\":$AGENT_ID,\"query\":\"我喜欢喝什么\",\"limit\":5}")
-check "检索失败报 1509（可重试，不是 500）" "1509" "$(echo "$BODY" | jget '["code"]')"
+if [ "${DIEWEI_EMBEDDING_LOCAL_FALLBACK:-false}" = "true" ]; then
+  check "检索 code=0（本地哈希兜底）" "0" "$(echo "$BODY" | jget '["code"]')"
+  check_true "检索召回非空" \
+    "$(echo "$BODY" | python3 -c "import sys,json;d=json.load(sys.stdin);print('True' if d.get('data',{}).get('items') else 'False')" 2>/dev/null)"
+else
+  check "检索失败报 1509（可重试，不是 500）" "1509" "$(echo "$BODY" | jget '["code"]')"
+fi
 check "空 query 1001" "1001" \
   "$(curl -s -X POST "$BASE/api/v1/agents/$AGENT_ID/memories/search" -H "$AUTH" \
      -H 'Content-Type: application/json' \

@@ -385,17 +385,30 @@ print('True' if v.startswith(('FAILED','DEAD_LETTER','SUCCEEDED')) else 'False')
 # 而他能做的是重新上传，但重传也还是同样失败。文档保持 READY 才是诚实的。
 check "文档仍为 READY（向量化失败不污染解析状态）" "READY" \
   "$(psql "SELECT status FROM knowledge_document WHERE id = $DOC_ID" | tr -d ' ')"
-check "embedding 表 0 行（无上游就不可能写进向量）" "0" \
-  "$(psql "SELECT count(*) FROM knowledge_embedding WHERE document_id = $DOC_ID AND deleted_at IS NULL" | tr -d ' ')"
+# 有真实 embedding 上游时向量行应为 0；开了本地哈希兜底（DIEWEI_EMBEDDING_LOCAL_FALLBACK=true）则应 > 0。
+if [ "${DIEWEI_EMBEDDING_LOCAL_FALLBACK:-false}" = "true" ]; then
+  check_true "embedding 表已有向量行（本地哈希兜底生效）" \
+    "$(psql "SELECT count(*) FROM knowledge_embedding WHERE document_id = $DOC_ID AND deleted_at IS NULL" | tr -d ' ' | python3 -c "import sys;print('True' if int(sys.stdin.read().strip() or 0) > 0 else 'False')")"
+else
+  check "embedding 表 0 行（无上游就不可能写进向量）" "0" \
+    "$(psql "SELECT count(*) FROM knowledge_embedding WHERE document_id = $DOC_ID AND deleted_at IS NULL" | tr -d ' ')"
+fi
 
-echo "=== 15 检索：无向量时必须 1509（可重试的 502），不是 500 ==="
+echo "=== 15 检索：无上游时 1509/502；有本地哈希兜底时应 200 且召回非空 ==="
 BODY=$(curl -s -w '\n%{http_code}' -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" \
   -H 'Content-Type: application/json' \
   -d "{\"spaceId\":$SPACE_ID,\"query\":\"迭未的删除粒度\",\"topK\":5}")
 CODE=$(echo "$BODY" | tail -1)
 JSON=$(echo "$BODY" | sed '$d')
-check "检索返回 502（EMBEDDING_FAILED 的 HTTP 码）" "502" "$CODE"
-check "检索 code=1509" "1509" "$(echo "$JSON" | jget '["code"]')"
+if [ "${DIEWEI_EMBEDDING_LOCAL_FALLBACK:-false}" = "true" ]; then
+  check "检索返回 200（本地哈希兜底）" "200" "$CODE"
+  check "检索 code=0" "0" "$(echo "$JSON" | jget '["code"]')"
+  check_true "检索召回非空" \
+    "$(echo "$JSON" | python3 -c "import sys,json;d=json.load(sys.stdin);print('True' if d.get('data',{}).get('items') else 'False')" 2>/dev/null)"
+else
+  check "检索返回 502（EMBEDDING_FAILED 的 HTTP 码）" "502" "$CODE"
+  check "检索 code=1509" "1509" "$(echo "$JSON" | jget '["code"]')"
+fi
 check "空 query 1001" "1001" \
   "$(curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" \
      -H 'Content-Type: application/json' \
