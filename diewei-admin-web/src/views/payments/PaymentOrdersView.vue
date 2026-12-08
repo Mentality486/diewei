@@ -104,7 +104,7 @@ onMounted(load)
         <template #empty>
           <el-empty description="暂无支付订单" />
         </template>
-        <el-table-column prop="orderNo" label="订单号" min-width="210" />
+        <el-table-column prop="orderNo" label="订单号" min-width="185" show-overflow-tooltip />
         <el-table-column label="渠道" width="110">
           <template #default="{ row }">
             <el-tag :type="row.channel === 'WECHAT' ? 'success' : 'primary'">
@@ -117,23 +117,23 @@ onMounted(load)
             <el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="planCode" label="套餐" width="100" />
-        <el-table-column label="周期" width="90">
+        <el-table-column prop="planCode" label="套餐" width="84" />
+        <el-table-column label="周期" width="80">
           <template #default="{ row }">{{ row.billingCycle === 'MONTHLY' ? '月付' : '年付' }}</template>
         </el-table-column>
-        <el-table-column label="金额" width="120" align="right">
+        <el-table-column label="金额" width="108" align="right">
           <template #default="{ row }">{{ row.currency }} {{ yuan(row.amountCents) }}</template>
         </el-table-column>
-        <el-table-column label="用户" min-width="150">
+        <el-table-column label="用户" width="72">
           <template #default="{ row }">{{ row.username ?? ('#' + row.userId) }}</template>
         </el-table-column>
-        <el-table-column label="渠道流水号" min-width="180">
+        <el-table-column label="渠道流水号" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.externalTradeNo ?? '—' }}</template>
         </el-table-column>
-        <el-table-column label="创建时间" min-width="170">
+        <el-table-column label="创建时间" width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="支付时间" min-width="170">
+        <el-table-column label="支付时间" width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.paidAt ? formatDateTime(row.paidAt) : '—' }}</template>
         </el-table-column>
       </el-table>

@@ -63,50 +63,64 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="login-page">
-    <div class="login-card">
-      <div class="login-head">
+    <div class="login-shell">
+      <aside class="brand-panel">
+        <div class="brand-mark">迭</div>
         <h1>迭未</h1>
-        <p>管理后台</p>
-      </div>
+        <p class="brand-slogan">让智能，持续进化。</p>
+        <ul class="brand-points">
+          <li>用户 · Agent · 额度 · 订阅一站式运营</li>
+          <li>权限码驱动，操作全部留审计</li>
+          <li>不渲染聊天与记忆正文（产品红线）</li>
+        </ul>
+      </aside>
 
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        @keyup.enter="submit"
-      >
-        <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" autocomplete="username" placeholder="请输入用户名" />
-        </el-form-item>
-
-        <el-form-item label="密码" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            show-password
-            autocomplete="current-password"
-            placeholder="请输入密码"
-          />
-        </el-form-item>
-
-        <el-form-item v-if="totpRequired" label="动态验证码" prop="totpCode">
-          <el-input
-            v-model="form.totpCode"
-            maxlength="6"
-            placeholder="6 位验证码"
-            autocomplete="one-time-code"
-          />
-        </el-form-item>
-
-        <el-button type="primary" class="submit" :loading="submitting" @click="submit">
-          登录
-        </el-button>
-
-        <div v-if="!totpRequired" class="totp-hint">
-          <el-button link type="primary" @click="showTotp = true">我已启用动态验证码</el-button>
+      <div class="login-card">
+        <div class="login-head">
+          <h2>管理后台</h2>
+          <p>请使用管理员账号登录</p>
         </div>
-      </el-form>
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          size="large"
+          @keyup.enter="submit"
+        >
+          <el-form-item label="用户名" prop="username">
+            <el-input v-model="form.username" autocomplete="username" placeholder="请输入用户名" />
+          </el-form-item>
+
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              show-password
+              autocomplete="current-password"
+              placeholder="请输入密码"
+            />
+          </el-form-item>
+
+          <el-form-item v-if="totpRequired" label="动态验证码" prop="totpCode">
+            <el-input
+              v-model="form.totpCode"
+              maxlength="6"
+              placeholder="6 位验证码"
+              autocomplete="one-time-code"
+            />
+          </el-form-item>
+
+          <el-button type="primary" class="submit" :loading="submitting" @click="submit">
+            登录
+          </el-button>
+
+          <div v-if="!totpRequired" class="totp-hint">
+            <el-button link type="primary" @click="showTotp = true">我已启用动态验证码</el-button>
+          </div>
+        </el-form>
+      </div>
     </div>
   </div>
 </template>
@@ -117,26 +131,90 @@ async function submit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--el-fill-color-light);
+  padding: 24px;
+  background:
+    radial-gradient(1200px 600px at 10% 0%, var(--el-color-primary-light-8), transparent 60%),
+    radial-gradient(900px 500px at 100% 100%, #6a5cff22, transparent 55%),
+    var(--el-fill-color-light);
+}
+
+.login-shell {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  width: min(880px, 100%);
+  min-height: 460px;
+  background: var(--el-bg-color);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgb(31 45 61 / 14%);
+}
+
+.brand-panel {
+  padding: 40px 36px;
+  color: #fff;
+  background: var(--diewei-brand-gradient);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.brand-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 700;
+  background: rgb(255 255 255 / 18%);
+  border: 1px solid rgb(255 255 255 / 28%);
+}
+
+.brand-panel h1 {
+  margin: 6px 0 0;
+  font-size: 28px;
+  letter-spacing: 6px;
+}
+
+.brand-slogan {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.9;
+  letter-spacing: 1px;
+}
+
+.brand-points {
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  opacity: 0.92;
+}
+
+.brand-points li::before {
+  content: '·';
+  margin-right: 8px;
+  opacity: 0.8;
 }
 
 .login-card {
-  width: 360px;
-  padding: 32px 28px;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 2px 12px rgb(0 0 0 / 8%);
+  padding: 40px 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .login-head {
-  text-align: center;
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
-.login-head h1 {
+.login-head h2 {
   margin: 0;
-  font-size: 22px;
-  letter-spacing: 4px;
+  font-size: 20px;
 }
 
 .login-head p {
@@ -147,10 +225,26 @@ async function submit(): Promise<void> {
 
 .submit {
   width: 100%;
+  margin-top: 4px;
 }
 
 .totp-hint {
   margin-top: 12px;
   text-align: center;
+}
+
+@media (max-width: 760px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .brand-panel {
+    padding: 24px 24px 20px;
+  }
+
+  .brand-points {
+    display: none;
+  }
 }
 </style>

@@ -1,0 +1,127 @@
+/**
+ * 全局样式（唯一入口，在 main.ts 里紧跟 element-plus 样式导入）。
+ *
+ * 只做「跨页面一致性」的事：字体与底色、卡片/表格/分页的观感、滚动条、
+ * 焦点可见性、路由切换动画。**不放任何具体页面的布局**——页面自己的样式
+ * 留在各自的 <style scoped> 里，避免一处全局规则误伤 34 个视图。
+ */
+
+:root {
+  --diewei-radius: 10px;
+  --diewei-aside-width: 224px;
+  --diewei-aside-collapsed: 66px;
+  --diewei-header-height: 58px;
+  --diewei-content-max: 1440px;
+  /* 品牌主色沿用 Element 的 primary，不另起一套，避免两套蓝 */
+  --diewei-brand-gradient: linear-gradient(135deg, var(--el-color-primary) 0%, #6a5cff 100%);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-lighter);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 数字对齐：表格里的金额/计数等宽，扫列时不会左右跳 */
+.el-table td .cell,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片：统一圆角、去掉过重的阴影（后台是长时间盯屏的工具，视觉噪音越少越好） */
+.el-card {
+  border-radius: var(--diewei-radius);
+  border-color: var(--el-border-color-lighter);
+}
+
+.el-card + .el-card {
+  margin-top: 16px;
+}
+
+/* 表格：表头底色更浅、行高更松、hover 更明显 */
+.el-table th.el-table__cell {
+  background: var(--el-fill-color-light) !important;
+  color: var(--el-text-color-regular);
+  font-weight: 600;
+}
+
+.el-table .el-table__row:hover > td.el-table__cell {
+  background: var(--el-color-primary-light-9) !important;
+}
+
+/* 分页统一右对齐并留出上间距（各页不再各自写一遍） */
+.el-pagination {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* 细滚动条：默认滚动条在 1080p 上太抢眼 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--el-border-color) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--el-border-color);
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--el-border-color-darker);
+}
+
+/* 键盘可达性：只用鼠标的用户看不到，键盘用户必须看得到焦点 */
+:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 路由切换：淡入 + 轻微上移，避免内容「闪一下换掉」 */
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.page-fade-leave-to {
+  opacity: 0;
+}
+
+/* 页内小标题与说明文字的默认观感 */
+.page-hint {
+  margin: -4px 0 16px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-fade-enter-active,
+  .page-fade-leave-active {
+    transition: none;
+  }
+}
