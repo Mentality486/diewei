@@ -7,12 +7,18 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_views.dart';
 import '../../domain/models/api_key.dart';
 import '../../domain/models/me.dart';
+import '../usage/quota_transactions_page.dart';
+import '../usage/subscription_page.dart';
+import '../usage/usage_center_page.dart';
+import 'deletion_page.dart';
+import 'devices_page.dart';
+import 'models_page.dart';
 
 /// 「我的」页签（原型 P-72 / P-73 / P-80~P-82 / P-90 / P-96 / P-98）。
 ///
-/// 这一页里有相当一部分能力后端还没有端点（额度流水、订阅、导出、注销、
-/// 设备列表）。那些入口**照原型放着、但是置灰并写明原因**，而不是藏起来——
-/// 藏起来用户会以为产品没有这个功能，点进去报错用户会以为坏了。
+/// 用量明细、额度流水、订阅与套餐、模型目录、登录设备、注销账号这些入口
+/// 第 12 批已接真后端，点进去是完整页面；只有「导出我的数据」仍置灰
+/// （后端还没有导出任务端点），并写明原因，不藏起来。
 class AccountTab extends StatefulWidget {
   const AccountTab({super.key, required this.state});
 
@@ -51,6 +57,8 @@ class _AccountTabState extends State<AccountTab> {
             _ProfileCard(state: widget.state, detail: _detail!, onChanged: _load),
             const SizedBox(height: AppTheme.gap),
             _QuotaCard(detail: _detail!, onRetry: _load),
+            const SizedBox(height: AppTheme.gap),
+            _ManageCard(state: widget.state),
             const SizedBox(height: AppTheme.gap),
             _KeysCard(state: widget.state, keys: _keys!, onChanged: _load),
             const SizedBox(height: AppTheme.gap),
@@ -415,17 +423,6 @@ class _QuotaCard extends StatelessWidget {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const Divider(height: AppTheme.gapLarge),
-                const _DisabledLine(
-                  icon: Icons.receipt_long_outlined,
-                  title: '额度流水',
-                  reason: '接口未实现（第 8 批）：预扣与结算的每一笔明细还没有端点',
-                ),
-                const _DisabledLine(
-                  icon: Icons.workspace_premium_outlined,
-                  title: '订阅与续费',
-                  reason: '接口未实现（第 8 批）：支付能力尚未接入，当前不可购买',
-                ),
               ],
             ),
           ),
@@ -435,50 +432,54 @@ class _QuotaCard extends StatelessWidget {
   }
 }
 
-class _DisabledLine extends StatelessWidget {
-  const _DisabledLine({
-    required this.icon,
-    required this.title,
-    required this.reason,
-  });
+/// 「用量与账户」导航卡：把原来置灰的占位换成真入口。
+class _ManageCard extends StatelessWidget {
+  const _ManageCard({required this.state});
 
-  final IconData icon;
-  final String title;
-  final String reason;
+  final AppState state;
+
+  void _open(BuildContext context, Widget page) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => page),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Card(
+      child: Column(
         children: [
-          Icon(icon, size: 18, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                Text(
-                  reason,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.5,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ),
+          ListTile(
+            leading: const Icon(Icons.insights_outlined),
+            title: const Text('用量明细'),
+            subtitle: const Text('调用量、tokens 与费用'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(context, UsageCenterPage(state: state)),
           ),
-          Icon(Icons.lock_outline, size: 14, color: scheme.onSurfaceVariant),
+          const Divider(height: 0.5),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('额度流水'),
+            subtitle: const Text('预扣、结算与发放记录'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(context, QuotaTransactionsPage(state: state)),
+          ),
+          const Divider(height: 0.5),
+          ListTile(
+            leading: const Icon(Icons.workspace_premium_outlined),
+            title: const Text('订阅与套餐'),
+            subtitle: const Text('查看当前套餐与升级'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(context, SubscriptionPage(state: state)),
+          ),
+          const Divider(height: 0.5),
+          ListTile(
+            leading: const Icon(Icons.memory_outlined),
+            title: const Text('模型目录'),
+            subtitle: const Text('平台可用模型与价格'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(context, ModelsPage(state: state)),
+          ),
         ],
       ),
     );
@@ -881,18 +882,22 @@ class _SettingsCard extends StatelessWidget {
             subtitle: const Text('只影响这台设备，暂未同步到账号'),
           ),
           const Divider(height: 0.5),
-          const ListTile(
-            leading: Icon(Icons.devices_outlined),
-            title: Text('登录设备'),
-            subtitle: Text('接口未实现（第 8 批）'),
-            trailing: Icon(Icons.lock_outline, size: 16),
-            enabled: false,
+          ListTile(
+            leading: const Icon(Icons.devices_outlined),
+            title: const Text('登录设备'),
+            subtitle: const Text('查看并下线已登录的设备'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DevicesPage(state: state),
+              ),
+            ),
           ),
           const Divider(height: 0.5),
           const ListTile(
             leading: Icon(Icons.ios_share_outlined),
             title: Text('导出我的数据'),
-            subtitle: Text('接口未实现（第 8 批）：导出任务还没有端点'),
+            subtitle: Text('导出任务尚未开放'),
             trailing: Icon(Icons.lock_outline, size: 16),
             enabled: false,
           ),
@@ -934,8 +939,12 @@ class _MoreCard extends StatelessWidget {
           ListTile(
             leading: Icon(Icons.person_off_outlined, color: scheme.error),
             title: Text('注销账号', style: TextStyle(color: scheme.error)),
-            subtitle: const Text('接口未实现（第 8 批）：三种删除粒度还在待接'),
-            enabled: false,
+            subtitle: const Text('7 天冷静期内可撤销'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DeletionPage(state: state),
+              ),
+            ),
           ),
         ],
       ),
