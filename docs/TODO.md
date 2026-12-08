@@ -431,9 +431,11 @@
 - [x] 起栈验证：六容器 healthy、Flyway 应用 13 迁移（v13）、`verify_prod.sh` `PASS=14/0 PROD_STACK_VERIFIED`
 - [x] 备份恢复演练：`database/scripts/backup_restore_drill.sh` `PASS=18/0`（pg_dump 1,129,142 bytes、12 表行数一致、对象 62/62）
 - [x] `docs/08-deployment/` 四文档（DEPLOYMENT_GUIDE / OPERATIONS / BACKUP_RESTORE / DELIVERY_REPORT）+ 决策 D-159 + 提交 `01854d9`
-- [ ] **WAL 连续归档**（把 RPO 压到分钟级）— 未做，需 PostgreSQL `archive_mode=on` + 归档存储
-- [ ] **异地/跨区备份 + 备份加密/签名** — 未做
-- [ ] **监控与告警接入**（uptime 探针、容器退出、磁盘/内存水位、`async_job` 死信/失败告警）— 未做，当前仅 `/actuator/health` + 主动巡检
+- [x] **WAL 连续归档**（D-164）：`docker-compose.prod.yml` 的 postgres `archive_mode=on` + `pgwalarchive` 卷，实测 `pg_switch_wal` 后 `archived_count=1/failed_count=0`、归档目录出现 16MB WAL 段（RPO 可压到分钟级，前提见下条）
+- [x] **物理基础备份 `basebackup.sh`**（D-164）：`pg_basebackup` 打 tar.gz（实测 4,836,516 bytes 可解包）；**PITR = 物理基础备份 + WAL 归档**，两者已就绪
+- [ ] **PITR 一键恢复脚本 + 端到端演练**（解包→`recovery.signal`→WAL 重放→提升）— 未做，仅规程（`BACKUP_RESTORE.md §4.1`）
+- [ ] **WAL/基础备份异地/跨区存放 + 备份加密/签名** — 未做（当前同宿主卷，仅防逻辑损坏，不防整机损毁）
+- [x] **监控巡检 `monitor.sh`**（D-164）：六容器/API health/磁盘/`async_job` 死信与失败/`pg_stat_archiver`/备份新鲜度，`PASS=13/0`；**告警投递仍缺**（无内置告警通道，需外部 uptime/cron 钩子承接）
 - [ ] **多实例 / 高可用**（`ChatStreamService` 并发闸是进程内计数，多实例各限 3×N；需 Redis 分布式计数并处理实例崩溃释放）— 未做
 - [ ] **真实前端产物入 CI**：`docker/www/{admin,app}` 现放本地构建产物，需 CI 构建后放入
 - [ ] 上线前替换 `.env.prod` 全部 `CHANGE_ME`、换真实证书（自签仅联调）

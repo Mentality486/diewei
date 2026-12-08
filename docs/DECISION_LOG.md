@@ -1738,3 +1738,12 @@
 - 决策：新增 `com.diewei.common.port.HttpTransport`（`post/get → Response(status, body)`）端口，实现 `JdkHttpTransport` 放 `diewei-gateway/http`（`@Component`），渠道适配器构造器注入该端口。
 - 理由：既守住架构单向依赖（出站 HTTP 只在 gateway 模块），又能让渠道适配器在 `diewei-security` 里复用统一连接池/超时；未来加代理、重试、埋点只改一个实现。
 - 状态：已生效。
+
+## D-164 阶段 8 运维补强：WAL 连续归档 + monitor.sh 综合巡检 + 物理基础备份（PITR）
+
+- 背景：阶段 8 交付时明确登记三项运维缺口（WAL 归档、实时监控、多实例并发闸）。本轮在**低风险、可验证**范围内补齐前两项的服务器侧能力；多实例并发闸（`ChatStreamService` 进程内计数改 Redis）**明确不做**——依据 `docs/TODO.md:285` 视其为已知部署约束而非缺陷，且 `releaseSlot` 被 StreamController 四处回调重复调用，改分布式计数有幂等/崩溃泄漏风险，留待真正多实例时再改。
+- 决策①（WAL 归档）：`docker/docker-compose.prod.yml` 的 postgres 增加 `pgwalarchive` 卷 + `command` 追加 `-c archive_mode=on -c archive_command='cp %p /var/lib/postgresql/wal_archive/%f'`。实测：`archive_mode=on`、`pg_switch_wal` 后 `archived_count=1 / failed_count=0`、归档目录出现 16MB WAL 段。
+- 决策②（监控）：新增 `database/scripts/deploy/monitor.sh` 综合巡检（六容器/API health/磁盘/`async_job` 死信与失败/`pg_stat_archiver`/备份新鲜度），存在 FAIL 非零退出供 cron+外部告警捕获。实测 `PASS=13 FAIL=0 MONITOR_OK`。**仍无内置告警通道**（外部承接），如实记录。
+- 决策③（物理基础备份）：新增 `database/scripts/deploy/basebackup.sh`，`pg_basebackup`（plain + `-X stream` 含 WAL）打 tar.gz。**关键坑**：`pg_basebackup` **不允许把 WAL 以 tar 模式写 stdout**（`cannot stream write-ahead logs in tar mode to stdout`），故容器内先落 plain 目录再 `tar -czf -` 流式输出；实测产物 4,836,516 bytes 可解包。
+- 诚实边界：WAL 归档卷与数据同宿主（仅防逻辑损坏、不防整机损毁）；**WAL 归档单独不能恢复，PITR 必须有物理基础备份**；PITR「解包→recovery.signal→重放→提升」尚缺自动化脚本与端到端演练（登记 `BACKUP_RESTORE.md §5`）。
+- 状态：已生效。

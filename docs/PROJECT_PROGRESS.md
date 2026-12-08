@@ -1739,6 +1739,19 @@ POST /account/deletion-request (202)
 - 出口条件：下单/回调/激活闭环 e2e 全绿；jar 与前端构建通过；三端演示可访问；契约与治理文档同步。
 - **下一步 / 待用户提供**：真实微信（mchId / appId / APIv3Key / 商户私钥 / 平台证书）与支付宝（appId / 应用私钥 / 支付宝公钥）商户参数才能对接生产；App 端下单页需在 App 会话接线（本批只做了 admin-web 与 API）；周期发放额度接入 `quota` 发放器。
 
+## 五之二十四、阶段 8 运维补强：WAL 归档 + 监控巡检 + 物理基础备份（2026-12-08）
+
+**做了什么**（决策 D-164；低风险、可验证的服务器侧补强）：
+
+- **WAL 连续归档**：`docker/docker-compose.prod.yml` 的 postgres 增 `pgwalarchive` 卷 + `archive_mode=on` + `archive_command='cp %p /var/lib/postgresql/wal_archive/%f'`。实测 `pg_switch_wal` 后 `archived_count=1 / failed_count=0`，归档目录出现 16MB WAL 段。
+- **物理基础备份** `database/scripts/deploy/basebackup.sh`：`pg_basebackup`（plain + `-X stream` 含 WAL）打 tar.gz，实测 4,836,516 bytes 可解包。PITR = 物理基础备份 + WAL 归档。
+- **监控巡检** `database/scripts/deploy/monitor.sh`：六容器 / API health / 磁盘水位 / `async_job` 死信与失败 / `pg_stat_archiver` / 备份新鲜度，FAIL 非零退出；实测 `PASS=13 FAIL=0 WARN=0 MONITOR_OK`（先跑 `backup.sh` 产出 dump 后备份项 PASS）。
+- 文档：`OPERATIONS.md §2/§7`（monitor.sh + cron）、`BACKUP_RESTORE.md §1/§2/§4.1/§5`（三层备份、RPO/RTO 更新、PITR 规程、待补强）。
+
+**明确不做 / 未做（诚实登记）**：①多实例并发闸 Redis 化（`ChatStreamService` 进程内计数，按 `TODO.md:285` 为已知部署约束，改分布式有崩溃泄漏风险，留到真多实例）；②PITR 一键恢复脚本与端到端演练（仅规程 `BACKUP_RESTORE.md §4.1`）；③WAL/base 备份异地或跨区（当前同宿主卷，仅防逻辑损坏）；④告警投递通道（`monitor.sh` 只输出状态与退出码，需外部 uptime/cron 钩子承接）。
+
+**验证**：`docker compose -f docker/docker-compose.prod.yml config -q` OK；WAL 归档与 basebackup 均实跑取证；`monitor.sh` 全绿。
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。

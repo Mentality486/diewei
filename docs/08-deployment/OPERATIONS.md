@@ -31,6 +31,7 @@ $DC up -d                          # 起栈
 | 容器健康 | `$DC ps` | 六服务均 `healthy`（nginx 无 healthcheck，`running` 即可） |
 | API 存活 | `docker exec diewei-prod-api curl -s localhost:8080/actuator/health` | `{"status":"UP"}` |
 | 经 nginx 业务 | `bash database/scripts/deploy/verify_prod.sh` | `PROD_STACK_VERIFIED`（14/14） |
+| 综合巡检（容器/API/磁盘/死信/WAL/备份） | `bash database/scripts/deploy/monitor.sh` | `MONITOR_OK`（`PASS=13 FAIL=0`，无 cron 时备份项 WARN） |
 | 数据库 | `docker exec diewei-prod-postgres pg_isready -U diewei` | `accepting connections` |
 
 `verify_prod.sh` 覆盖：六容器健康 + `/actuator/health UP` + 经 nginx 注册→登录→`GET /me`（含邮箱一致）+ `/` 与 `/app/` 静态 200 + HTTP→HTTPS 301/308。**这是上线验收的基线脚本，改动基础设施后必须重跑。**
@@ -86,8 +87,23 @@ docker compose -f docker/docker-compose.prod.yml up -d
 
 ---
 
-## 7. 监控与告警（当前缺口，诚实声明）
+## 7. 监控巡检（monitor.sh）
 
-- **本仓库未接入实时监控/告警系统**（无 Prometheus/Grafana、无告警通道）。当前只有 `/actuator/health` 与 `verify_prod.sh` 的主动巡检。
-- 建议上线前接入：外部 uptime 探针（打 `/actuator/health`）、容器退出告警、磁盘/内存水位告警、`async_job` 死信与 `FAILED` 数量告警。
-- 审计：敏感操作入 `audit_log`（登录、封禁、额度调整、配置变更、模型启停、角色变更、导出、注销），见各服务日志。
+`database/scripts/deploy/monitor.sh` 做一次综合巡检，**存在 FAIL 时非零退出**，便于 cron + 外部告警通道捕获。覆盖：
+
+| 项 | 判定 |
+| --- | --- |
+| 六容器健康 | postgres/redis/minio/api/worker `healthy`；nginx `running` |
+| API 存活 | `/actuator/health` 为 `UP` |
+| 磁盘水位 | 根分区使用率 `< DISK_MAX_PCT`（默认 90%） |
+| 异步任务 | `async_job` 中 `DEAD_LETTER` = 0（FAIL）；`FAILED` > 0 记 WARN |
+| WAL 归档 | `archive_mode=on` 且 `pg_stat_archiver.failed_count=0` |
+| 备份新鲜度 | `BACKUP_ROOT/db` 最新 dump `< BACKUP_MAX_AGE_H`（默认 26h） |
+
+**建议 cron（每 5 分钟，非零退出交给外部告警）**：
+
+```
+*/5 * * * * BACKUP_ROOT=/var/backups/diewei /path/to/diewei/database/scripts/deploy/monitor.sh >> /var/log/diewei/monitor.log 2>&1
+```
+
+**诚实边界**：本仓库**仍无内置告警通道**（无 Prometheus/Grafana/短信）。`monitor.sh` 只把状态与退出码输出，**告警投递需由外部系统**（uptime 探针、cron 输出的邮件/PagerDuty 钩子等）承接。真实演练：`monitor.sh` 在本机 prod 栈 **`PASS=13 FAIL=0 WARN=0 · MONITOR_OK`**（先跑过 `backup.sh`，故备份项 PASS）。审计照旧入 `audit_log`。
