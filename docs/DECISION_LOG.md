@@ -1762,3 +1762,12 @@
 - 决策③（物理基础备份）：新增 `database/scripts/deploy/basebackup.sh`，`pg_basebackup`（plain + `-X stream` 含 WAL）打 tar.gz。**关键坑**：`pg_basebackup` **不允许把 WAL 以 tar 模式写 stdout**（`cannot stream write-ahead logs in tar mode to stdout`），故容器内先落 plain 目录再 `tar -czf -` 流式输出；实测产物 4,836,516 bytes 可解包。
 - 诚实边界：WAL 归档卷与数据同宿主（仅防逻辑损坏、不防整机损毁）；**WAL 归档单独不能恢复，PITR 必须有物理基础备份**；PITR「解包→recovery.signal→重放→提升」尚缺自动化脚本与端到端演练（登记 `BACKUP_RESTORE.md §5`）。
 - 状态：已生效。
+
+## D-167 阶段 7 E2E 编排器 + 两处断言前提修正（免费模型单价 / 无状态 JWT 吊销窗口）
+
+- 背景：阶段 7 出口要求 E2E-01~13 真跑全绿。此前只有计划与 `e2e_gap.sh`，无编排器、无真跑结果。
+- 决策①：新增 `database/scripts/e2e/run_e2e.sh` 一键串跑 11 个脚本并生成 `docs/07-testing/E2E_RESULTS.md`；`smoke_quota` 依赖 8080 dev 后端，编排器先 `ensure_8080`。
+- 决策②：`smoke_billing` 的 `estimatedCost>0` 断言改为按 `model_definition` 真实单价自适应——演示默认模型 `hy4flash-free` 单价 0（D-165），此时 `=0` 才是对的，不能用「>0」判失败。
+- 决策③：`e2e_gap` §B 不再断言「被吊销后旧 access token 立即 401」。access token 为无状态 JWT（`jwt.user.access-ttl=900s`），拦截器只验签+过期、不查会话状态；吊销在 refresh 生效。改断言「被吊销会话 refresh 失效」，并将「≤15 分钟窗口」登记为已知设计权衡（`docs/TODO.md`）。worker ERROR 守卫扣除 `EMBEDDING 1509`（R-EXT-09）后判定。
+- 结果：13/13 场景 PASS，1058 断言 0 失败（`E2E_ALL_SCRIPTS_PASSED`）；E2E-07/08/09 标 LIMITED（embedding / ASR-TTS / 支付外部依赖）。
+- 状态：已生效。

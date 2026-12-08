@@ -424,6 +424,14 @@
 
 ---
 
+## 阶段 7（集成测试 + 业务闭环）— 已完成全量真跑（2026-12-08）
+
+- [x] **E2E-01~E2E-13 全量真跑**：`bash database/scripts/e2e/run_e2e.sh` → 13/13 场景 PASS、1058 断言 0 失败（`E2E_ALL_SCRIPTS_PASSED`），结果 `docs/07-testing/E2E_RESULTS.md`（D-167）。
+- [x] 编排器 `database/scripts/e2e/run_e2e.sh` + 缺口脚本 `e2e_gap.sh`（切模型一致性 / 多设备同步与吊销）。
+- [ ] **外部依赖项复验（LIMITED，上游/商户接入后必须重跑）**：E2E-07 embedding（R-EXT-09，现仅本地哈希非语义）、E2E-08 ASR/TTS（无供应商 1806/1807）、E2E-09 支付（未接真实商户 1706）。
+- [ ] 未覆盖：iOS（需 macOS）、真实支付退款、跨区/异地备份、多实例 HA。
+- [ ] **安全语义登记**：吊销会话对无状态 access token 的生效窗口 ≤15 分钟（`jwt.user.access-ttl=900s`，refresh 时生效）；若需即时吊销须引入 token denylist（当前未做）。
+
 ## 阶段 8（部署上线 + 交付验收）
 
 - [x] 生产编排 `docker/docker-compose.prod.yml`（六服务 api/worker/postgres/redis/minio/nginx，仅 nginx 发布端口，资源/日志/重启策略）+ `docker/.env.prod.example` + `docker/nginx/conf.d/diewei.conf`
