@@ -424,6 +424,15 @@
 
 ---
 
+### 后台 UI/UX 走查（2026-12-08）
+
+- [x] 27 个后台页面逐页截图走查（console/异常/HTTP≥400 均为 0）
+- [x] 修 12 类展示缺陷（时间/截断/列宽/默认标记/术语/空值）
+- [ ] 窄屏（<900px）逐页回归（R-UX-01）
+- [ ] 后端失败路径补写 `model_usage.error_code` / `request_id`（R-UX-02）
+- [ ] `element-plus` 按需引入（R-UX-03）
+- [ ] 表单提交/分页/二次确认的点击级交互回归（R-UX-04）
+
 ## 阶段 7（集成测试 + 业务闭环）— 已完成全量真跑（2026-12-08）
 
 - [x] **E2E-01~E2E-13 全量真跑**：`bash database/scripts/e2e/run_e2e.sh` → 13/13 场景 PASS、1058 断言 0 失败（`E2E_ALL_SCRIPTS_PASSED`），结果 `docs/07-testing/E2E_RESULTS.md`（D-167）。
