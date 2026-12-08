@@ -5,10 +5,10 @@ import { ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 后台布局：左侧菜单 + 顶部条 + 内容区。
+ * 后台布局：左侧分组菜单 + 顶部条 + 内容区。
  *
- * 菜单项直接从路由表推导，不另维护一份菜单配置——
- * 两处维护必然漂移，而漂移的表现是「菜单能点开但页面 403」，很难查。
+ * 菜单项直接从路由表推导（`meta.title` + `meta.permission` + `meta.group`），
+ * 不另维护一份菜单配置——两处维护必然漂移，漂移的表现是「菜单能点开但页面 403」。
  */
 const auth = useAuthStore()
 const route = useRoute()
@@ -17,34 +17,59 @@ const router = useRouter()
 interface MenuItem {
   path: string
   title: string
-  icon: string
+  group: string
 }
 
-/** 从路由表里筛出「有标题、未标 hidden、有权限」的子路由。 */
-const menus = computed<MenuItem[]>(() => {
+interface MenuGroup {
+  group: string
+  items: MenuItem[]
+}
+
+/** 详情页 → 高亮的父菜单项（否则侧边栏没有任何一项是亮的）。 */
+const DETAIL_PARENT: Record<string, string> = {
+  'user-detail': '/users',
+  'model-detail': '/models',
+  'model-test': '/models',
+  'job-detail': '/jobs',
+  'audit-detail': '/audit'
+}
+
+/** 从路由表筛出「有标题、未 hidden、有权限」的子路由，并按 meta.group 分组。 */
+const menuGroups = computed<MenuGroup[]>(() => {
   const parent = router.getRoutes().find((r) => r.path === '/' && r.children)
   const children = parent?.children ?? []
-  return children
-    .filter((r) => {
-      const meta = r.meta as { title?: string; hidden?: boolean; permission?: string }
-      if (!meta.title || meta.hidden === true) {
-        return false
-      }
-      // 菜单只显示有权限的项：显示但点进去 403 是坏体验
-      return meta.permission === undefined || auth.has(meta.permission)
-    })
-    .map((r) => {
-      const meta = r.meta as { title: string; icon?: string }
-      return { path: `/${r.path}`, title: meta.title, icon: meta.icon ?? 'Menu' }
-    })
+  const flat: MenuItem[] = []
+  for (const r of children) {
+    const meta = r.meta as {
+      title?: string
+      hidden?: boolean
+      permission?: string | string[]
+      group?: string
+    }
+    if (!meta.title || meta.hidden === true) {
+      continue
+    }
+    // 菜单只显示有权限的项：显示但点进去 403 是坏体验
+    if (meta.permission !== undefined && !auth.has(meta.permission)) {
+      continue
+    }
+    flat.push({ path: `/${r.path}`, title: meta.title, group: meta.group ?? '其他' })
+  }
+  const order: string[] = []
+  const bucket = new Map<string, MenuItem[]>()
+  for (const item of flat) {
+    if (!bucket.has(item.group)) {
+      bucket.set(item.group, [])
+      order.push(item.group)
+    }
+    bucket.get(item.group)?.push(item)
+  }
+  return order.map((group) => ({ group, items: bucket.get(group) ?? [] }))
 })
 
 const activeMenu = computed(() => {
-  // 用户详情页要高亮「用户管理」，否则侧边栏没有任何一项是亮的
-  if (route.name === 'user-detail') {
-    return '/users'
-  }
-  return route.path
+  const name = typeof route.name === 'string' ? route.name : ''
+  return DETAIL_PARENT[name] ?? route.path
 })
 
 async function handleLogout(): Promise<void> {
@@ -71,9 +96,11 @@ async function handleLogout(): Promise<void> {
         <span class="brand-sub">管理后台</span>
       </div>
       <el-menu :default-active="activeMenu" router class="admin-menu">
-        <el-menu-item v-for="m in menus" :key="m.path" :index="m.path">
-          <span>{{ m.title }}</span>
-        </el-menu-item>
+        <el-menu-item-group v-for="g in menuGroups" :key="g.group" :title="g.group">
+          <el-menu-item v-for="m in g.items" :key="m.path" :index="m.path">
+            <span>{{ m.title }}</span>
+          </el-menu-item>
+        </el-menu-item-group>
       </el-menu>
     </el-aside>
 

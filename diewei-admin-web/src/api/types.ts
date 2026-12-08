@@ -69,7 +69,9 @@ export const ErrorCode = {
   USER_NOT_FOUND: '2010',
   USER_STATE_INVALID: '2011',
   REASON_REQUIRED: '2012',
-  CONTENT_ACCESS_FORBIDDEN: '2013'
+  CONTENT_ACCESS_FORBIDDEN: '2013',
+  // 2014（R-OPS-02）：邮件通道未接入时，新建管理员且要求发邀请会被拒。
+  ADMIN_ONBOARDING_UNAVAILABLE: '2014'
 } as const
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode]
