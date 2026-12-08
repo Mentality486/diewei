@@ -234,8 +234,13 @@ check "promptTokens + completionTokens = totalTokens" "True" \
   "$(echo "$US" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print("True" if d["promptTokens"]+d["completionTokens"]==d["totalTokens"] else "False")' 2>/dev/null || echo False)"
 check "全成功时 failureRate=0" "True" \
   "$(echo "$US" | num_is '["data"]["failureRate"]' 0)"
-check "estimatedCost 用 model_definition 单价算出来了（> 0）" "True" \
-  "$(echo "$US" | python3 -c 'import sys,json;print("True" if float(json.load(sys.stdin)["data"]["estimatedCost"])>0 else "False")' 2>/dev/null || echo False)"
+# 演示库默认聊天模型已切到免费模型 hy4flash-free（单价 0，见 AGENTS D-165 备注），
+# 此时 estimatedCost 必为 0 才是正确行为；付费模型则必须 > 0。断言按所用模型真实单价自适应。
+USED_MODEL=$(curl -s "$BASE/api/v1/usage/by-model" -H "$AUTH" | jget '["data"]["items"][0]["modelCode"]')
+MODEL_PRICE=$(docker exec "$DB_CONTAINER" psql -U diewei -d diewei -tAc \
+  "SELECT GREATEST(COALESCE(input_price_per_1k,0),COALESCE(output_price_per_1k,0)) FROM model_definition WHERE code='${USED_MODEL}'" 2>/dev/null | tr -d '[:space:]')
+check "estimatedCost 与所用模型单价一致（免费模型为 0，付费模型 > 0；模型=$USED_MODEL 单价=$MODEL_PRICE）" "True" \
+  "$(echo "$US" | MODEL_PRICE="$MODEL_PRICE" python3 -c 'import sys,json,os;c=float(json.load(sys.stdin)["data"]["estimatedCost"]);p=float(os.environ.get("MODEL_PRICE") or 0);print("True" if (c==0 if p==0 else c>0) else "False")' 2>/dev/null || echo False)"
 check "currency 是 CNY" "CNY" "$(echo "$US" | jget '["data"]["currency"]')"
 check "from 晚于 to 报 1001" "1001" \
   "$(curl -s "$BASE/api/v1/usage/summary?from=2026-12-01&to=2026-11-01" -H "$AUTH" | jget '["code"]')"
