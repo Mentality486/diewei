@@ -1710,3 +1710,31 @@
 | 编号 | 说明 |
 | --- | --- |
 | — | 暂无废弃决策 |
+
+## D-160 支付网关用「端口 + 渠道适配器」分层，实现放 diewei-security
+
+- 背景：需要同时接微信支付与支付宝，两者签名、下单报文、回调格式完全不同。
+- 决策：`com.diewei.common.port.PaymentGateway` 只定义 `channel/available/createOrder/verifyNotify`；微信 `WechatPayGateway`、支付宝 `AlipayGateway` 放 `diewei-security/payment`，由 `PaymentConfiguration` 按 `diewei.payment.<channel>.enabled` 条件装配；`PaymentOrderService` 只依赖 `List<PaymentGateway>` 按 `channel()` 索引。
+- 理由：新增渠道 = 新增一个适配器 + 一段配置，不改服务与表；与 `StorageGateway`/`MailSender` 的分层纪律一致（D-101）。
+- 状态：已生效。
+
+## D-161 支付回调端点公开，但必须验签；应答按渠道协议分别渲染
+
+- 背景：渠道服务器无法携带我方用户 token，回调必须进 `PUBLIC_PATHS`；但公开端点等于给攻击者一个入口。
+- 决策：两个 `POST /api/v1/payments/notify/{wechat,alipay}` 进白名单；`verifyNotify` 对微信做 RSA-SHA256 平台签名校验 + AES-256-GCM 解密 `resource`，对支付宝做 RSA2 验签，并核对渠道、订单、金额；任一不符只记 warn 并返回失败应答、**不落任何状态**。应答严格按渠道协议：微信 JSON `{"code":"SUCCESS"}`、支付宝纯文本 `success`；失败一律 HTTP 500 让渠道重试。
+- 理由：验证前不信任任何字段；应答格式错会让渠道无限重试或误判成功。
+- 状态：已生效。
+
+## D-162 后台支付订单只读，权限复用 subscription:read
+
+- 背景：后台需要一个「支付订单」列表排查对账，但支付本身不应在后台被手工改状态（否则绕过渠道回调、可伪造已付）。
+- 决策：只提供 `GET /admin/payments/orders` 与 `/admin/payments/orders/{orderNo}`，权限复用 `subscription:read`，只展示订单/金额/渠道流水号，不展示渠道密钥。**不提供任何后台改单/补单端点**。
+- 理由：支付状态只能由渠道回调驱动；后台只读避免「人工造已付」与对账黑洞。
+- 状态：已生效。
+
+## D-163 出站 HTTP 收敛到 HttpTransport 端口，符合 AR-08
+
+- 背景：渠道适配器最初直接 `java.net.http.HttpClient`，被 `ArchitectureTest` AR-08（gateway 模块外禁止直连 HttpClient）拦下（6 处违规）。
+- 决策：新增 `com.diewei.common.port.HttpTransport`（`post/get → Response(status, body)`）端口，实现 `JdkHttpTransport` 放 `diewei-gateway/http`（`@Component`），渠道适配器构造器注入该端口。
+- 理由：既守住架构单向依赖（出站 HTTP 只在 gateway 模块），又能让渠道适配器在 `diewei-security` 里复用统一连接池/超时；未来加代理、重试、埋点只改一个实现。
+- 状态：已生效。

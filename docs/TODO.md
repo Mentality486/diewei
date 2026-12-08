@@ -465,3 +465,18 @@
 - [ ] 记忆待确认阈值是否采用 0.75
 - [ ] 媒体保留期默认天数
 - [x] ~~是否需要第一阶段就做数据导出（AC-AUTH-16 工作量不小）~~ → **2026-12-08 已做**（D-153，用户 m08416「都做继续」）：异步导出端点 + handler + App 页已落地（见 B2）
+
+
+### 阶段 6 支付通道补批：微信/支付宝（2026-12-08）
+
+- [x] 迁移 V14 `payment_order`（订单状态机 + 幂等键唯一索引）
+- [x] `PaymentGateway` 端口 + 微信 `WechatPayGateway` / 支付宝 `AlipayGateway`（RSA-SHA256 / RSA2 签名、AES-256-GCM 解密）
+- [x] `HttpTransport` 端口 + `JdkHttpTransport`（AR-08）
+- [x] `PaymentOrderService` 下单 / 查单 / 回调激活订阅（先 expire 旧 ACTIVE 再 insert）
+- [x] 用户端点 3 + 回调端点 2 + 后台只读端点 2；错误码 1709/1710
+- [x] admin-web「支付订单」页 + `api/payments.ts`
+- [x] `payment_mock.py` + `gate_payment_e2e.sh`（PASS=29 FAIL=0）
+- [ ] **P1 真实商户参数**：微信 mchId/appId/APIv3Key/商户私钥/平台证书、支付宝 appId/应用私钥/支付宝公钥（需用户提供），否则只有 mock 验证
+- [ ] **P2 周期发放额度**：激活订阅后接入额度发放器（本批故意不发，避免月中升级叠加整月）
+- [ ] **P2 App 端下单页**：需在 App 会话接线 `POST /subscription/orders` + 扫码/跳转
+- [ ] **P3 退款/对账**：无退款端点，对账靠后台只读列表人工核

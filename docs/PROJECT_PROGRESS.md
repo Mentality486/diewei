@@ -1686,6 +1686,59 @@ POST /account/deletion-request (202)
 
 ---
 
+## 五之二十四、阶段 6 支付通道补批：微信 / 支付宝下单与回调（2026-12-08）
+
+> 用户需求（m25334）：「支付通道接微信、支付宝 完善然后 打开 web 端我看一下」。本批把「支付未接」从事先登记的 `1706` 诚实拒绝，推进到**真实可用的下单 → 渠道回调 → 订阅激活**闭环；本机无商户号/证书，故用自带 mock 渠道做端到端验证，生产只需填 `diewei.payment.*`。
+
+### 5x.1 范围与规模
+
+| 项 | 数量 |
+| --- | --- |
+| 新增 Java 文件 | 17（common 2 / domain 3 / security 5 / application 2 / api 4 / admin 1） |
+| 新增迁移 | 1（`V14__payment_order.sql`，迁移 13 → 14 份） |
+| 新增索引 / 约束 | 4 索引（`ux_payment_order_no`、`ux_payment_order_idem`、`ix_payment_order_user`、`ix_payment_order_status`）+ 4 CHECK |
+| 新增端点 | 7（用户下单 / 我的订单列表 / 订单详情；`notify/wechat`、`notify/alipay`；后台订单列表 / 详情） |
+| 新增错误码 | 2（1709 `PAYMENT_CHANNEL_UNAVAILABLE` 503、1710 `PAYMENT_ORDER_NOT_FOUND` 404） |
+| 契约 | 接口 161 → **168** / schema 225 → **230** / 错误码 113 → **115** |
+| 新增测试 | `PaymentCryptoTest`（3 用例：RSA 签名验签往返、AES-256-GCM 往返 + 错误 AAD 拒绝、密钥文件缺失拒绝） |
+| 新增脚本 | `database/scripts/payment_mock.py`（本地微信/支付宝 mock 网关 + 回调构造）、`database/scripts/gate_payment_e2e.sh`（端到端 29 条断言） |
+| 前端 | `api/payments.ts` + `views/payments/PaymentOrdersView.vue` + 路由「支付订单」 |
+
+### 5x.2 架构
+
+- **端口/适配器**：`com.diewei.common.port.PaymentGateway`（`channel()` / `available()` / `createOrder(CreateOrderCommand)` / `verifyNotify(headers, body)`），实现放 `diewei-security`（与 `S3StorageGateway` 同层，D-101 纪律），由 `PaymentConfiguration` 按 `diewei.payment.<channel>.enabled` 条件装配。
+- **HTTP 出站收敛到端口**：`HttpTransport`（common 端口）+ `JdkHttpTransport`（gateway 模块 `@Component`）：两个渠道适配器不再直接 `java.net.http.HttpClient`，符合 **AR-08**（gateway 模块外禁止直连 HttpClient）。
+- **订单状态机**：`CREATED → PAID | CLOSED | FAILED`，`markPaid` 只允许自 `CREATED` 迁移（并发/重复回调幂等：已 `PAID` 视为成功让渠道停止重试，已关闭则拒绝）。
+- **下单先打渠道、后落库**：`gateway.createOrder` 成功才 `insert(CREATED)`；渠道异常则在独立事务里落一张 `FAILED` 单 + 失败审计再抛 `1709`（**失败也留痕**，D-132 纪律）。
+- **回调事务**：验签 → 订单存在性 → 渠道一致 → 金额一致（不符则关闭 + 独立审计）→ `markPaid` → 激活订阅（先 `expire` 旧 `ACTIVE` 再 `insert` 新 `ACTIVE`）→ 审计 `payment.paid`，全程一个事务。
+- **回调应答按渠道渲染**：微信成功 `{"code":"SUCCESS","message":"成功"}`、失败 HTTP 500 `{"code":"FAIL"}`；支付宝成功纯文本 `success`、失败 500 `failure`。回调 body 用 `readBody(HttpServletRequest)` 读原始流（避免 form 被转换器吃掉导致验签串不一致）。
+- **不即时发额度**：下单/激活只改订阅，`quota` 走既有周期发放（避免月中升级拿整月叠加），登记 TODO。
+
+### 5x.3 安全与诚实
+
+- **回调公开但必须验签**：两个 `notify` 路径进 `PUBLIC_PATHS`（渠道服务器无我方 token），但 `verifyNotify` 对微信做 RSA-SHA256 平台签名校验 + AES-256-GCM 解密 `resource`，对支付宝做 RSA2 验签；验签失败只 `warn` 并回失败应答，**不落任何状态**。
+- **渠道不可用诚实拒绝**：未配置/未启用的渠道下单直接 `1709`（HTTP 503）并回已配置通道列表；**不伪造支付成功、不生成假流水**。
+- **后台只读**：`GET /admin/payments/orders*` 权限复用 `subscription:read`，只展示订单/金额/渠道流水号，不展示渠道密钥。
+
+### 5x.4 验证
+
+- `mvn -o -B test`：BUILD SUCCESS（含 `ArchitectureTest` 8/8、`PaymentCryptoTest` 3/3）。
+- `mvn -o -B -DskipTests clean package`：jar `diewei-boot-1.0.0-SNAPSHOT.jar` **96495229** 字节。
+- `bash database/scripts/gate_payment_e2e.sh` → **`PASS=29 FAIL=0` `PAYMENT_E2E_PASSED`**：微信/支付宝各跑「下单（金额 3900 分）→ mock 渠道构造真签名回调 → 我方回调 200 → 订单 PAID → 订阅 PRO/ACTIVE/MONTHLY → 落库渠道正确」；后台订单列表 HTTP 200；非法渠道 `503 + 1709`。
+- `pnpm build`：0 TS 错误（新增支付订单页 chunk 正常产出）。
+
+### 5x.5 本批实测缺陷（都已修）
+
+1. **`sanitizeJson` 把非法 JSON 当合法**：它 `try { readTree(raw); return raw }`，但 `JsonSupport.readTree` 对非法 JSON **返回 null 而非抛异常** → 支付宝 `form-urlencoded` 回调原文被塞进 `raw_notify::jsonb` → `invalid input syntax for type json`（500）。改为判空 + 包成 `{"raw": ...}`。
+2. **微信 APIv3 密钥口径**：`aesGcmDecrypt` 要求 32 字节（UTF-8），mock/e2e 生成的是 64 位 hex → 解密直接失败。统一为 32 位 ASCII 字符串。
+3. **AR-08 架构门禁拦截**：渠道适配器直连 `HttpClient`（6 处违规）→ 抽出 `HttpTransport` 端口 + `JdkHttpTransport` 实现。
+
+### 5x.6 决策与出口
+
+- 决策：D-160（支付网关端口+适配器分离）/ D-161（回调公开 + 强制验签 + 按渠道渲染应答）/ D-162（后台订单只读复用 `subscription:read`）/ D-163（`HttpTransport` 端口收敛出站 HTTP）。
+- 出口条件：下单/回调/激活闭环 e2e 全绿；jar 与前端构建通过；三端演示可访问；契约与治理文档同步。
+- **下一步 / 待用户提供**：真实微信（mchId / appId / APIv3Key / 商户私钥 / 平台证书）与支付宝（appId / 应用私钥 / 支付宝公钥）商户参数才能对接生产；App 端下单页需在 App 会话接线（本批只做了 admin-web 与 API）；周期发放额度接入 `quota` 发放器。
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
