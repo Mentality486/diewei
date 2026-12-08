@@ -18,6 +18,7 @@ import com.diewei.domain.system.entity.MailSendLog;
 import com.diewei.domain.system.mapper.MailSendLogMapper;
 import com.diewei.domain.user.entity.AppUser;
 import com.diewei.domain.user.mapper.AppUserMapper;
+import com.diewei.domain.user.mapper.UserSessionMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -90,6 +91,7 @@ public class AdminAccountService {
     private final AppUserMapper appUserMapper;
     private final RoleMapper roleMapper;
     private final UserRoleMapper userRoleMapper;
+    private final UserSessionMapper userSessionMapper;
     private final PasswordHasher passwordHasher;
     private final MailSender mailSender;
     private final MailSendLogMapper mailSendLogMapper;
@@ -155,6 +157,16 @@ public class AdminAccountService {
         }
 
         Instant now = clock.instant();
+
+        // R-OPS-02：未接入 SMTP 时 sendInvite=true 会把账号建成功、口令却发不出去，
+        // 结果是一个「谁都不知道密码」的账号——运营以为开通成功，新管理员永远登不进来。
+        // 与其静默制造这种账号，不如明确拒绝，让运营改走 sendInvite=false + 重置口令那条受控路径。
+        if (request.inviteByDefault() && !mailSender.isDeliverable()) {
+            throw new BizException(ErrorCode.ADMIN_ONBOARDING_UNAVAILABLE,
+                    "邮件通道未接入（未配置 diewei.mail.*），无法下发初始密码；"
+                            + "请改用 sendInvite=false 建号后再调用「重置初始口令」接口");
+        }
+
         String initialPassword = newInitialPassword();
 
         AppUser admin = new AppUser();
@@ -205,7 +217,59 @@ public class AdminAccountService {
         return AdminAuthViews.toAccountDto(forInvite, sortedCodes);
     }
 
-    // ------------------------------------------------------------------ 更新
+    // ------------------------------------------------------------------ 重置初始口令
+
+    /**
+     * 重置某个管理员的初始口令（{@code POST /api/v1/admin/admins/{id}/reset-password}，R-OPS-02）。
+     *
+     * <p><b>为什么需要这个端点</b>：新建接口按契约「初始密码通过邮件发送、不经接口返回」。
+     * 但本环境 SMTP 未接入（{@code MailSender.isDeliverable()=false}）时那条路走不通，
+     * 加上 {@link #create} 会拒绝 {@code sendInvite=true}，管理员就只剩「建号但拿不到口令」一条死路。
+     * 本端点补上受控通道：超级管理员为下属生成一次性口令，<b>在响应里返回明文</b>，由超管当面/安全渠道转交。
+     *
+     * <p><b>为什么这里可以返回明文，而 create 不可以</b>：这是两个不同的动作。
+     * create 是「系统自动开户」，口令若出现在响应体就会被写进各种日志与代理缓存；
+     * 而本端点是「超管主动重置」，调用者本身就是能管理该账号的人，返回的是一次性凭证，
+     * 用完即改——返回明文是这类运维动作的常规做法。两者都以 {@code admin:write} 权限 + 必填 reason + 审计兜底。
+     *
+     * <p><b>重置必须吊销该管理员全部会话</b>：旧口令被换掉后，旧会话里的令牌仍然有效，
+     * 不吊销等于「改了密码但对方还能继续用」。这里传 {@code keepSessionId=null} 全吊销——
+     * 重置是超管发起的，不该替被重置者保留任何一条他可能已经泄露的会话。
+     */
+    @Transactional
+    public AdminAuthViews.AdminPasswordResetView resetPassword(Long adminId, String reason, Long actorId) {
+        String why = requireReason(reason);
+        if (adminId == null) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "管理员 id 不能为空");
+        }
+        AppUser target = appUserMapper.findById(adminId);
+        if (target == null || !target.isAdmin()) {
+            throw new BizException(ErrorCode.NOT_FOUND, "管理员不存在：id=" + adminId, Map.of("id", adminId));
+        }
+
+        Instant now = clock.instant();
+        String initialPassword = newInitialPassword();
+        // resetAdminPassword 在改哈希的同时清零失败计数、解除锁定：
+        // 被锁定的管理员正是最需要重置口令的那批人，只改密码不解锁等于没救回来。
+        appUserMapper.resetAdminPassword(target.getId(), passwordHasher.encode(initialPassword), now);
+        int revoked = userSessionMapper.revokeAllOfUser(target.getId(), null, "ADMIN_PASSWORD_RESET", now);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("username", target.getUsername());
+        detail.put("revokedSessions", revoked);
+        detail.put("mailed", mailSender.isDeliverable());
+        adminAudit.record(null, actorId, actorNameOf(actorId), "ADMIN_PASSWORD_RESET", "admin", target.getId(),
+                AuditLog.RESULT_SUCCESS, "重置管理员初始口令", detail);
+
+        // 有真实 SMTP 时顺手也发一封（口令落 mail_send_log，正文不落日志）；没有时明文只在响应里。
+        if (mailSender.isDeliverable()) {
+            afterCommit(() -> sendPasswordResetMail(target, initialPassword, now));
+        }
+        log.info("管理员初始口令已重置：adminId={} 吊销会话={} 原因长度={}", target.getId(), revoked, why.length());
+        return new AdminAuthViews.AdminPasswordResetView(target.getUsername(), initialPassword);
+    }
+
+
 
     /**
      * 修改管理员（{@code PATCH /api/v1/admin/admins/{id}}）。
@@ -481,7 +545,7 @@ public class AdminAccountService {
             log.error("管理员初始口令邮件发送失败：adminId={} 原因={}", admin.getId(), ex.toString());
             result = new MailSender.SendResult("UNKNOWN", "FAILED", null, ex.toString());
         }
-        recordMailLog(admin, subject, result, now);
+        recordMailLog(admin, "OTHER", subject, result, now);
         if (result == null || !"SENT".equals(result.sendStatus())) {
             log.warn("管理员初始口令未投递成功（SMTP 未接入，TBD-06）：adminId={} username={}"
                             + "；该账号在邮件通道接入前无法登录，需由运维重置",
@@ -489,16 +553,45 @@ public class AdminAccountService {
         }
     }
 
+    /**
+     * 重置口令邮件（有真实 SMTP 时才会被调用）。
+     *
+     * <p>{@code mailType} 用 {@code RESET_PASSWORD}——{@code ck_mail_type} 已允许该值，
+     * 不必为管理员场景新造类型。正文同样含一次性口令，故只在通道可投递时才发。
+     */
+    private void sendPasswordResetMail(AppUser admin, String initialPassword, Instant now) {
+        String subject = "迭未管理后台 · 初始口令已重置";
+        String body = "您好 " + admin.getDisplayName() + "：\n\n"
+                + "您的管理后台登录口令已被超级管理员重置。\n"
+                + "登录名：" + admin.getUsername() + "\n"
+                + "新的初始密码：" + initialPassword + "\n"
+                + "首次登录后请立即在「我的 - 修改密码」中更换。\n\n"
+                + "迭未 DIEWEI";
+        MailSender.SendResult result;
+        try {
+            result = mailSender.send(new MailSender.MailMessage(
+                    admin.getEmail(), MailSendLog.TYPE_RESET_PASSWORD, subject, body));
+        } catch (RuntimeException ex) {
+            log.error("管理员重置口令邮件发送失败：adminId={} 原因={}", admin.getId(), ex.toString());
+            result = new MailSender.SendResult("SMTP", "FAILED", null, ex.toString());
+        }
+        recordMailLog(admin, MailSendLog.TYPE_RESET_PASSWORD, subject, result, now);
+        if (result == null || !"SENT".equals(result.sendStatus())) {
+            log.warn("管理员重置口令邮件未投递成功：adminId={}（明文已在响应中返回，由超管转交）", admin.getId());
+        }
+    }
+
     /** 落 {@code mail_send_log}；写日志失败只 warn，不能因此判定「创建失败」。 */
-    private void recordMailLog(AppUser admin, String subject, MailSender.SendResult result, Instant now) {
+    private void recordMailLog(AppUser admin, String mailType, String subject,
+                               MailSender.SendResult result, Instant now) {
         try {
             MailSendLog entry = new MailSendLog();
             entry.setTenantId(null);
             entry.setUserId(admin.getId());
             entry.setToEmail(admin.getEmail());
-            // ck_mail_type 只允许 VERIFY_EMAIL/RESEND_VERIFICATION/RESET_PASSWORD/ACCOUNT_DELETION/OTHER，
-            // 管理员邀请没有专属类型，只能落到 OTHER。
-            entry.setMailType("OTHER");
+            // ck_mail_type 只允许 VERIFY_EMAIL/RESEND_VERIFICATION/RESET_PASSWORD/ACCOUNT_DELETION/OTHER。
+            // 管理员邀请没有专属类型落 OTHER；重置口令落 RESET_PASSWORD。由调用方传入。
+            entry.setMailType(mailType);
             entry.setSubject(subject);
             entry.setProvider(result == null ? MailSendLog.PROVIDER_LOG : result.provider());
             entry.setMessageId(result == null ? null : result.messageId());

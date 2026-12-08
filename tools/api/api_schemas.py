@@ -1580,6 +1580,13 @@ add(O("AdminUpdateRequest", "更新管理员账号", [
     F("status", "string", "状态", enum=["ACTIVE", "DISABLED"], req=False),
     F("reason", "string", "操作原因，≥5 字符（必填，进审计）", min=5, max=500),
 ]))
+add(O("AdminPasswordResetRequest", "重置管理员初始口令（仅超级管理员，需填原因）", [
+    F("reason", "string", "操作原因，≥5 字符（必填，进审计）", min=5, max=500),
+]))
+add(O("AdminPasswordResetResponse", "重置口令结果：一次性初始口令（明文，仅本端点返回，须当面/安全渠道转交）", [
+    F("username", "string", "被重置管理员的登录名"),
+    F("initialPassword", "string", "新的一次性初始口令（24 位随机串，首次登录后应立即更换）"),
+]))
 add(O("PlanUpsertRequest", "新建/更新套餐（code 创建后不可改）", [
     F("code", "string", "套餐 code", req=False, max=32),
     F("name", "string", "名称", req=False, max=64),

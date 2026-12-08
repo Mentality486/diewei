@@ -262,6 +262,32 @@ check "降级自己先报 2006（不能改自己）" "2006" "$(b '["code"]')"
 check "被拒后超管仍是 SUPER_ADMIN（拒绝没有副作用）" "1" \
   "$(psql "SELECT count(*) FROM user_role ur JOIN role r ON r.id=ur.role_id WHERE ur.user_id=$SU_ID AND r.code='SUPER_ADMIN' AND ur.deleted_at IS NULL")"
 
+echo "--- 重置初始口令 + 邮件未接入时的 2014 守卫（R-OPS-02） ---"
+# 邮件未接入（默认 enabled=false）时：默认 sendInvite=true 必须被 2014 拦下，
+# 绝不能静默造出「账号建好、口令发不出去、谁也登不进去」的死账号。
+req POST /api/v1/admin/admins \
+  "{\"username\":\"mail$STAMP\",\"displayName\":\"默认邀请\",\"email\":\"mail$STAMP@diewei.local\",\"roleCodes\":[\"AUDITOR\"]}"
+check "邮件未接入时默认 sendInvite 建号报 2014" "2014" "$(b '["code"]')"
+check "2014 用 HTTP 503" "503" "$HTTP"
+check "2014 未落库（没有留下死账号）" "0" \
+  "$(psql "SELECT count(*) FROM app_user WHERE username='mail$STAMP'")"
+req POST "/api/v1/admin/admins/$AID/reset-password" '{"reason":"x"}'
+check "重置口令 reason 过短报 2012" "2012" "$(b '["code"]')"
+req POST /api/v1/admin/admins/99999999/reset-password '{"reason":"冒烟重置不存在的管理员"}'
+check "重置不存在管理员报 1004" "1004" "$(b '["code"]')"
+req POST "/api/v1/admin/admins/$AID/reset-password" '{"reason":"冒烟验证重置初始口令返回一次性明文"}'
+check "重置口令 200" "200" "$HTTP"
+check "重置口令 code=0" "0" "$(b '["code"]')"
+check "重置口令返回被重置者的 username" "$AUSER" "$(b '["data"]["username"]')"
+NEWPW=$(b '["data"]["initialPassword"]')
+check_true "重置口令返回了非空初始口令" "$([ -n "$NEWPW" ] && [ "$NEWPW" != "None" ] && echo True || echo False)"
+check "初始口令长度 24" "24" "$(printf '%s' "$NEWPW" | wc -c | tr -d ' ')"
+# 真正的验收：拿返回的明文真能登录（否则只是回显了一个没写进库的字符串）
+req POST /api/v1/admin/auth/login "{\"username\":\"$AUSER\",\"password\":\"$NEWPW\"}"
+check "用重置后的口令能登录 code=0" "0" "$(b '["code"]')"
+check_true "登录拿到 accessToken" \
+  "$(A=$(b '["data"]["accessToken"]'); [ -n \"$A\" ] && [ \"$A\" != \"None\" ] && echo True || echo False)"
+
 req GET '/api/v1/admin/admins?page=1&size=20'
 check "管理员列表 code=0" "0" "$(b '["code"]')"
 check "列表至少有 2 个（超管 + 新建的）" "True" \
@@ -642,6 +668,29 @@ check "测试结果带 latencyMs" "True" \
 # replyPreview 只在真拿到回答时才该有值；ok=false 时不强制（否则超时场景会连带误报）
 check "测试结果带 replyPreview（仅 ok=true 时要求）" "True" \
   "$([ "$MODEL_TEST_OK" != "True" ] && echo True || (b '["data"]["replyPreview"]' | grep -qv 'None' && echo True || echo False))"
+
+# R-EXT-09：EMBEDDING 类模型必须走 embeddings 探活，而不是发对话请求（旧实现的缺陷）。
+# 本环境无 embedding 上游，预期 ok=false 并带真实上游摘要；关键断言是「确实走了 embed 分支」：
+#   ok=true  -> replyPreview 以 'embedding' 开头（只有新分支这么写）
+#   ok=false -> 有 normalizedError 或 rawError（结论可用，不是空壳）
+EMB_ID=$(psql "SELECT id FROM model_definition WHERE model_type='EMBEDDING' AND deleted_at IS NULL ORDER BY id LIMIT 1" | tr -d ' ')
+if [ -n "$EMB_ID" ]; then
+  req POST "/api/v1/admin/models/$EMB_ID/test" '{"prompt":"health-probe","credentialMode":"PLATFORM"}'
+  check "embedding 模型测试 code=0（接口返回结论而非报错）" "0" "$(b '["code"]')"
+  check "embedding 测试走 embed 分支（ok=true 预览含 embedding / ok=false 有错误摘要）" "True" \
+    "$(python3 -c "
+import json
+d = json.load(open('/tmp/_sa_body.json'))['data']
+ok = d.get('ok')
+good = isinstance(ok, bool) and (
+    (ok and str(d.get('replyPreview', '')).startswith('embedding'))
+    or ((not ok) and (d.get('normalizedError') or d.get('rawError')))
+)
+print('True' if good else 'False')
+")"
+else
+  echo "SKIP  库里没有 EMBEDDING 类型模型"
+fi
 
 echo
 echo "=== 17 模型失败记录 ==="

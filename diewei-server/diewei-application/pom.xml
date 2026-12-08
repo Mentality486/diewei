@@ -58,6 +58,27 @@
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
     </dependency>
+    <!--
+      邮件：Jakarta Mail API + Eclipse Angus 实现。
+
+      为什么不用 spring-boot-starter-mail：本地 Maven 仓库里它的 3.3.x 版本不存在
+      （只有 2.6~2.7、3.1~3.2、3.5.x），且本机无外网拉取，直接引 starter 会让
+      `mvn -o package` 解析失败。而 Spring Boot 3.3.13 的 BOM 已经管理了
+      `jakarta.mail:jakarta.mail-api:2.1.3` 与 `org.eclipse.angus:jakarta.mail:2.0.3`
+      这两个坐标（本地都有 jar），所以这里不写 version、也不引 starter。
+
+      为什么 angus 用 runtime scope：编译期只需 API（jakarta.mail.*），实现类
+      （org.eclipse.angus.mail.smtp.SMTPTransport）只在运行期经 ServiceLoader 被发现。
+    -->
+    <dependency>
+      <groupId>jakarta.mail</groupId>
+      <artifactId>jakarta.mail-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.angus</groupId>
+      <artifactId>jakarta.mail</artifactId>
+      <scope>runtime</scope>
+    </dependency>
     <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>

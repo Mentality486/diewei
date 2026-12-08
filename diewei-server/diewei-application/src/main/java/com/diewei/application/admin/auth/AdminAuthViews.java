@@ -101,6 +101,22 @@ public final class AdminAuthViews {
     }
 
     /**
+     * 重置某个管理员初始口令的请求（{@code POST /api/v1/admin/admins/{id}/reset-password}，R-OPS-02）。
+     *
+     * <p>{@code reason} 必填（≥5 字），进审计——重置口令是敏感操作，必须留下「谁为什么重置」。
+     */
+    public record AdminPasswordResetRequest(String reason) {
+    }
+
+    /**
+     * 重置口令的响应：一次性初始口令<b>明文</b>，仅此端点返回（create 仍按契约不返回）。
+     *
+     * <p>调用方是超级管理员本人，代理/日志层面也应避免缓存该响应（措辞上「一次性」提示前端只展示不回填）。
+     */
+    public record AdminPasswordResetView(String username, String initialPassword) {
+    }
+
+    /**
      * 由实体与角色码拼装 {@code AdminMeDto}。
      *
      * <p>{@code username} 在 V13 之前是 NULL，这里兜底成显示名或邮箱本地部分：

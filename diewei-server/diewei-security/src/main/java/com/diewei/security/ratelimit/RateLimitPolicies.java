@@ -285,6 +285,7 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/usage/by-model", "usage.read");
         m.put("GET /api/v1/usage/summary", "usage.read");
         m.put("PATCH /api/v1/admin/admins/*", "admin.write");
+        m.put("POST /api/v1/admin/admins/*/reset-password", "admin.write");
         m.put("GET /api/v1/admin/audit-logs/*", "admin.read");
         m.put("POST /api/v1/admin/deletion-requests/*/execute", "admin.write");
         m.put("GET /api/v1/admin/jobs/*", "admin.read");

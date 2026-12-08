@@ -3069,6 +3069,37 @@ curl -X PATCH 'http://127.0.0.1:8080/api/v1/admin/admins/{id}' \
 
 常见错误：`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`、`2006 ADMIN_CANNOT_MODIFY_SELF`、`2007 ADMIN_LAST_SUPER_ADMIN`、`1004 NOT_FOUND`。
 
+## POST `/api/v1/admin/admins/{id}/reset-password`
+
+重置管理员初始口令。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/admin/admins/{id}/reset-password' \
+  -H 'Authorization: Bearer <ADMIN_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d' \
+  -H 'Content-Type: application/json' \
+  -d '{"reason": "string"}'
+```
+
+请求体（`AdminPasswordResetRequest`，仅列必填字段）：
+
+```json
+{
+  "reason": "string"
+}
+```
+
+成功响应 `data`（`AdminPasswordResetResponse`）：
+
+```json
+{
+  "username": "string",
+  "initialPassword": "string"
+}
+```
+
+常见错误：`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`、`1004 NOT_FOUND`、`2012 REASON_REQUIRED`。
+
 ## GET `/api/v1/admin/roles`
 
 角色列表。

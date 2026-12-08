@@ -58,8 +58,8 @@ public class AdminController {
      * 新建管理员，返回 201。
      *
      * <p>初始密码由服务端生成并发邮件，本接口不接收密码字段；
-     * SMTP 未接入时（TBD-06）新账号在邮件通道打通前无法登录，
-     * 这一点在 {@code AdminAccountService} 里有明确日志，不在此处伪造成功。
+     * <b>SMTP 未接入时若 {@code sendInvite=true}（缺省）直接报 2014</b>，而不是
+     * 建一个「谁都不知道口令」的账号——运营应改走 {@code sendInvite=false} + 下面的重置口令端点。
      */
     @PostMapping
     @RequirePermission(PermissionCode.ADMIN_WRITE)
@@ -68,6 +68,20 @@ public class AdminController {
         AdminAuthViews.AdminAccountDto created =
                 adminAccountService.create(request, currentAdminId());
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(created));
+    }
+
+    /**
+     * 重置某个管理员的初始口令（R-OPS-02）。
+     *
+     * <p>唯一的「在响应里返回口令」的端点：超级管理员为下属生成一次性口令，当面/安全渠道转交，
+     * 补上 SMTP 未接入时「建了号却拿不到口令」的空档。重置会吊销该管理员全部会话，需 {@code reason} 进审计。
+     */
+    @PostMapping("/{id}/reset-password")
+    @RequirePermission(PermissionCode.ADMIN_WRITE)
+    public ApiResponse<AdminAuthViews.AdminPasswordResetView> resetPassword(
+            @PathVariable Long id,
+            @RequestBody AdminAuthViews.AdminPasswordResetRequest request) {
+        return ApiResponse.ok(adminAccountService.resetPassword(id, request.reason(), currentAdminId()));
     }
 
     /**

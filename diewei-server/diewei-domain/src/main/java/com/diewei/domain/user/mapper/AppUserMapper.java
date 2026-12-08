@@ -260,4 +260,28 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
     int updateAdminPasswordHash(@Param("id") Long id,
                                 @Param("passwordHash") String passwordHash,
                                 @Param("now") Instant now);
+
+    /**
+     * 重置管理员口令（R-OPS-02）：改哈希的同时清零失败计数、解除锁定。
+     *
+     * <p><b>为什么不直接用 {@link #updateAdminPasswordHash}</b>：被锁定的管理员恰恰是最需要
+     * 重置口令的人，只改哈希不解锁，重置完对方还是登不进来，等于没救。把「改密 + 解锁」
+     * 收进一条语句，避免调用方忘了解锁这一步。
+     *
+     * <p>{@code WHERE user_type='ADMIN'} 是越权守卫：多这一列判定，杜绝「拿错 id 顺手把某个
+     * 端用户密码改了」。{@code deleted_at IS NULL} 手写 SQL 不受 {@code @TableLogic} 管辖，必须自己写。
+     */
+    @Update("""
+            UPDATE app_user
+               SET password_hash       = #{passwordHash},
+                   failed_login_count  = 0,
+                   locked_until        = NULL,
+                   updated_at          = #{now}
+             WHERE id = #{id}
+               AND user_type = 'ADMIN'
+               AND deleted_at IS NULL
+            """)
+    int resetAdminPassword(@Param("id") Long id,
+                           @Param("passwordHash") String passwordHash,
+                           @Param("now") Instant now);
 }

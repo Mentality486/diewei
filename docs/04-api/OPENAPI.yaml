@@ -7188,7 +7188,7 @@ paths:
       tags:
       - 后台认证
       summary: 新建管理员账号
-      description: '**必须指定角色**；初始密码通过邮件发送（不在此接口返回）。
+      description: '**必须指定角色**；初始密码通过邮件发送（不在此接口返回）。**邮件通道未接入时 sendInvite=true 报 2014**（改用 sendInvite=false 建号后再调『重置初始口令』接口）。
 
 
         **权限要求**：`admin:write`'
@@ -7242,6 +7242,8 @@ paths:
           $ref: '#/components/responses/Error403'
         '409':
           $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
   /api/v1/admin/admins/{id}:
     patch:
       operationId: patch_admin_admins_id
@@ -7311,6 +7313,73 @@ paths:
           $ref: '#/components/responses/Error404'
         '409':
           $ref: '#/components/responses/Error409'
+  /api/v1/admin/admins/{id}/reset-password:
+    post:
+      operationId: post_admin_admins_id_reset_password
+      tags:
+      - 后台认证
+      summary: 重置管理员初始口令
+      description: '超级管理员为下属生成一次性初始口令并**在响应中返回**（仅此端点；新建接口仍不返回）。重置后该管理员全部会话被吊销。需 reason 进审计。
+
+
+        **权限要求**：`admin:write`'
+      security:
+      - adminAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 资源 ID
+        schema:
+          type: integer
+          format: int64
+      - $ref: '#/components/parameters/X-Request-Id'
+      requestBody:
+        required: true
+        description: 重置管理员初始口令（仅超级管理员，需填原因）
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPasswordResetRequest'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/AdminPasswordResetResponse'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /api/v1/admin/roles:
     get:
       operationId: get_admin_roles
@@ -15247,6 +15316,30 @@ components:
           description: 操作原因，≥5 字符（必填，进审计）
       required:
       - reason
+    AdminPasswordResetRequest:
+      type: object
+      description: 重置管理员初始口令（仅超级管理员，需填原因）
+      properties:
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 500
+          description: 操作原因，≥5 字符（必填，进审计）
+      required:
+      - reason
+    AdminPasswordResetResponse:
+      type: object
+      description: 重置口令结果：一次性初始口令（明文，仅本端点返回，须当面/安全渠道转交）
+      properties:
+        username:
+          type: string
+          description: 被重置管理员的登录名
+        initialPassword:
+          type: string
+          description: 新的一次性初始口令（24 位随机串，首次登录后应立即更换）
+      required:
+      - username
+      - initialPassword
     PlanUpsertRequest:
       type: object
       description: 新建/更新套餐（code 创建后不可改）
@@ -15981,7 +16074,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Error503:
-      description: 1008 SERVICE_UNAVAILABLE；1611 MODEL_CIRCUIT_OPEN；1806 ASR_NOT_CONFIGURED；1807 TTS_NOT_CONFIGURED
+      description: 1008 SERVICE_UNAVAILABLE；1611 MODEL_CIRCUIT_OPEN；1806 ASR_NOT_CONFIGURED；1807 TTS_NOT_CONFIGURED；2014 ADMIN_ONBOARDING_UNAVAILABLE
       headers:
         X-Request-Id:
           description: 请求追踪 ID

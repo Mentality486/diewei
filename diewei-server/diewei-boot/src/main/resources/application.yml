@@ -218,6 +218,21 @@ diewei:
     presign-get-ttl: ${DIEWEI_S3_GET_TTL:10m}
     # 32MB 上限是「一次性读进内存」的保护线（解析 PDF 时会整个读入）。
     max-object-bytes: ${DIEWEI_S3_MAX_BYTES:33554432}
+  # 真实 SMTP 通道（SmtpMailProperties，R-OPS-02 / TBD-06）。
+  # 默认关闭：本机没有 SMTP 服务，开发态用 LoggingMailSender 兜底（只记 mail_send_log，不真实投递）。
+  # 一旦 enabled=true 且 host/from 齐备，SmtpMailSenderConfig 装配真实实现，LoggingMailSender 自动让位。
+  mail:
+    enabled: ${DIEWEI_MAIL_ENABLED:false}
+    host: ${DIEWEI_MAIL_HOST:}
+    port: ${DIEWEI_MAIL_PORT:587}
+    username: ${DIEWEI_MAIL_USER:}
+    password: ${DIEWEI_MAIL_PASSWORD:}
+    from: ${DIEWEI_MAIL_FROM:}
+    from-name: ${DIEWEI_MAIL_FROM_NAME:迭未 DIWEI}
+    starttls: ${DIEWEI_MAIL_STARTTLS:true}
+    ssl: ${DIEWEI_MAIL_SSL:false}
+    connect-timeout-ms: ${DIEWEI_MAIL_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${DIEWEI_MAIL_READ_TIMEOUT_MS:5000}
 
 logging:
   level:

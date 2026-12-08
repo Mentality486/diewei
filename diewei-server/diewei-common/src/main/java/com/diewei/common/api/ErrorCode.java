@@ -706,7 +706,13 @@ public enum ErrorCode {
      * 红线（C7/D-011）：任何后台接口都不得返回聊天/记忆/文档正文。此码表示请求触达了被禁止的字段。
      * <p>分段：管理后台；框架级，由全局异常处理器统一产出。
      */
-    CONTENT_ACCESS_FORBIDDEN("2013", HttpStatus.FORBIDDEN, "后台不得读取用户内容", false);
+    CONTENT_ACCESS_FORBIDDEN("2013", HttpStatus.FORBIDDEN, "后台不得读取用户内容", false),
+
+    /**
+     * 新建管理员时 sendInvite=true 但邮件通道未接入（diewei.mail.* 未配置），无法下发初始密码。改用 sendInvite=false 建号后再调用『重置初始口令』接口下发。
+     * <p>分段：管理后台；接口级，需在接口 errors 中登记。
+     */
+    ADMIN_ONBOARDING_UNAVAILABLE("2014", HttpStatus.SERVICE_UNAVAILABLE, "管理员开通通道不可用", false);
 
     private final String code;
     private final HttpStatus httpStatus;

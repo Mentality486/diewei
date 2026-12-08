@@ -404,6 +404,13 @@ public class AdminModelService {
                 false,
                 Map.of());
 
+        // R-EXT-09：EMBEDDING 类模型必须用 embeddings 探活，不能发对话请求。
+        // 此前这里对 embedding 模型也构造 ChatRequest——上游要么报「没有这个对话模型」，
+        // 要么返回一个看似正常却毫无意义的对话结果，管理员据此判断「这个向量模型能用」是错的。
+        if (ModelDefinition.TYPE_EMBEDDING.equals(model.getModelType())) {
+            return testEmbedding(route, model, provider, credentialMode, prompt, adminId);
+        }
+
         long started = System.nanoTime();
         AdminModelViews.ModelTestResultView result;
         try {
@@ -445,6 +452,57 @@ public class AdminModelService {
     // =========================================================================
     // 内部：组装、能力替换、默认唯一
     // =========================================================================
+
+    /**
+     * EMBEDDING 类模型的连通性测试（R-EXT-09）。
+     *
+     * <p>发一次真实的 embeddings 请求，用返回的向量维度作为「真的能用」的证据。
+     * 上游不存在 embedding 模型时（本环境 3425 网关对 {@code text-embedding-3-small} 返 404、
+     * 对 {@code group/never-stuck} 返 500 {@code 11351:embedding model not found}），
+     * 这里会如实返回 {@code ok=false} 并把上游原文摘要带给管理员——而不是像旧实现那样
+     * 拿一个对话请求的结果冒充「向量模型可用」。
+     */
+    private AdminModelViews.ModelTestResultView testEmbedding(ModelRoute route, ModelDefinition model,
+                                                              ModelProvider provider, String credentialMode,
+                                                              String prompt, Long adminId) {
+        ModelProviderAdapter.EmbeddingRequest embedRequest =
+                new ModelProviderAdapter.EmbeddingRequest(model.getUpstreamName(), List.of(prompt));
+        long started = System.nanoTime();
+        try {
+            ModelProviderAdapter.EmbeddingResult result = modelGateway.embed(route, embedRequest);
+            int latencyMs = elapsedMs(started);
+            int dim = (result == null || result.vectors() == null || result.vectors().isEmpty()
+                    || result.vectors().get(0) == null) ? 0 : result.vectors().get(0).length;
+            int count = result == null || result.vectors() == null ? 0 : result.vectors().size();
+            adminAudit.record(null, adminId, actorName(adminId), ACTION_TEST, RESOURCE_TYPE, model.getId(),
+                    AuditLog.RESULT_SUCCESS, null,
+                    testDetail(provider.getCode(), model.getCode(), credentialMode, latencyMs, null));
+            log.info("向量模型连通性测试成功 model={}/{} vectors={} dim={} adminId={}",
+                    provider.getCode(), model.getCode(), count, dim, adminId);
+            return new AdminModelViews.ModelTestResultView(
+                    true, null, latencyMs, null, null,
+                    "embedding ok：vectors=" + count + " dim=" + dim);
+        } catch (ModelUpstreamException e) {
+            int latencyMs = elapsedMs(started);
+            adminAudit.record(null, adminId, actorName(adminId), ACTION_TEST, RESOURCE_TYPE, model.getId(),
+                    AuditLog.RESULT_FAILURE, "上游不可用：" + e.errorCode().message(),
+                    testDetail(provider.getCode(), model.getCode(), credentialMode, latencyMs,
+                            e.errorCode().code()));
+            log.warn("向量模型连通性测试失败 model={}/{} error={} latencyMs={} adminId={}",
+                    provider.getCode(), model.getCode(), e.errorCode().code(), latencyMs, adminId);
+            return failureOf(e.errorCode(), e.upstreamStatus(), latencyMs, sanitize(e));
+        } catch (RuntimeException e) {
+            int latencyMs = elapsedMs(started);
+            log.error("向量模型连通性测试出现非上游异常 model={}/{}",
+                    provider.getCode(), model.getCode(), e);
+            adminAudit.record(null, adminId, actorName(adminId), ACTION_TEST, RESOURCE_TYPE, model.getId(),
+                    AuditLog.RESULT_FAILURE, "测试异常：" + e.getClass().getSimpleName(),
+                    testDetail(provider.getCode(), model.getCode(), credentialMode, latencyMs,
+                            ErrorCode.MODEL_UPSTREAM_ERROR.code()));
+            return failureOf(ErrorCode.MODEL_UPSTREAM_ERROR, 0, latencyMs,
+                    sanitizeMessage(e.getClass().getSimpleName() + ": " + e.getMessage()));
+        }
+    }
 
     /** 模型 + 供应商 → 网关路由（与 {@code ModelRouteResolver} 平台模式同形，apiKey 恒为 null）。 */
     private ModelRoute routeOf(ModelDefinition model, ModelProvider provider, String credentialMode) {

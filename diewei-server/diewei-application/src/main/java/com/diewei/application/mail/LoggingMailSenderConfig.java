@@ -3,7 +3,7 @@ package com.diewei.application.mail;
 import com.diewei.common.port.MailSender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -14,7 +14,8 @@ import org.springframework.context.annotation.Configuration;
  * 若此刻为了「看起来完整」编一个假的 {@code SmtpMailSender}，就会在验收时
  * 出现「注册跑通了但用户永远收不到邮件」这种更难查的问题。
  * 明确标注成 LOG 实现，{@link #isDeliverable()} 恒 {@code false}，
- * 装配时用 {@code @ConditionalOnMissingBean} 让真实实现一旦接入就自动顶替。
+ * 装配时用 {@code @ConditionalOnProperty(prefix="diewei.mail", name="enabled", havingValue="false")}
+ * 与真实 SMTP 实现互斥——真实实现只在 {@code diewei.mail.enabled=true} 时装配。
  *
  * <p><b>为什么不打印验证码</b>：日志会被采集、轮转、被多人看到。
  * 验证码是能接管账号的凭证，写进日志等于把它扩散出去。
@@ -57,14 +58,19 @@ public class LoggingMailSenderConfig {
     /**
      * 装配开发态实现。
      *
-     * <p>{@code @ConditionalOnMissingBean} 是这里的关键：将来加了真实 SMTP 实现，
-     * 只要它是一个 {@link MailSender} 的 Bean，本方法就自动让位，
-     * 不需要回头改这个配置文件（也就不会出现「两个实现同时存在、注入点随机挑一个」）。
+     * <p>用 {@code @ConditionalOnProperty} 与真实 SMTP 实现<b>互斥</b>：
+     * {@code diewei.mail.enabled=true} 时由 {@link SmtpMailSenderConfig} 提供 SMTP 实现，
+     * 本实现不装配；未配置或 {@code false} 时用本实现。
+     *
+     * <p>早期用过 {@code @ConditionalOnMissingBean}，但那在两个 {@code @Configuration}
+     * 的注册顺序不确定时会失效——实测出现过 {@code loggingMailSender} 与 {@code smtpMailSender}
+     * 同时存在，注入点报「expected single matching bean but found 2」，应用直接起不来。
+     * 属性互斥不依赖注册顺序，是确定的。
      *
      * @return 日志版发信器
      */
     @Bean
-    @ConditionalOnMissingBean(MailSender.class)
+    @ConditionalOnProperty(prefix = "diewei.mail", name = "enabled", havingValue = "false", matchIfMissing = true)
     public MailSender loggingMailSender() {
         return new LoggingMailSender();
     }

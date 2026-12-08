@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 阶段 6 第 9 批（后台 51 端点 + RBAC）出厂门禁。
 #
-# 九组：单测 / 打包与架构 / 契约生成物一致 / SQL 静态检查 / 管理后台构建 /
+# 十组：单测 / 打包与架构 / 契约生成物一致 / SQL 静态检查 / 管理后台构建 /
 #       App 静态检查 / 后台冒烟（51 端点 + 权限 + 审计）/ 既有十套冒烟回归 /
-#       外部依赖（上游网关 + 对象存储）。
+#       外部依赖（上游网关 + 对象存储）/ R-OPS-02 真 SMTP 端到端。
 #
 # 第 1 组与第 2 组刻意分开：ArchitectureTest 在 test 阶段看到的是兄弟模块的
 # target/classes 目录，在 package 阶段看到的是 jar，两者可见性不同。
@@ -46,13 +46,13 @@ done
 pkill -9 -f 'diewei-boot-1[.]0[.]0-SNAPSHOT[.]jar' 2>/dev/null
 sleep 1
 
-echo "===== 1/9 单测（含 ArchUnit AR-01~AR-08） ====="
+echo "===== 1/10 单测（含 ArchUnit AR-01~AR-08） ====="
 mvn -o -B test > /tmp/g9_t1.log 2>&1
 GATE1=$?
 grep -E '^\[INFO\] Tests run:|^\[ERROR\] Tests run:' /tmp/g9_t1.log | tail -12
 echo "GATE1_TEST_EXIT=$GATE1"
 
-echo "===== 2/9 打包（clean package） ====="
+echo "===== 2/10 打包（clean package） ====="
 mvn -o -B clean package -DskipTests > /tmp/g9_t2.log 2>&1
 GATE2=$?
 echo "GATE2_PKG_EXIT=$GATE2"
@@ -62,7 +62,7 @@ else
   tail -20 /tmp/g9_t2.log
 fi
 
-echo "===== 3/9 契约与生成物一致性 ====="
+echo "===== 3/10 契约与生成物一致性 ====="
 cd "$ROOT" || exit 1
 python3 tools/codegen/gen_java_errorcode.py --check
 GATE3A=$?
@@ -72,7 +72,7 @@ python3 tools/api/gen_openapi.py --check
 GATE3C=$?
 echo "GATE3A_ERRCODE=$GATE3A GATE3B_RATE=$GATE3B GATE3C_OPENAPI=$GATE3C"
 
-echo "===== 4/9 SQL 静态检查（XML 非法字符 / 文本块拼接丢空格） ====="
+echo "===== 4/10 SQL 静态检查（XML 非法字符 / 文本块拼接丢空格） ====="
 python3 database/scripts/gate_sql_xml.py diewei-server
 GATE4A=$?
 python3 database/scripts/gate_sql_concat.py diewei-server
@@ -81,7 +81,7 @@ echo "GATE4A_SQL_XML=$GATE4A GATE4B_SQL_CONCAT=$GATE4B"
 GATE4=1
 [ "$GATE4A" = "0" ] && [ "$GATE4B" = "0" ] && GATE4=0
 
-echo "===== 5/9 管理后台构建 ====="
+echo "===== 5/10 管理后台构建 ====="
 cd "$ROOT/diewei-admin-web" || exit 1
 export PATH="$HOME/.npm-global/bin:$PATH"
 pnpm build > /tmp/g9_t5.log 2>&1
@@ -89,7 +89,7 @@ GATE5=$?
 tail -3 /tmp/g9_t5.log
 echo "GATE5_ADMIN_BUILD_EXIT=$GATE5"
 
-echo "===== 6/9 App 静态检查与测试 ====="
+echo "===== 6/10 App 静态检查与测试 ====="
 cd "$ROOT/diewei-app" || exit 1
 export PATH="$HOME/flutter/bin:$PATH"
 export PUB_HOSTED_URL=https://pub.flutter-io.cn
@@ -102,13 +102,13 @@ GATE6B=$?
 tail -2 /tmp/g9_t6b.log
 echo "GATE6A_ANALYZE=$GATE6A GATE6B_TEST=$GATE6B"
 
-echo "===== 7/9 冒烟：后台 51 端点 + RBAC + 审计（smoke_admin.sh） ====="
+echo "===== 7/10 冒烟：后台 51 端点 + RBAC + 审计（smoke_admin.sh） ====="
 bash "$ROOT/database/scripts/smoke_admin.sh" > /tmp/g9_t7.log 2>&1
 GATE7=$?
 grep -E '^(FAIL|==== 结果)' /tmp/g9_t7.log | tail -12
 echo "GATE7_ADMIN_SMOKE_EXIT=$GATE7"
 
-echo "===== 8/9 冒烟：既有十套回归（认证/Agent/模型/对话/BYOK/记忆/worker/额度/知识库/媒体/计费） ====="
+echo "===== 8/10 冒烟：既有十套回归（认证/Agent/模型/对话/BYOK/记忆/worker/额度/知识库/媒体/计费） ====="
 # smoke_quota.sh 需要 8080 上的常驻服务，其余自带起停。先用 dev_restart 拉起 8080，
 # 跑完不关（它是演示链路的默认后台服务）。
 bash "$ROOT/database/scripts/dev_restart.sh" > /tmp/g9_t8a.log 2>&1
@@ -126,7 +126,7 @@ for s in smoke_auth smoke_agent smoke_model smoke_chat smoke_byok smoke_memory s
 done
 echo "GATE8_REGRESSION_EXIT=$GATE8"
 
-echo "===== 9/9 外部依赖：上游网关（$GATEWAY_URL）+ 对象存储（$S3_URL） ====="
+echo "===== 9/10 外部依赖：上游网关（$GATEWAY_URL）+ 对象存储（$S3_URL） ====="
 # 3425 网关没有 /health 也没有 /status（实测均 404），探活只能用 /v1/models。
 GW_CODE=$(curl -s -o /tmp/g9_gw.json -w '%{http_code}' --max-time 10 "$GATEWAY_URL/v1/models")
 GATE9A=1
@@ -161,6 +161,12 @@ GATE9=1
 [ "$GATE9A" = "0" ] && [ "$GATE9B" = "0" ] && GATE9=0
 echo "GATE9_GATEWAY=$GATE9A GATE9_S3=$GATE9B GATE9_EXIT=$GATE9"
 
+echo "===== 10/10 R-OPS-02 真 SMTP 端到端（smtp_sink + 邀请 / 重置邮件里的口令真能登录） ====="
+bash "$ROOT/database/scripts/gate_r_ops_02.sh" > /tmp/g9_t10.log 2>&1
+GATE10=$?
+grep -E '^(FAIL|PASS=)' /tmp/g9_t10.log | tail -6
+echo "GATE10_ROPS02_EXIT=$GATE10"
+
 echo
 echo "==== 汇总 ===="
 echo "1 单测        $GATE1"
@@ -172,9 +178,10 @@ echo "6 App         $GATE6A/$GATE6B"
 echo "7 后台冒烟    $GATE7"
 echo "8 十套回归    $GATE8"
 echo "9 外部依赖    $GATE9"
+echo "10 R-OPS-02   $GATE10"
 FAILED=0
 for v in "$GATE1" "$GATE2" "$GATE3A" "$GATE3B" "$GATE3C" "$GATE4A" "$GATE4B" \
-         "$GATE5" "$GATE6A" "$GATE6B" "$GATE7" "$GATE8" "$GATE9"; do
+         "$GATE5" "$GATE6A" "$GATE6B" "$GATE7" "$GATE8" "$GATE9" "$GATE10"; do
   [ "$v" = "0" ] || FAILED=1
 done
 if [ "$FAILED" = "0" ]; then echo "ALL_GATES_PASSED"; else echo "SOME_GATES_FAILED"; fi

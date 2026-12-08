@@ -218,6 +218,9 @@ ERRORS = [
      "后台敏感操作（调整额度、封禁、改配置、删数据）reason 必填且 ≥5 字符。"),
     ("2013", "CONTENT_ACCESS_FORBIDDEN", 403, "后台不得读取用户内容", False,
      "红线（C7/D-011）：任何后台接口都不得返回聊天/记忆/文档正文。此码表示请求触达了被禁止的字段。"),
+    ("2014", "ADMIN_ONBOARDING_UNAVAILABLE", 503, "管理员开通通道不可用", False,
+     "新建管理员时 sendInvite=true 但邮件通道未接入（diewei.mail.* 未配置），无法下发初始密码。"
+     "改用 sendInvite=false 建号后再调用『重置初始口令』接口下发。"),
 ]
 
 # 码 → 记录
