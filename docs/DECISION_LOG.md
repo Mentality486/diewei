@@ -1573,6 +1573,17 @@
 
 ---
 
+## D-145 SSE 并发上限（1310）被拒时立即归还预扣与占用标记，不等 StaleTurnReaper
+
+- 背景：B1b 额度并发扩面压测（`database/scripts/stress_quota_multipath.sh`，四路并发：同步×16 + SSE×16 + 管理员正调×10 + 负调×6 同时打同一行 `quota_account`）发现——`send(stream=true)` 在**发票据时**就已 `quotaService.reserve` 预扣（返回 `quotaBalanceAfter` 即证），`open()` 又用 `claimActive` 占了「进行中」标记；随后 `StreamController` 调 `acquireSlot()`，第 4 条及以上因单用户并发上限 `ChatStreamService.MAX_CONCURRENT_PER_USER = 3` 抛 `1310 同时进行的流式对话已达上限（3 条）`。原实现 catch 里只写错误、`return null`，**既不退预扣也不还占用标记** → 每条被拒的 SSE 泄漏 2048 token 的 `reserved_amount`。实测：16 条 SSE 里 13 条被 1310 拒，`reserved_amount` 卡在 `26624 = 13 × 2048`。
+- 决策：新增 `ChatStreamService.abortClaimed(tenantId, userId, messageId)`（标消息 FAILED + `messageService.releaseReservation` + `releaseSlot`），并在 `StreamController.stream()` 里把 `open()` 与 `acquireSlot()` 拆成两段 try：`open()` 失败仍交给 `StaleTurnReaper`（票据可能未消费、消息仍 PENDING，不能打死一条本可重放的消息）；**`acquireSlot()` 失败则立刻 `abortClaimed`**。
+- 理由：①1310 是**可预知的自拒**——`acquireSlot` 抛异常时我们就确定这条流永远不会 `run()`，没有理由占着额度等 5~15 分钟；②靠 `StaleTurnReaper` 兜底虽然最终不漏（PENDING 5 分钟 / STREAMING 15 分钟回收），但用户连续触发并发上限就能在几分钟内让可用额度凭空缩水，观感与「额度充足却发不出消息」一致；③`release` 有「一笔预扣只终结一次」的闸、`releaseSlot` 见 0 归 0，故 `abortClaimed` 重复调用安全。
+- 已钉住：`stress_quota_multipath.sh` 修复前 `reserved=26624` FAIL，修复后 `reserved=0` PASS，`R_ARC_04_B1B_PASSED 23/23`。回归 `smoke_chat` 77/77、`smoke_quota` 22/22、`smoke_memory` 107/107。
+- 附带实测事实（非缺陷）：①后台写接口 `POST /admin/users/{id}/quota/adjust` 有写限流，16 条并发里 13 条被 `1005` 挡住，是保护行为不是错误，压测已按「允许 1105 冲突 / 1005 限流」判定；②`smoke_quota.sh` 第 2 节「连上 SSE 后取消→SETTLE」有上游时序竞态，偶发 0/1 条终态流水（首跑 2 FAIL、复跑 22/22），属测试抖动，与本改动无关（本改动只影响 1310 拒绝路径，不碰单流成功路径）。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

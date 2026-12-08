@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 第 9 批：后台接口 + RBAC 到按钮级 §五之十六）
-**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；App 端五页签与后台 8 页已实现，等待用户审核
-**下一阶段**：阶段 6 第 10 批（管理后台页面，39 页）；**开工前建议先做 B1b 额度并发扩面压测**（32 并发 + SSE 路径 + 第 9 批新增的「管理员调额度」写入路径）
+**最后更新**：2026-12-08（阶段 6 第 9 批后：B1b 额度并发四路扩面压测 + D-145 修复 §五之十七）
+**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；**B1b 额度并发扩面已完成**（四路并发 PASS=23，发现并修复 1310 预扣泄漏 D-145）；App 端五页签与后台 8 页已实现，等待用户审核
+**下一阶段**：阶段 6 第 11 批（App 补页面：会话/记忆/知识库）；第 10 批（后台前端 39 页）由另一会话负责
 
 ---
 
@@ -1518,6 +1518,24 @@ POST /account/deletion-request (202)
 纪律：**每条断言都要能说出「什么情况下它会失败」**。说不出来的断言，等于没写。
 
 详见 `docs/05-engineering/STAGE6_BATCH9_ACCEPTANCE_REPORT.md`。
+
+---
+
+## 五之十七、B1b 额度并发四路扩面压测 + D-145 修复（2026-12-08，第 9 批后补，非新增批次）
+
+**背景**：`docs/TODO.md` B1b 欠账——R-ARC-04 第 8 批只压了「同步路径 × 12 并发」，SSE 异步路径与第 9 批新增的 `POST /admin/users/{id}/quota/adjust` 写入路径从未被并发压过；两条写入路径走同一行 `quota_account`。用户要求先补这条再做第 11 批。
+
+**做了什么**
+- 新建 `database/scripts/stress_quota_multipath.sh`：四路并发同时打同一行额度——同步消息 ×16 + SSE 流式 ×16（`stream=true` 拿票据后 `curl -sN` 真消费）+ 管理员正调 +1000×10 / 负调 -500×6（`/admin/users/{id}/quota/adjust`，`Idempotency-Key` 带代号）。核对：`available = total - used - reserved` 恒等、`reserved` 归零、正调增量之和 = `total_granted` 净增、落库调整条数 = 响应成功条数、无重复幂等键、`model_usage` 无负 token、并发后账户健康。
+- **发现并修复一个真实额度泄漏（D-145）**：`send(stream=true)` 在发票据时就已 `reserve` 预扣并落 PENDING 消息，`open()` 又 `claimActive` 占标记；`StreamController.stream()` 随后 `acquireSlot()`，第 4 条起因 `MAX_CONCURRENT_PER_USER=3` 抛 `1310`，原 catch 只写错误、**不退预扣也不还标记** → 每条被拒 SSE 泄漏 2048 token `reserved`。实测 16 条 SSE 13 条被拒、`reserved` 卡 `26624=13×2048`（修复前 `R_ARC_04_B1B_FAILED`）。
+  - `ChatStreamService` 新增 `abortClaimed(tenantId,userId,messageId)`：标消息 FAILED + `releaseReservation` + `releaseSlot`。`StreamController` 把 `open()` 与 `acquireSlot()` 拆两段 try——`open()` 失败仍交 `StaleTurnReaper`（票据可能未消费、消息可重放），**`acquireSlot()` 失败立刻 `abortClaimed`**。理由：1310 是可预知自拒，没有理由占着额度等 5~15 分钟回收。
+- **结果**：`PASS=23 FAIL=0 R_ARC_04_B1B_PASSED`（修复后 `reserved=0`，不变式恒等）。
+
+**回归**：`smoke_chat` 77/77、`smoke_quota` 22/22（复跑）、`smoke_memory` 107/107，均 0 失败。改动仅碰 1310 拒绝路径，不碰单流成功路径。
+
+**附带事实（非缺陷）**：①管理员写接口 16 并发里 13 条被 `1005` 限流（保护行为，压测按「允许 1105/1005」判定）；②`smoke_quota.sh` 第 2 节 SSE-cancel-SETTLE 有上游时序竞态偶发（首跑 2 FAIL、复跑 22/22），与本改动无关。
+
+**新增决策**：D-145。**改文件**：`ChatStreamService.java`（+`abortClaimed`）、`StreamController.java`（拆 try + abortClaimed）、新增 `stress_quota_multipath.sh`。
 
 ---
 
