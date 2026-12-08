@@ -58,7 +58,7 @@
 | 用户/注销 | `deletion/DeletionRequestListView.vue` | 仅 `isSuperAdmin` 可执行；两次 prompt：confirmSubjectHash + reason≥5；仅 COOLING/FAILED 可执行 |
 | 模型 | `models/ProvidersView.vue` | 新建/编辑 + 启停二次确认；**无密钥输入**（密钥只展示后 4 位） |
 | 模型 | `models/ModelsView.vue` | 模型列表 + 启停 |
-| 模型 | `models/ModelDetailView.vue` | **契约无 `GET /admin/models/{id}`** → 取 list 后按 id 定位（缺口 C-3） |
+| 模型 | `models/ModelDetailView.vue` | 走 `GET /admin/models/{id}`（C-3 已补，D-158） |
 | 模型 | `models/ModelTestView.vue` | prompt + credentialMode → `testModel`；展示 ok/httpStatus/latencyMs/replyPreview/normalizedError/rawError；embedding 返回「embedding ok：vectors=N dim=D」属 D-151 正常 |
 | 模型 | `models/ModelFailuresView.vue` | 失败调用记录 |
 | 模型 | `models/ModelUsageView.vue` | groupBy=DAY\|MODEL\|USER + 失败率 |
@@ -66,7 +66,7 @@
 | 额度 | `quota/QuotaTransactionsView.vue` | 流水，正绿负红 |
 | 额度 | `quota/QuotaRulesView.vue` | 按 code 批量 upsert + 整批 reason |
 | 额度 | `quota/QuotaAnomaliesView.vue` | 异常 |
-| 订阅 | `subscriptions/SubscriptionPlansView.vue` | **`PlanDto` 无 id** → 编辑前 prompt 手填套餐 ID（缺口 C-2） |
+| 订阅 | `subscriptions/SubscriptionPlansView.vue` | `AdminPlanDto` 含 id（C-2 已补，D-157），编辑直接用 `plan.id` |
 | 订阅 | `subscriptions/SubscriptionsView.vue` | 订阅列表 |
 | 订阅 | `subscriptions/ExpiringSubscriptionsView.vue` | 即将到期 |
 | 内容 | `content/ContentDocumentsView.vue` | `listKnowledgeJobs`，**无文件名/正文**（只给键名） |
@@ -108,14 +108,16 @@
 
 ---
 
-## 7. 契约缺口（需后端确认，前端不改后端）
+## 7. 契约缺口（C-1~C-3 已按用户指示补齐；C-4 待定夺）
 
-| 编号 | 缺口 | 前端当前处理 |
+> 补记（2026-12-08，用户选「补 C-1~C-3」后）：C-1~C-3 已由后端补齐并经生成器校验（`gen_openapi.py` 161 接口 / 225 schema），前端对应降级实现已移除。见 D-157 / D-158。
+
+| 编号 | 缺口 | 处理 |
 | --- | --- | --- |
-| C-1 | `QuotaAccountDto` 无 `userId` | 额度列表无法显示归属用户，只能靠筛选 |
-| C-2 | `PlanDto` 无 `id` | 套餐编辑前 `prompt` 手填套餐 ID（`PATCH .../{id}` 仍需 id） |
-| C-3 | 无 `GET /admin/models/{id}` | 模型详情取 `listModels` 后按 id 定位 |
-| C-4 | 无 `/admin/agents`、无续费/退款端点 | 3 页跳过（见 §6） |
+| C-1 | `QuotaAccountDto` 无 `userId` | **已补 D-157**：新增 `AdminQuotaAccountDto`（+`accountId`/`userId`），`GET /admin/quota/accounts` 改返回它；额度列表显示账户/用户 ID |
+| C-2 | `PlanDto` 无 `id` | **已补 D-157**：新增 `AdminPlanDto`（+`id`/`status`/`sortOrder`）；套餐编辑直接用 `plan.id`，删除 prompt 手填 |
+| C-3 | 无 `GET /admin/models/{id}` | **已补 D-158**：新增该端点；`ModelDetailView` 改用 `getModel(id)` |
+| C-4 | 无 `/admin/agents`、无续费/退款端点 | **未做**（属新增业务边界，需用户定夺）：3 页跳过（见 §6） |
 
 ---
 
@@ -140,20 +142,22 @@
 - [x] `pnpm build`（`vue-tsc --noEmit && vite build`）**0 TS 错误**；
 - [x] 全部接真后端，无假数据/空壳；
 - [x] 权限码驱动（路由守卫 + 按钮级）；
-- [x] 3 个无端点页 + 4 条契约缺口诚实登记；
-- [ ] 待用户审核（视觉/交互）；待后端确认是否补 C-1~C-4 契约。
+- [x] 3 个无端点页诚实跳过 + 4 条契约缺口登记；**C-1~C-3 已于 2026-12-08 补齐（D-157/D-158）**；
+- [ ] 待用户审核（视觉/交互）；C-4（`/admin/agents`、续费退款端点）待用户定夺。
 
 ---
 
 ## 10. 下一步
 
 - 阶段 6 全部 11 批（含 App 第 11/12 批、导出补批、后台第 10 批）已完成，进入**阶段 7 集成测试**（E2E-01~E2E-13）前待用户确认。
-- 后端若补 C-1~C-4 契约与 `/admin/agents` 端点，第 10 批可补 A-30/A-31/A-62 三页。
+- 后端若补 C-4 契约（`/admin/agents`、续费退款记录端点），第 10 批可补 A-30/A-31/A-62 三页。C-1~C-3 已补齐。
 
 ---
 
 ## 附录：决策
 
 - **D-154** 后台左侧菜单从路由表推导，不另维护菜单配置。
-- **D-155** 契约字段缺失时前端降级实现，不改后端契约（C-1~C-3）。
+- **D-155**（已废弃）契约字段缺失时前端降级实现，不改后端契约（C-1~C-3）。
 - **D-156** 无后端端点的后台页面（A-30/A-31/A-62）不建空壳占位页。
+- **D-157** 契约缺口用「后台专用 DTO」（`AdminQuotaAccountDto`/`AdminPlanDto`）补齐，不污染用户端 DTO。
+- **D-158** 新增 `GET /api/v1/admin/models/{id}`，取代「取全量列表再按 id 定位」。

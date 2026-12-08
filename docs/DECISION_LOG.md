@@ -1674,13 +1674,27 @@
 - 背景：第 9 批后台契约有 4 处缺口，前端第 10 批要落地页面。
 - 决策：①`PlanDto` 无 `id` → 套餐编辑前若行无 id 则 `ElMessageBox.prompt` 手填套餐 ID（`PATCH /admin/subscription-plans/{id}` 仍需 id）；②`QuotaAccountDto` 无 `userId` → 额度列表靠筛选而非显示归属用户；③无 `GET /admin/models/{id}` → 模型详情取 `listModels` 后按 id 定位；④以上均登记为「需后端补契约」，**前端不改后端/契约**（与 D-152 同原则）。
 - 理由：前端不能为了自己方便去改契约（§5 禁令 2 / §8 接口变更须同 PR 更新 `docs/04-api/` 并重跑生成器）；先按现状尽力实现并在验收报告登记缺口，比造假字段或空占位更诚实。
-- 状态：生效（缺口待后端确认是否补 `id`/`userId`/详情端点）
+- 状态：**已废弃（①②③ 已被 D-157/D-158 取代：后端已补 3 处契约；④「不改契约」原则仍对后续缺口有效）**
 
 ## D-156 无后端端点的后台页面不建空壳占位页
 
 - 背景：`ADMIN_PAGE_LIST` 含 A-30/A-31（Agent 管理）、A-62（续费/退款记录），但后端只有用户侧 Agent 端点，**无 `/api/v1/admin/agents/**`**，也无续费/退款记录端点。
 - 决策：这 3 页不实现、不建空占位（会触发 AGENTS §5.1「不建空文件冒充完成」），在验收报告与 §五之二十二「明确不做」中登记，等后端补端点再做。
 - 状态：生效（待后端补 `/admin/agents` 与续费/退款记录端点）
+
+## D-157 后端契约缺口用「后台专用 DTO」补齐，不污染用户端 DTO
+
+- 背景：D-155 登记的后台契约缺口 C-1（`QuotaAccountDto` 无 `userId`/`accountId`）、C-2（`PlanDto` 无 `id`/`status`/`sortOrder`）阻塞后台页面（额度列表无法显示归属用户、套餐无法按 id 编辑）。
+- 决策：在 `tools/api/api_schemas.py` 新增**后台专用** `AdminQuotaAccountDto`（= QuotaAccountDto 九字段 + `accountId`/`userId`）与 `AdminPlanDto`（= PlanDto + `id`/`status`/`sortOrder`），并把 `GET /admin/quota/accounts`、`GET/POST/PATCH /admin/subscription-plans` 改为返回它们。**用户端 `QuotaAccountDto`/`PlanDto` 保持不变**（App 不因后台需求多收字段，也不泄露账户内部 id）。
+- 理由：直接给用户端 DTO 加字段会让「后台专属的内部标识」出现在 App 响应里，且用户端 App 已按旧契约解析。用后台专用 schema 是契约分层的正确做法（与 D-155「前端不擅改契约」互补：这次是后端按后台视角新增视图，不是前端改契约）。后端在 `AdminBillingViews.AdminQuotaAccountView` 前置 `accountId`/`userId`，`AdminQuotaService` 从 `QuotaAccountAdminRow` 取值填充。
+- 状态：生效（`gen_openapi.py` 161 接口 / 225 schema；前端 `api/quota.ts` 加 `AdminQuotaAccount`、`api/subscriptions.ts` 的 `Plan` 改为必带 id）
+
+## D-158 新增 `GET /api/v1/admin/models/{id}`，取代「取全量列表再按 id 定位」
+
+- 背景：D-155 缺口 C-3——后台模型详情页只能 `listModels({})` 后在前端 `find(m => m.id === id)`，模型数量大时既费流量又可能因分页漏掉目标（列表若未来分页就彻底失效）。
+- 决策：契约新增 `GET /api/v1/admin/models/{id}`（perm `model:read`、resp `AdminModelDto`、errors 2001/2002/1004、rate `admin.read`）；`AdminModelService.get(Long id)` 复用既有 `reloadView(id)`（缺失抛 `NOT_FOUND(1004)`），`AdminModelController` 加 `@GetMapping("/{id}")`；前端 `api/models.ts` 加 `getModel(id)`，`ModelDetailView` 改用它。
+- 理由：详情是资源定位，用 id 直取才是 REST 语义；「列表过滤」在分页/限量下不可靠。属于补齐既有资源的标准读端点，不是新业务能力（区别于 C-4 的 `/admin/agents`、续费退款端点，那两个是新业务边界，未做）。
+- 状态：生效（路由数 160→161，`RateLimitPoliciesTest` 同步；`pnpm build` 0 TS 错误）
 
 ---
 

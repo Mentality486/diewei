@@ -405,10 +405,10 @@
 - [x] **权限码驱动**：`meta.permission` 声明式守卫 + 按钮级 `auth.has()`；菜单从路由表推导（D-154）
 - [x] **无空壳**：3 个无后端端点的页面诚实跳过（A-30/A-31 Agent 管理、A-62 续费/退款）
 - [x] **验收报告** `docs/05-engineering/STAGE6_BATCH10_ACCEPTANCE_REPORT.md`
-- [ ] **W1 C-1 契约缺口**：`QuotaAccountDto` 无 `userId` → 后台额度列表无法显示归属用户，需后端补字段
-- [ ] **W2 C-2 契约缺口**：`PlanDto` 无 `id` → 套餐编辑只能 prompt 手填 ID，需后端补 `id`
-- [ ] **W3 C-3 契约缺口**：无 `GET /admin/models/{id}` → 模型详情改由列表定位，需后端补详情端点
-- [ ] **W4 C-4 缺端点**：A-30/A-31（`/admin/agents`）、A-62（续费/退款记录）无后端端点，页面未做
+- [x] **W1 C-1 契约缺口（已补 D-157）**：新增 `AdminQuotaAccountDto`（含 `accountId`/`userId`），`GET /admin/quota/accounts` 改返回它；额度列表已能显示归属用户
+- [x] **W2 C-2 契约缺口（已补 D-157）**：新增 `AdminPlanDto`（含 `id`/`status`/`sortOrder`），套餐编辑直接用 `plan.id`，移除 prompt 手填
+- [x] **W3 C-3 契约缺口（已补 D-158）**：新增 `GET /api/v1/admin/models/{id}`，模型详情改用 `getModel(id)`
+- [ ] **W4 C-4 缺端点**：A-30/A-31（`/admin/agents`）、A-62（续费/退款记录）无后端端点，页面未做（属新增业务边界，待用户定夺）
 - [ ] **W5 视觉/交互待用户审核**：本批只到「构建通过 + 逻辑对齐契约」，未做像素级 UI 走查
 
 ### 三缺陷 + 一隐性缺陷修复（2026-12-07，第 7 批后补，非新增批次）
