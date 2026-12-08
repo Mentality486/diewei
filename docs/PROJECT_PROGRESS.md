@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 第 11 批：App 补页面 会话/记忆/知识库，见 §五之十八）
-**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；**B1b 额度并发扩面已完成**（四路并发 PASS=23，发现并修复 1310 预扣泄漏 D-145）；**第 11 批 App 补页面已完成**（会话图片发送 / 记忆分类筛选+详情 / 知识库上传+文档详情+检索，analyze 零 issue、5 测试全绿、web 构建 EXIT=0）
-**下一阶段**：阶段 6 第 11 批已完成、等待审核；第 10 批（后台前端 39 页）由另一会话负责
+**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八）
+**当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；**第 11 批 App 补页面已由并行会话完成并提交**（`738f17c`/`7070f10`）
+**下一阶段**：第 10 批（后台前端 39 页）由另一会话负责；R-EXT-09 的「无上游时检索降级策略」与两条数据层假可用待用户定夺
 
 ---
 
@@ -1561,6 +1561,32 @@ POST /account/deletion-request (202)
 **未做/边界**：①记忆 P-44 仍复用 `showMemoryEditor` bottom sheet（未拆独立整页），P-41 未做「按状态/时间筛选、多选删除」（现只有类型筛选）；②知识片段预览依赖检索，本环境无向量模型（R-EXT-09）只能显示 1509 解释、无法列出真实切片；③图片发送在 Flutter Web 端无法用 CDP 驱动文件选择框自动测（同 D-123），只能靠 curl 验链路 + 人工点选。
 
 **改文件**：App 新增 8 文件（media 模型/仓库、file_utils、3 个知识页、memory_detail_page、memory_detail_test）+ 改 8 文件（chat_controller/chat_tab/message_bubble/memory_tab/knowledge_tab/app_state/api_client/pubspec）。**无后端改动、无迁移。** 决策：D-146。
+
+---
+
+## 五之十九、阶段 6 收尾补丁（B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，2026-12-08）
+
+**背景**：用户（m23542）要求「先把这三件处理掉 再开始做第10批 第11批我让另一个会话做」。三件＝B1b 额度并发扩面（R-ARC-04 残留）/ R-OPS-02 后台邮件开通闭环 / R-EXT-09 无 embedding 上游的诚实行为。完整报告见 `docs/05-engineering/STAGE6_HOTFIX_R_OPS_02_R_EXT_09_REPORT.md`。
+
+**① B1b 并发扩面（D-145，已提交 `52df46f`/`259a1a4`）**
+- `database/scripts/stress_quota_multipath.sh`：同步扣费 + SSE 异步 + 32 并发 + `POST /admin/users/{id}/quota/adjust` 管理员调额度，同时打同一 `quota_account` 行 → `PASS=23 FAIL=0`。
+- 发现并修 D-145：SSE 并发上限（1310）被拒时预扣/占用标记未即时归还 → 改为「被拒即归还」。不变式 `available=total-used-reserved` 恒等。
+
+**② R-OPS-02 后台邮件开通闭环（D-148~D-150）**
+- 真实 SMTP：直接引 `org.eclipse.angus:jakarta.mail:2.0.3` + `jakarta.mail-api:2.1.3`（BOM 管理，**无 3.3.x starter-mail、无外网**），新增 `SmtpMailProperties`/`SmtpMailSenderConfig`；`LoggingMailSenderConfig` 改 `@ConditionalOnProperty` 与之**属性互斥**（`@ConditionalOnMissingBean` 顺序不定会导致双 bean 起不来，实测踩到）。
+- 不再产生「死账号」：`create()` 在邮件不可投递且 `sendInvite=true` 时抛 **2014（HTTP 503）** 且不落库。
+- 不依赖邮件的兜底：新增 `POST /api/v1/admin/admins/{id}/reset-password`（`admin:write`）→ 响应返回一次性明文口令、吊销该管理员全部会话、解锁（清 `failed_login_count`/`locked_until`）、写审计；邮件可投递时再发一封。
+- 契约加 2014 + reset-password 端点并重生成（158 接口 / 221 schema / 113 码）；`application.yml`+`docker/.env.example` 加 `diewei.mail.*`（默认关闭）。
+- 验证：`database/scripts/gate_r_ops_02.sh`（自带 `smtp_sink.py`）真起 sink 端到端 → `PASS=22 FAIL=0`：邀请邮件里的口令**真能登录**、重置后**旧口令失效/新口令可登录**、`mail_send_log` 两条 SMTP/SENT。
+
+**③ R-EXT-09 向量化诚实化（D-151）**
+- `AdminModelService.test(...)` 对 `EMBEDDING` 模型走 `testEmbedding(...)`（`modelGateway.embed`），不再拿对话请求测 embedding（旧实现必然误报）；`smoke_admin.sh` 新增 embed 分支断言。
+- 不改全局健康检查、不改「无向量直接 1509」（D-100 产品决策）。
+- **登记待用户定夺**（未擅自改边界）：`model_definition` id=5 标 ENABLED 而上游 404（假可用）；`ERROR_PREFIX_INDEX` 全仓零写入点（向量化失败永远显示 `PARSE_FAILED`）；`1509` 文案「稍后重试」在上游不存在时误导。策略（降级纯关键词 vs 硬失败 vs 保持）待拍板。
+
+**门禁**：`gate_stage6_batch9.sh` 由 9 组扩到 **10 组**（新增第 10 组 R-OPS-02），`ALL_GATES_PASSED`；`smoke_admin.sh` **319/0**（第 9 批 305 + 14）；十一套回归零 FAIL；单测全绿；jar 约 96.4 MB。
+
+**改文件（非 App）**：17 个 tracked 文件 `+375/−37`（含 `AdminAccountService` +105、`AdminModelService` +58、`AppUserMapper` +24、`AdminController` +18、`pom.xml` +21、`application.yml` +15、`LoggingMailSenderConfig`、`ErrorCode`/`RateLimitPolicies` 生成物、`docker/.env.example`、`tools/api/*` 3 个、`docs/04-api/*` 4 个、`smoke_admin.sh` +49、`gate_stage6_batch9.sh`）；新增 `SmtpMailProperties`(43)/`SmtpMailSenderConfig`(133)/`SmtpMailPropertiesTest`(55)/`smtp_sink.py`(118)/`gate_r_ops_02.sh`(236)。**无迁移改动**（`ck_mail_type` 复用 `RESET_PASSWORD`，`AppUserMapper` 只加方法）。
 
 ---
 

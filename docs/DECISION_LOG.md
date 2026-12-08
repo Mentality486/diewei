@@ -1606,6 +1606,40 @@
 
 ---
 
+## D-148 邮件实现直接引 `org.eclipse.angus:jakarta.mail`，并用 `@ConditionalOnProperty` 与 LOG 实现互斥
+
+- 背景：R-OPS-02 要给后台补真实 SMTP 发信。本机 Spring Boot 3.3.13 的 BOM 只管理到 `org.eclipse.angus:jakarta.mail:2.0.3`，**没有 3.3.x 的 `spring-boot-starter-mail`**（本地只有 3.5.16），且无外网（`curl repo1.maven.org` 超时）。原 `LoggingMailSenderConfig` 用 `@ConditionalOnMissingBean(MailSender.class)` 让真实实现「顶替」它。
+- 决策：①直接引 `jakarta.mail:jakarta.mail-api`（compile）+ `org.eclipse.angus:jakarta.mail`（runtime），**不写 version**（交给 BOM）；②`SmtpMailSenderConfig` 用 `@ConditionalOnProperty(prefix="diewei.mail", name="enabled", havingValue="true")`，`LoggingMailSenderConfig` 改为 `havingValue="false", matchIfMissing=true`，两者**属性互斥**，不再用 `@ConditionalOnMissingBean`。
+- 理由：`@ConditionalOnMissingBean` 在多个 `@Configuration` 的注册顺序不确定时会失效——**实测启用了邮件后 `loggingMailSender` 与 `smtpMailSender` 同时存在，`AuthService` 构造器注入报 `expected single matching bean but found 2`，整个应用起不来**。属性互斥不依赖注册顺序，是确定的；顺带把「两个实现同时存在、注入点随机挑一个」这类隐患从根上消除。
+- 已钉住：`gate_r_ops_02.sh` 22 条断言真起 sink 验通（建号→sink 收到含口令邮件→口令能登录→重置→旧口令失效/新口令可登录→`mail_send_log` 两条 SMTP/SENT）。
+- 状态：生效
+
+## D-149 邮件通道未接入时 `sendInvite=true` 直接 2014 拒绝，并补「重置初始口令」作为不依赖邮件的受控兜底
+
+- 背景：R-OPS-02 的本质不是「没接 SMTP」，而是「在没接 SMTP 时静默生成一个谁也登不进去的管理员账号」——原 `create()` 先把账号写库、再 `afterCommit` 发邮件，邮件发不出去只 `log.warn`，运营以为建好了、被建的人永远收不到口令。`MailSender.isDeliverable()` 全仓零调用点（接口注释写着「生产未接入 SMTP 则启动期应失败」，从未实现）。
+- 决策：①`create()` 在生成口令前判 `request.inviteByDefault() && !mailSender.isDeliverable()` → 抛 `ADMIN_ONBOARDING_UNAVAILABLE`(2014, HTTP 503)，**一个字段都不落库**；②新增 `POST /api/v1/admin/admins/{id}/reset-password`（`admin:write`）：生成一次性口令、**在响应中返回明文**（全平台唯一返回明文口令的端点）、吊销该管理员全部会话、写审计；邮件可投递时再发一封新口令邮件。
+- 理由：①「宁可功能缺这块，也不伪造一个登不进去的账号」是 D-010 的原意，2014 把「环境没配好」这件事**在创建的那一刻就说清楚**，而不是让用户两天后才发现；②`sendInvite=false` 建号 + 重置口令接口 = 一条**完全不依赖邮件**的可用运维链路（超管把口令当面/IM 转交），从而使「新管理员无法登录」这个 P1 风险真正闭环，而不是等有 SMTP 才可用；③重置接口返回明文的口径单独写进契约（新建接口仍不返回），把「明文只在一个受控动作里出现一次」钉死。
+- 已钉住：契约加 2014 与 reset-password 端点并重生成（158 接口/221 schema/113 码，三个 `--check` 全过）；单测 `SmtpMailPropertiesTest` 5 例；`smoke_admin.sh` 第 7 节新断言覆盖 2014/503/未落库/2012/1004/重置成功/新口令能登录。
+- 状态：生效
+
+## D-150 重置口令同时「吊销全部会话 + 解锁」，mailType 复用 `RESET_PASSWORD`，不新增迁移
+
+- 背景：重置初始口令是一个高权限动作，若只改 `password_hash`，被重置者已登录的会话仍然有效、锁定计数也不清，等于「换了锁但旧钥匙还在口袋里」。
+- 决策：新增 `AppUserMapper.resetAdminPassword(id, hash, now)`，一条 `UPDATE` 同时 `SET password_hash=?, failed_login_count=0, locked_until=NULL` 并带 `user_type='ADMIN'` 守卫；`resetPassword` 再调 `userSessionMapper.revokeAllOfUser(id, null, "ADMIN_PASSWORD_RESET", now)` 吊销全部会话；`mail_send_log.mail_type` 用已允许的 `RESET_PASSWORD`（`ck_mail_type` 只允许 5 个值）。
+- 理由：①改密不清会话 = 被盗号后重置仍无效，这是安全红线；②`failed_login_count/locked_until` 一并清零，避免「重置完还是锁定状态」；③`ck_mail_type` 没有「管理员口令」类型，为一个场景新造值就要新建 V14 迁移改 CHECK，而 `RESET_PASSWORD` 语义完全吻合——**不为不存在的枚举加迁移**。
+- 已钉住：`gate_r_ops_02.sh` 验「重置后旧口令登录报 2001、新口令 code=0」。
+- 状态：生效
+
+## D-151 EMBEDDING 类模型的连通性测试必须走 `embeddings` 探活，不能发对话请求
+
+- 背景：R-EXT-09 排查中发现 `AdminModelService.test(...)` 对所有模型都构造 `ChatRequest` 发对话——包括 `EMBEDDING` 类。它明明定义了 `NO_OUTPUT_TOKEN_TYPES = List.of("EMBEDDING","ASR","TTS")` 却从不据此分支，于是对 embedding 模型测的是「对话」能力，必然给出误导性失败（本环境上游对 `text-embedding-3-small` 返 404，被当作「模型不可用」）。
+- 决策：`test(...)` 在构造 `ChatRequest` 前判 `ModelDefinition.TYPE_EMBEDDING.equals(model.getModelType())` → 走 `testEmbedding(...)`：`modelGateway.embed(route, new ModelProviderAdapter.EmbeddingRequest(upstreamName, List.of(prompt)))`，成功 `replyPreview = "embedding ok：vectors=N dim=D"`，失败把真实上游摘要写进 `normalizedError/rawError`。**不改全局健康检查**（不把整体 health 从 UP 拖成 DEGRADED、不破坏既有断言），也**不改** `KnowledgeSearchService` 的「无向量直接 1509」（那是第 7 批 D-100 的产品决策）。
+- 理由：①「测试按钮对 A 类模型测 B 类能力」是纯粹的实现缺陷，必须修，且修法立即可验证（`smoke_admin.sh` 断言 ok=true 预览以 `embedding` 开头 / ok=false 有错误摘要）；②R-EXT-09 的真正产品问题（无 embedding 上游时检索该降级纯关键词还是硬失败）属于**产品边界**，按 AGENTS §5 禁令 9/10 不擅自改，登记待用户定夺（另两处数据层「假可用」同此处理：`model_definition` id=5 标 ENABLED 而上游 404；`ERROR_PREFIX_INDEX` 全仓零写入点导致向量化失败永远显示 `PARSE_FAILED`）。
+- 已钉住：`smoke_admin.sh` 第 16 节新增 EMBEDDING 分支断言通过。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

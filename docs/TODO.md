@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 9 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 9 批已完成、第 9.5 批收尾补丁已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -303,7 +303,7 @@
 
 ### 阶段 6 第 6 批遗留待决
 
-- [ ] **M1 本环境无 embedding 上游**：3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model not found`）。语义检索走 1509、向量真实落库路径未跑通。**需有 embedding 上游的环境补一次真实检索验证**（R-EXT-09，AGENTS §5 禁令 10）。→ **第 7 批复查：仍未解决，且现在同时挡住知识库检索（见 K2）**
+- [ ] **M1 本环境无 embedding 上游**：3425 的 `/v1/embeddings` 对 `text-embedding-3-small` 返 404、对 `group/never-stuck` 返 500（`11351:embedding model not found`）。语义检索走 1509、向量真实落库路径未跑通。**需有 embedding 上游的环境补一次真实检索验证**（R-EXT-09，AGENTS §5 禁令 10）。→ **第 7 批复查：仍未解决，且现在同时挡住知识库检索（见 K2）**；→ **第 9.5 批：`AdminModelService.test` 已改走 embeddings 探活（D-151），但上游本身仍缺，本条不关闭**
 - [ ] **M2 `model_usage.amount` 恒 `ZERO`**：有计量记录无金额。第 8 批（订阅/额度/用量）补
 - [ ] **M3 `SCOPE_FULL_ACCOUNT` 删除未实现**：`ck_async_job_type` 也没有 `MEMORY_DELETE`（沿用 D-095 的载荷分派）。第 8 批账号域补
 - [ ] **M4 记忆抽取只取 8 个候选**（`MAX_CANDIDATES=8`）：超长对话可能漏掉后段事实。观察真实分布再调
@@ -327,7 +327,7 @@
 ### 阶段 6 第 7 批遗留待决
 
 - [x] ~~**K1 本环境网关不接受图片输入**~~ → **2026-12-07 复测推翻，已修复**：base64 `data:image/png;base64,...` 形态三个模型**全部 200 且答对**（3 黑点判别：有图答 3、无图对照答 1；最大测到 1600px / 7502KB），公网 URL 也 200；**只有私网 URL 不行**——magpie 把 `image_url` 透传给云端 provider 由云端去拉，`127.0.0.1:9000` 拉不到 → `400/11133`。已把 `analyze` 与带图对话统一改为 base64 内联（`MediaImageEncoder`，D-118/D-120），冒烟第 8 节由「验证 1605 翻译」改为「验证真的识图成功」。**残留**：第三方场景仍不能用预签名 URL；假图/损坏图与「模型不支持」返回同一个 400/400101，错误码不可区分（R-EXT-10 已改写措辞）
-- [ ] **K2 本环境仍无 embedding 上游**（第 6 批 M1 未关闭）：`POST /knowledge/search` 稳定 1509，**向量召回 / HNSW / `halfvec` 读写 / 融合排序的真实效果一条都没验证过**（R-EXT-09，现在它同时挡住记忆与知识库两条路）
+- [ ] **K2 本环境仍无 embedding 上游**（第 6 批 M1 未关闭）：`POST /knowledge/search` 稳定 1509，**向量召回 / HNSW / `halfvec` 读写 / 融合排序的真实效果一条都没验证过**（R-EXT-09，现在它同时挡住记忆与知识库两条路）。→ **第 9.5 批：仅修了「embedding 连通性测试发对话」的误导（D-151），上游仍缺，本条不关闭**
 - [ ] **K3 ASR / TTS 无供应商**：`transcribe` / `speech` 只返回 1806 / 1807。接真实供应商后再验证（TBD-02）
 - [ ] **K4 WEBP 不剥 EXIF**：`ImageSanitizer` 只处理 JPEG/PNG。手机拍的 WEBP 仍会把 GPS 坐标留在对象存储里（R-SEC-07）。删 WEBP 的 EXIF chunk 要重算 RIFF 长度与 chunk 顺序，风险大于收益，先观察真实上传类型分布
 - [ ] **K5 无 `pg_trgm` GIN 索引**：`knowledge_chunk.content ILIKE` 目前走顺序扫。千级切片可接受，数据量上来前加索引
@@ -372,12 +372,21 @@
 - [x] **第 7 批 3 个后台端点补权限码**：`@RequirePermission(CONTENT_READ)`，**R-SEC-11 闭环**
 - [x] **冒烟** `database/scripts/smoke_admin.sh`（936 行 / 30 节）：**`PASS=305 FAIL=0`** `SMOKE_ADMIN_PASSED`；第 25 节 AUDITOR 调写接口一律 2002 且留审计、第 26 节重放 refresh 返 1107、第 30 节先删 `user_session` 再删 `app_user`
 - [x] **单测** `AdminRulesTest` 21 + `PermissionCodeTest` 3，全仓 **278 全绿**（+24）
-- [x] **门禁** `bash database/scripts/gate_stage6_batch9.sh`（九组）：**`ALL_GATES_PASSED`**，含**十一套既有冒烟回归 804 条全 0 失败**
+- [x] **门禁** `bash database/scripts/gate_stage6_batch9.sh`（**第 9.5 批已扩到十组**）：**`ALL_GATES_PASSED`**，含**十一套既有冒烟回归全 0 失败**、新增第 10 组 `gate_r_ops_02.sh`（SMTP 端到端 `PASS=22`）；`smoke_admin.sh` **319/0**
 - [ ] **C1 权限缓存 60s TTL 的残留风险**：角色变更后最长 60s 内旧权限仍生效。目前靠 `AdminController` 在服务方法返回（事务已提交）后调 `evict`；**将来新增改角色的写路径若忘记调 `evict`，会退化成纯 TTL**（R-SEC-12）
 - [ ] **C2 TOTP 只有 schema 没有校验器**：启用后账号无法登录（明确失败而非静默降级）。接入校验库后只需换 `AdminAuthService.verifyTotp` 的实现（R-SEC-13）
 - [ ] **C3 超管自举依赖环境变量**：变量泄露 = 后台完全失守。生产必须走密钥管理，`.env.example` 已写明「建好账号后把密码删掉」（R-OPS-01）
-- [ ] **C4 本环境 SMTP 未接入（TBD-06）**：`sendInvite=true` 创建的管理员收不到初始密码，**无法登录**。不打印明文、不塞进响应（宁可功能缺一块也不伪造）（R-OPS-02）
+- [x] **C4 本环境 SMTP 未接入（TBD-06）** → **第 9.5 批已关闭**：接真实 SMTP（`org.eclipse.angus:jakarta.mail`，`diewei.mail.*` 开关默认关）+ `create()` 在邮件不可投递且 `sendInvite=true` 时抛 2014 且不落库（不留死账号）+ 新增 `POST /admin/admins/{id}/reset-password`（响应返回一次性明文口令、吊销会话、解锁、写审计），新管理员拿口令不再依赖邮件。`gate_r_ops_02.sh` 用自带 `smtp_sink.py` 端到端 `PASS=22 FAIL=0`（D-148~D-150）。**生产仍需配 `diewei.mail.*`**
 - [ ] **C5 后台 39 页只有 8 页**：第 10 批范围。接口面已全部打开，页面按权限域分批
+
+### 阶段 6 第 9.5 批：收尾补丁（B1b + R-OPS-02 + R-EXT-09）（2026-12-08）
+
+- [x] **B1b 并发扩面**：`stress_quota_multipath.sh` 四路并发（同步×16 + SSE×16 + 管理员调额度正/负）`PASS=23 FAIL=0`（D-145，已提交）
+- [x] **R-OPS-02 关闭**：见 C4（D-148~D-150）
+- [x] **R-EXT-09 诚实化**：`AdminModelService.test` 对 EMBEDDING 模型改走 `embeddings` 探活（D-151），`smoke_admin.sh` 加断言
+- [x] **门禁扩到十组**：`gate_stage6_batch9.sh` 新增第 10 组 = `gate_r_ops_02.sh`；`ALL_GATES_PASSED`；`smoke_admin.sh` **319/0**；十一套回归零 FAIL
+- [ ] **D1 R-EXT-09 上游仍缺失**：向量召回 / HNSW / `halfvec` / 融合排序真实效果未验证，需有 embedding 上游环境补验
+- [ ] **D2 三条数据层「假可用」待用户定夺（D-151 已登记）**：①`model_definition` id=5 `text-embedding-3-small` 标 `ENABLED` 而上游 404；②`KnowledgeMappings.ERROR_PREFIX_INDEX` 全仓零写入点 → 向量化失败永远显示 `PARSE_FAILED`；③`1509` 文案「请稍后重试」在上游不存在时误导。**策略（降级纯关键词 / 硬失败 / 保持）待拍板**
 
 - [x] **修复同一笔预扣被终结两次**：`QuotaService.settle/release` 先 `lockAccount`（`FOR UPDATE`）再查终态流水，已终结则静默返回（D-116）
 - [x] **修复取消不等于退款**：`MessageService.cancel` 只在 `PENDING → CANCELLED` 时释放预扣；`STREAMING → CANCELLED` 交给持流方按实际用量结算
