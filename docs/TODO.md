@@ -482,3 +482,14 @@
 - [ ] **P2 周期发放额度**：激活订阅后接入额度发放器（本批故意不发，避免月中升级叠加整月）
 - [ ] **P2 App 端下单页**：需在 App 会话接线 `POST /subscription/orders` + 扫码/跳转
 - [ ] **P3 退款/对账**：无退款端点，对账靠后台只读列表人工核
+
+### 阶段 6 收尾（R-EXT-09 兜底 + 后台 UI/UX，2026-12-08）
+
+- [x] R-EXT-09 本地哈希向量兜底（D-165）：`LocalHashingEmbedder` + `MemoryVectorizer` 降级 + 开关；knowledge 冒烟 87/0
+- [x] 演示库默认聊天模型切免费 `workbuddy/hy4flash-free`（仅演示，不进迁移）
+- [x] 后台 UI/UX：`global.css` + `AdminLayout` 折叠/面包屑/用户下拉 + 登录双栏（D-166）
+- [x] 冒烟双模断言（`smoke_knowledge.sh`/`smoke_memory.sh`）
+- [ ] **K2 / R-EXT-09 仍未关闭**：没有任何真实 embedding 上游。需要「本地部署 bge-small/nomic-embed（要模型权重+运行环境）」或「购买 embedding API」。本地哈希兜底只保证链路可跑，语义质量差
+- [ ] 演示库 `model_definition` 里 `id=5 text-embedding-3-small` 仍标 ENABLED 但上游 404 —— 建议后台停用或改为真实上游
+- [ ] 后台 34 页中仅 7 页做了视觉走查，其余（额度/任务/权限/模型等）未逐页检查空态与列宽
+

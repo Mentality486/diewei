@@ -1752,6 +1752,31 @@ POST /account/deletion-request (202)
 
 **验证**：`docker compose -f docker/docker-compose.prod.yml config -q` OK；WAL 归档与 basebackup 均实跑取证；`monitor.sh` 全绿。
 
+## 五之二十五、R-EXT-09 本地哈希向量兜底 + 后台 UI/UX 优化（2026-12-08）
+
+### 5y.1 结论先说：网关没有 embedding，用「本地哈希向量」兜底
+
+- **实测**：`GET http://127.0.0.1:3425/v1/models` 只列 5 个对话模型；逐个 `POST /v1/embeddings` 全部 400/500（上游明确回 `11351:embedding model ... not found`）。本机无 ollama / torch / onnxruntime，无外网。
+- **做法（D-165）**：新增 `LocalHashingEmbedder`（CJK 单字 + 相邻二元组、英文整词，双哈希落 1536 维并 L2 归一化），开关 `diewei.embedding.local-fallback`（默认 false，演示 `.env` 置 true）。`MemoryVectorizer` 在路由失败/上游异常/空结果/维度不符四处降级，`embedding_model` 记 `local-hashing-1536`。
+- **验证**：`smoke_knowledge.sh` **87/0**（`embedding 表已有向量行=True`、`检索返回 200`、`召回非空`）；`LocalHashingEmbedderTest` 5 用例绿；后端单测 **192** 全绿；jar **96498840**。
+- **诚实边界**：这是**字面相似**不是语义理解（「电脑」≠「计算机」）。真实上游仍缺（R-EXT-09 不关闭）。
+
+### 5y.2 免费模型先用：演示库默认聊天模型切到 `workbuddy/hy4flash-free`
+
+- 仅改演示库（`UPDATE model_definition SET is_default=false …; SET is_default=true WHERE id=10`），**不进迁移**——生产默认仍应是高质量模型；需要时后台 `/models` 可改。注意 `ux_model_definition_default` 是「每个 model_type 一个默认」，必须两条语句（先全清再设一）。
+
+### 5y.3 后台 UI/UX 优化（D-166）
+
+- 新增 `diewei-admin-web/src/styles/global.css`（设计令牌 / 字体 / 卡片 / 表头 / 行 hover / 分页 / 滚动条 / 焦点可见 / 路由淡入 / 减少动效）。
+- `layouts/AdminLayout.vue` 重写：品牌块 + 可折叠分组菜单（localStorage 记忆、<1100px 自动折叠）+ 面包屑 + 用户下拉 + 内容区最大宽 1440 + 路由过渡。
+- `views/LoginView.vue` 改双栏（左侧品牌渐变面板 + 右侧表单，<760px 单列）。
+- `views/payments/PaymentOrdersView.vue` 列宽收敛（订单号/流水号/时间加 `show-overflow-tooltip`），10 列在 1440 下不再挤压。
+- 验证：`pnpm build` **0 TS 错误**；截图 7 张存 `docs/05-engineering/assets/admin/`（登录/概览/用户/支付订单/系统配置/套餐/审计），演示 http://127.0.0.1:5173 实时生效。
+
+### 5y.4 冒烟脚本双模改造
+
+- `smoke_knowledge.sh` §14/§15、`smoke_memory.sh` §16 改为按 `DIEWEI_EMBEDDING_LOCAL_FALLBACK` 分支：开 → 断言 200 + `code=0` + 召回非空 + 向量行 > 0；关 → 断言 1509/502。**避免「开着兜底跑回归把断言假绿」或「关着兜底断言 200」这类错配。**
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。

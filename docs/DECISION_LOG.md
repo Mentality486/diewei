@@ -1705,6 +1705,21 @@
 
 ---
 
+## D-165 无 embedding 上游时用「本地哈希向量兜底」，默认关、显式开、可区分
+
+- **背景**：本机模型网关 `http://127.0.0.1:3425/v1` 实测只有 5 个对话模型（`group/never-stuck`、`zai/glm-5.4`、`zai/glm-5.3-flash`、`workbuddy/hy4flash-free`、`workbuddy/deepseek-v4.1-flash`），`POST /v1/embeddings` 对每个 id 都返 400/500（`11351:embedding model ... not found`）。本机也没有 ollama / torch / onnxruntime / 现成向量服务，无外网无法拉模型权重。
+- **决策**：新增 `LocalHashingEmbedder`（字符 n-gram 哈希 → 1536 维 L2 归一化），由 `diewei.embedding.local-fallback`（环境变量 `DIEWEI_EMBEDDING_LOCAL_FALLBACK`）控制，**默认 false**；`MemoryVectorizer` 在「路由解析失败 / 上游异常 / 空结果 / 维度不符」四处按开关降级，写入的 `embedding_model` 标为 `local-hashing-1536`。
+- **理由**：静默用哈希替代真实语义会让「语义检索已实现」变成谎；但完全不兜底则向量写入、pgvector 召回、融合排序在本环境一条都跑不通，演示与联调都没法进行。折中是「显式开关 + 可区分标识 + 类注释写死非语义模型」，事后可换真模型重算。
+- **已钉住**：①生产必须 false；②`BizException` 分支永不吞（业务错照抛）；③冒烟 `smoke_knowledge.sh`/`smoke_memory.sh` 按开关双模断言（开=200+召回非空+向量行>0；关=1509/502）。
+- **状态**：已实现（`LocalHashingEmbedder` + 5 个单测 + `MemoryVectorizer` 降级 + yml/env），真实上游仍缺（R-EXT-09 未关闭）。
+
+## D-166 后台 UI/UX 统一走「全局样式 + 布局壳」，各页不再各写一套
+
+- **背景**：34 个视图各自写 `.filter-card{margin-bottom:16px}`、`.pager{margin-top:16px;justify-content:flex-end}`，视觉细节散落且不一致；侧栏无折叠、无面包屑、右上角平铺一排按钮。
+- **决策**：新增 `src/styles/global.css` 作为唯一全局入口（设计令牌、字体、卡片圆角、表头底色、行 hover、分页对齐、细滚动条、`:focus-visible`、路由淡入、`prefers-reduced-motion`）；`AdminLayout.vue` 改为「品牌块 + 可折叠分组菜单 + 面包屑 + 用户下拉 + 内容最大宽 1440 + 路由过渡」，折叠状态存 localStorage、<1100px 自动折叠；登录页改双栏品牌面板。
+- **理由**：一致性只能有一个落点，散在各页必然漂移；折叠/面包屑/下拉是后台长时间使用的刚需；不引入图标库依赖（`@element-plus/icons-vue` 未安装，且不为此新增依赖），用几何标记与排版层级表达。
+- **状态**：已实现，`pnpm build` 0 TS 错误；截图见 `docs/05-engineering/assets/admin/`。
+
 ## 变更记录
 
 | 编号 | 说明 |

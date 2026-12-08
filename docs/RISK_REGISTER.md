@@ -85,3 +85,9 @@
 | 阶段 6 第 9.5 批（收尾补丁） | **关闭 1 条、修复 1 条诚实性问题、闭环 1 条压测欠账**。**关闭**：**R-OPS-02「SMTP 未接入致新管理员无法登录」**——2014 守卫（邮件不可投递且 `sendInvite=true` 时 503 且不落库）+ `POST /admin/admins/{id}/reset-password`（响应返回一次性明文口令、吊销会话、解锁、写审计）+ 真实 `jakarta.mail` SMTP（`SmtpMailSenderConfig`，`@ConditionalOnProperty` 与 `LoggingMailSenderConfig` 属性互斥），`gate_r_ops_02.sh` 用自带 `smtp_sink.py` 端到端 `PASS=22 FAIL=0`（D-148~D-150）。**修复 R-EXT-09 的诚实性面**：`AdminModelService.test` 对 `EMBEDDING` 模型改走 `embeddings` 探活（D-151），并把 id=5 假 ENABLED / `ERROR_PREFIX_INDEX` 死枚举 / 1509 误导文案三条登记待用户定夺；**上游仍缺失**，风险不关闭。**闭环 B1b 压测欠账**：`stress_quota_multipath.sh` 四路并发 `PASS=23 FAIL=0`（D-145）。**本轮实测缺陷（全部「真跑才炸」）**：①**启用邮件后双 `MailSender` Bean** → `expected single matching bean but found 2`，应用起不来（`@ConditionalOnMissingBean` 与企业 bean 顺序不定）→ 改属性互斥；②`smtp_sink` 的 `MimeMessage` 解析需要 `jakarta.mail-api`（compile 范围）——只 declare `angus:jakarta.mail`(runtime) 编译期缺 `Session` 类；③冒烟 `printf %s \"$NEWPW\"` 在 `"$(...)"` 内被当成字面引号，长度断言 26≠24（一类「测量工具比被测对象更容易错」）。**门禁**：10 组 `ALL_GATES_PASSED`、`smoke_admin.sh` **319/0**、十一套回归零 FAIL、jar 约 96.4 MB。 |
 
 ---
+
+## 2026-12-08 追加：第 9.6 批（向量兜底 + 后台 UI/UX）
+
+- **R-EXT-09（无 embedding 上游）状态更新**：仍是**未关闭**。本机网关（`127.0.0.1:3425/v1`）实测 5 个模型全为对话模型，`/v1/embeddings` 逐个 400/500（`11351:embedding model ... not found`）；本机无 ollama/torch/onnxruntime 且无外网，**无任何可用的真实向量服务**。为此新增「本地哈希向量兜底」（D-165，`diewei.embedding.local-fallback`，默认 false / 演示 true，`embedding_model=local-hashing-1536` 可区分）。**兜底只保证向量写入/召回链路能跑通，字面相似不等于语义**，不能替代真实 embedding 模型。缓解后剩余风险：语义检索质量在生产不可接受，上线前必须接真实 embedding（自建 bge/nomic 或采购 API）。
+- **R-OPS-03（支付仅 mock 验证）**：微信/支付宝通道代码与端到端脚本（`gate_payment_e2e.sh` 29/0）均基于本地 mock 网关，**真实商户号/证书/密钥未提供**，未与真实渠道联调；退款、周期额度发放、App 下单页未做。
+- **R-UX-01（后台视觉走查覆盖不足）**：34 个视图仅 7 个做了截图走查（登录/概览/用户/支付订单/系统配置/套餐/审计），其余列表页的列宽、空态、长文本截断未逐页确认。
