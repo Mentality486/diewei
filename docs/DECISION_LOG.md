@@ -1481,6 +1481,98 @@
 
 ---
 
+## D-136 `PermissionAspect` 必须放在 `diewei-security`，否则它永远不执行
+
+- 背景：第 9 批要交付「RBAC 到按钮级」。`@RequirePermission` 注解与 21 个权限码常量早在第 1 批就写好了（`common/security/`），但全仓没有切面——第 7 批的 `AdminKnowledgeController` 类注释里明写「这三个接口没有 `@RequirePermission`：项目里还没有 `PermissionAspect`」，差异登记在 R-SEC-11。
+- 决策：`PermissionAspect` 与 `AdminPermissionCache` 都放 `diewei-security/rbac/`；业务判定（谁能改谁、最后一个超管不能降级）留在 `application/admin/auth/AdminAccountService`；拒绝审计由切面**自己**写 `AuditLogMapper`，不复用 `AdminAudit`。第 7 批那 3 个后台端点补上 `@RequirePermission(CONTENT_READ)`。
+- 理由：①**位置只有这一个选择**——`@Aspect` 注解来自被多个依赖捎带引入的 `aspectjweaver`，所以在 `diewei-application` 里写 `@Aspect @Component` 能编译、能启动、不报任何警告，但那个模块没有 `spring-boot-starter-aop`，Spring 不会创建 AspectJ 自动代理，切面**永远不执行**；全仓只有 `diewei-security` 与 `diewei-api` 有 aop（pom 实测）。这是比「抛异常」危险得多的失败形态：症状是「权限校验代码看起来全对，但任何管理员 token 都能调所有后台接口」；②拒绝审计自己写，是因为 `AdminAudit` 在 application 而 security 只依赖 common + domain，反过来让 security 依赖 application 会形成双向依赖、分层彻底打乱。
+- 已钉住：`smoke_admin.sh` 第 25 节用 AUDITOR 角色（12 个 `*:read` 码）调写接口，断言一律 2002 且留下 `action=ADMIN_PERMISSION_DENIED` 的审计行；`PermissionCodeTest` 断言码表与 V6 种子完全一致。
+- 状态：生效
+
+---
+
+## D-137 管理员会话与端用户共表，靠 `audience` 隔离；refresh 有效期取「配置」与「契约 8h」的较小值
+
+- 背景：后台从此要独立登录。`user_session` 本来就有 `audience` 列（V1 的 `ck_user_session_audience` 只允许 `USER`/`ADMIN`），但此前只写入过 `USER` 行。
+- 决策：管理员会话写入 `user_session`，`audience='ADMIN'`、`tenant_id=NULL`、`device_id=NULL`。刷新时必须校验 `audience='ADMIN'`。refresh 有效期取 `min(yml 的 diewei.jwt.admin.refresh-ttl, 8h)`。`TokenIssuer` 端口扩三个方法：`issueAdminAccessToken` / `adminAccessTokenTtlSeconds` / `adminRefreshTokenExpiry`。
+- 理由：①共表而不是新建 `admin_session`：两者的生命周期语义完全一致（签发、轮换、吊销、重放检测），拆表会让「登录」这条最关键的路径出现两套并行实现，而 `audit_log.actor_id` 要能跨两类主体；②`audience` 必须校验——不校验的话端用户的 refresh token 能在 `/admin/auth/refresh` 换到一张管理员 access token，这是彻底的越权；③`tenant_id=NULL` 由 `ck_app_user_tenant` 强制（ADMIN 无租户）；④`device_id=NULL` 因为后台是浏览器，没有 App 那种稳定指纹；⑤refresh 取较小值而不是写死 8h：yml 里配的是 7d（端用户「长期免登录」的习惯值），管理后台是高风险入口，一次登录换来一周会话意味着令牌泄露后一周内都能改数据；收到这一层而不是写死，是因为后续「按环境调更短」时不必改代码。
+- 已钉住：`smoke_admin.sh` 第 26 节断言「8 小时 refresh、轮换、重放检测返 1107（不是 1106——伪造才是 1106）」。
+- 状态：生效
+
+---
+
+## D-138 超管账号由 `AdminBootstrapRunner` 按环境变量创建，绝不写进迁移
+
+- 背景：后台所有写接口都要求 `admin:write`，而权限只能由已有管理员分配。系统里没有管理员时 RBAC 会把自己锁死——没人能登录，也就没人能创建第一个管理员。
+- 决策：V13 只建 schema（`app_user.username` + `totp_secret` + `totp_enabled` + 部分唯一索引），**不造任何账号**。首次启动由 `AdminBootstrapRunner`（`ApplicationRunner`）读 `DIEWEI_ADMIN_EMAIL` / `DIEWEI_ADMIN_PASSWORD` / `DIEWEI_ADMIN_USERNAME` 创建超管并绑 `SUPER_ADMIN`。失败策略是「跳过而不是中止」。
+- 理由：①迁移是版本库里的明文文件，会进 git 历史、CI 日志、备份。超管密码一旦写进迁移就**永远洗不掉**——改密码也改不掉历史提交；环境变量可以每个环境不同、可以轮换、不进版本库；②三种坏情况的取舍：密码不满足强度只 warn 并跳过（启动失败会让**所有**接口含端用户侧一起不可用，代价远大于「暂时没有超管」）、两个变量都没配则静默跳过（生产首次部署前、开发机的正常情况）、账号已存在则跳过且**绝不覆盖密码**（否则每次重启都把超管密码重置成环境变量里的值，「线上被人改了密码」这件事就永远查不出来）；③事务用手持 `TransactionTemplate` 而非类上 `@Transactional`：`run()` 是 Spring Boot 直接调用的入口，靠代理生效依赖「Bean 恰好被 CGLIB 代理」这一隐含前提。
+- 已钉住：`smoke_admin.sh` 第 2 节验证自举出的账号能登录且带 21 个权限码；`docker/.env.example` 里写明「建好账号后请把 `DIEWEI_ADMIN_PASSWORD` 删掉」。
+- 状态：生效
+
+---
+
+## D-139 TOTP 只建 schema 不假装校验：启用后一律明确失败
+
+- 背景：契约 `AdminLoginRequest` 有 `totpCode`、`AdminMeDto` 有 `totpEnabled`、错误码有 `2004 ADMIN_TOTP_REQUIRED` / `2005 ADMIN_TOTP_INVALID`，但库里没有 TOTP 列，本环境也没有 TOTP 校验库。
+- 决策：V13 建 `totp_secret` / `totp_enabled` 两列；三条规则——`totp_enabled=FALSE` 时忽略请求里的 `totpCode`；`TRUE` 且未给 code 抛 2004；`TRUE` 且给了 code 抛 2005（文案「本环境未接入 TOTP 校验器」）。
+- 理由：第三条是刻意为之。绝不能因为「暂时没有校验器」就把任何字符串当验证通过——那等于给启用了二次验证的账号**悄悄降级成一因子**，而账号主人以为自己受保护。明确失败比假装成功安全，这与第 8 批 D-131（支付未接入时返 1706 而不伪造成功）是同一逻辑。
+- 已钉住：`AdminAuthService.verifyTotp` 的注释写明三条规则与理由；接入校验库后只需换该方法的实现。
+- 状态：生效（功能待接入校验库后启用）
+
+---
+
+## D-140 五处枚举错位集中到两个映射类，出口方向允许不对称
+
+- 背景：第 7 批 D-099 定了「枚举映射集中在 `*Mappings` 类」的规矩。第 9 批的后台接口又踩到五处库↔契约不一致。
+- 决策：全部集中在 `AdminModelViews` / `AdminBillingViews` / `AccountDeletionMappings`：`model_provider.status` `ENABLED↔ACTIVE`、`model_definition.model_type` `VISION↔IMAGE`、`quota_transaction.tx_type` `ADJUST↔ADMIN_ADJUST`、`subscription_plan.status` `ARCHIVED↔DISABLED`、`async_job.status` `SUCCEEDED/DEAD_LETTER↔SUCCESS/DEAD`。入参方向一律严格（契约没有的值抛 1001），出口方向允许不对称。
+- 理由：①`provider.status` 未知值/null 出口取最保守的 `DISABLED`——把一个状态未知的供应商在后台显示成「启用」，会让运营以为它在给用户提供服务，进而按错误结论排障；②`plan.status` 出库方向原样透传而不折回 `DISABLED`——折回去会让「归档过的套餐」与「从未启用的套餐」在后台长得一模一样；③入参必须严格：`dbProviderStatus("ENABLED")` 抛 1001，因为写进去之后前端读回来是 `ACTIVE`，看起来「成功了」，但调用方本意不明。
+- 已钉住：`AdminRulesTest` 21 条用例覆盖五处双向映射 + 两处不对称 + 「未知值出口保守」+ 「入参严格」。
+- 状态：生效
+
+---
+
+## D-141 审计明细用白名单 + 值截断，不用黑名单
+
+- 背景：`audit_log.detail` 是 JSONB，键名由各写点自由决定。详情接口必须返回它（前端靠「有没有 detail」决定是否渲染「附加信息」区块），所以必须有一层裁剪。
+- 决策：`AdminAuditViews.pruneDetail` 采用**白名单键** + `MAX_STRING_LENGTH=200` 截断 + `MAX_LIST_SIZE=20` 列表截断 + 嵌套结构（Map/数组/`byte[]`）静默丢弃。白名单按九组分类注释（标识 / 状态迁移 / 权限角色 / 额度订阅 / 任务 / 配置规则 / 删除计量 / 计数分页 / 错误）。
+- 理由：①黑名单漏一个词就是一次泄漏（且泄漏不可撤回），白名单漏一个词只是少显示一个字段（可回退）；清单要跟着写点一起演进；②白名单只保证「键名安全」，不保证「值里没有正文」——`name`/`error` 完全可能被塞进一整段对话，200 字符够放标识与错误码又短到装不下真正的内容；③列表必须保留（`rolesBefore`/`rolesAfter`/`changedKeys` 天然是数组，一刀切丢掉会让「角色从 A 改成 B」读不出来），但要限量。
+- 已钉住：`AdminRulesTest` 的 `pruneDetailKeepsRealWriteSites` 断言 26 个真实写点键全部存活，防止下次再被裁窄；`pruneDetailListCap` 断言 50 项截到 20。
+- 状态：生效
+
+---
+
+## D-142 `GET /admin/model-usage` 的 `groupBy` 缺省返回一行总计
+
+- 背景：契约 desc 写「按日聚合 model_usage」，但实现里 `groupBy` 是可选参数（`DAY`/`MODEL`/`USER`）。
+- 决策：缺省走「总计」分支，返回**一行** `key=ALL`；要按日就显式传 `groupBy=DAY`。无数据时返回**空页**而不是一行全 0。
+- 理由：①运营打开用量页第一眼要的是「这段时间一共用了多少、花了多少」，不是「三十天里每天多少」；②全 0 的那一行会让运营以为「查到了但都没消耗」，而真相是「这个区间没有数据」——两者在页面上必须可区分。
+- 已钉住：`smoke_admin.sh` 第 12 节断言「缺省 1 行 key=ALL」+「显式 `groupBy=DAY` 返回按日多行」+「`estimatedCost` 真算出来（非 0 空壳）」。
+- 状态：生效
+
+---
+
+## D-143 「立即执行注销」的二次确认复用 2006，不新增错误码
+
+- 背景：`POST /admin/deletion-requests/{id}/execute` 要求 `confirmSubjectHash` 与目标 `subject_hash` 一致。契约给这个接口列的错误码是 `1904/1905/2012/2006`。
+- 决策：不一致时抛 **2006**（`ADMIN_CANNOT_MODIFY_SELF`）；盐未配置导致 `subject_hash` 为 null 时**一律拒绝**，同样抛 2006。
+- 理由：①契约列的错误码里，唯一语义接近「系统拦下了这次危险操作」的就是 2006。它本来用于「管理员不能对自己执行该操作」，用在这里表达的是同一件事——**这次请求被拦下了，因为调用方没能证明自己知道在删谁**；②`confirmSubjectHash` 与目标不符说明管理员手上的 id 与要删的人对不上（复制错行、页面数据过期），这是本接口唯一能防住的误删形态：删账号不可逆、跨四十多张表、还会连带脱敏三张事实表，误删一次没有回滚路径；③不新增错误码——本批不得改生成文件（`ErrorCode.java` 由生成器产出，改源数据要重跑并影响契约文档）；④盐未配置时报 2012 不合适（原因是填了的），报 2006 更准确。
+- 已钉住：`smoke_admin.sh` 第 23 节断言 `confirmSubjectHash` 不符返 2006、正确时返 **202**。
+- 状态：生效
+
+---
+
+## D-144 两个 SQL 静态扫描进第 4 组门禁：`<script>` 裸 `<>` 与文本块拼接丢空格
+
+- 背景：第 9 批踩了两个「代码看着对、编译过、测试绿、一上请求就 500」的坑，共同点是**单测发现不了**：
+  ① MyBatis 注解 SQL 的 `<script>` 走 XML 解析，`COUNT(*) FILTER (WHERE u.status <> 'SUCCESS')` 里的裸 `<` 是非法字符 → **启动即** `SAXParseException: The content of elements must consist of well-formed character data or markup`；而 Mapper 在 `mvn test` 里根本不被解析，`mvn package` 也不解析。
+  ② 文本块拼接 `"SELECT """ + COLUMNS + """` 中文本块剥掉每行末尾空格，`SELECT ` 变 `SELECT`，与 `COLUMNS` 拼成 `SELECTid, job_type, ...` → 语法错**只在第一次真调用时**出现。
+- 决策：新增 `database/scripts/gate_sql_xml.py`（扫注解 SQL 里的裸 `<`/`&`，应为 `&lt;`/`&amp;`）与 `database/scripts/gate_sql_concat.py`（扫文本块/字符串拼接处是否丢空格、`#{}` 参数是否都能找到来源），作为**门禁第 4 组**，与单测（第 1 组）、打包（第 2 组）并列。
+- 理由：①这两个坑不可能靠单测发现——它们既不在编译期、也不在测试期，只在「解析注解 SQL」与「真正执行 SQL」这两个时刻暴露；②靠人眼 review 不可靠，因为两者在源码里看起来都是完全正常的字符串；③静态扫描不跑代码、不连库，几秒钟就能覆盖全部 67 个 Mapper 文件，成本极低。
+- 已钉住：`gate_stage6_batch9.sh` 第 4 组；现状 `SQL_XML_PROBLEMS=0`、`PASS 检查 67 个文件`。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

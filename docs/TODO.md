@@ -136,7 +136,7 @@
 
 ---
 
-## 阶段 6（模块开发，11 批）— 第 7 批已完成，待用户审核
+## 阶段 6（模块开发，11 批）— 第 9 批已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
 
@@ -347,7 +347,7 @@
 - [x] **单测** `BillingRulesTest` 29 条（映射/脱敏边界/区间半开语义/失败率 null/游标往返），application 合计 161
 - [x] **门禁** `bash database/scripts/gate_stage6_batch8.sh`：八组全绿 `ALL_GATES_PASSED`，含**十套既有冒烟回归**（`smoke_auth 48 / smoke_agent 118 / smoke_model 57 / smoke_chat 77 / smoke_byok 48 / smoke_memory 107 / smoke_worker 32 / smoke_quota 22 / smoke_knowledge 86 / smoke_media 91`，全部 0 失败）
 - [x] ~~**B1 R-ARC-04 额度并发压测**~~ → **2026-12-07 已做**：`bash database/scripts/stress_quota_concurrency.sh` → `PASS=15 FAIL=0` `R_ARC_04_PASSED`（12 并发真打上游，不变式恒等、`RESERVE`/`SETTLE` 各 12 条一一配对、`reserved` 归零、无重复幂等键、`SETTLE` 累计等于 `used_amount`、`model_usage` 12 行无负 token）
-- [ ] **B1b 额度并发压测扩面**：只覆盖了同步路径与 12 并发。第 9 批加「管理员调额度」写入路径之前，扩到 **32 并发 + 覆盖 SSE 异步路径 + 覆盖管理员写入**
+- [ ] **B1b 额度并发压测扩面**：只覆盖了同步路径与 12 并发。第 9 批已加「管理员调额度」写入路径（`POST /admin/users/{id}/quota/adjust`，走 `AdminQuotaService` + 幂等键），**该路径仍无并发压测**。要扩到 **32 并发 + 覆盖 SSE 异步路径 + 覆盖管理员写入**（`stress_quota_concurrency.sh` 可作起点）
 - [ ] **B2 数据导出（`EXPORT`）只有 `JobType` 没有 handler**：第 8 批范围内未做，契约 `AccountDeletionRequest` 附近也没有对应端点；若产品要「注销前导出」，需新增契约 + handler
 - [ ] **B3 冷静期撤销依赖「保留一条会话」**：若用户主动退出那台设备，或换设备，仍无法撤销（`login` 被 1113 拒）→ 需产品决定是否给「凭密码撤销」的独立入口（D-133 的残留）
 - [ ] **B4 `subscription` 表从未被写入**：`POST /subscription/change` 到付费档返 1706（D-131），到 FREE 只改 `auto_renew`，**全仓仍没有任何插入 `subscription` 的代码**。接支付后需要：创建订阅 → 首期账单 → `plan_code` 更新 → `entitlement` 同步
@@ -356,7 +356,28 @@
 - [ ] **B7 `billing_rule` 全仓零读取**：11 条规则只用于展示，不参与任何计算；`amount` 仍恒 `BigDecimal.ZERO`（D-119 / D-135）
 - [ ] **B8 `subject_hash` 盐只在 `docker/.env`**：丢失则存量哈希作废、泄露则「不可逆」不成立（R-SEC-08，D-129）
 
-### 额度预扣泄漏修复（2026-12-07，第 7 批后补）
+### 阶段 6 第 9 批：后台接口 + RBAC 到按钮级（2026-12-08）
+
+- [x] **51 个后台端点全部落地**（后台累计 54，含第 7 批 3 个）：认证 3 / 自身 2 / 管理员 3 / RBAC 目录 2 / 用户 8 / 额度 5 / 用量 1 / 套餐 3 / 订阅 2 / 模型 8 / 系统 7 / 任务 3 / 审计 2 / 注销 2
+- [x] **`PermissionAspect` + `AdminPermissionCache`**（`diewei-security/rbac/`）：`@annotation || @within` 双切点、三级回退（方法级→类级→接口方法）、60s TTL + 主动 `evict`、缓存空集合防穿透、拒绝写 `ADMIN_PERMISSION_DENIED` 审计再抛 2002（D-136）
+- [x] **管理员会话共表隔离**：`user_session` 写 `audience='ADMIN'`、`tenant_id=NULL`、`device_id=NULL`；refresh 校验 `audience`；有效期取 `min(配置, 8h)`（D-137）
+- [x] **超管自举** `AdminBootstrapRunner`：读 `DIEWEI_ADMIN_EMAIL`/`DIEWEI_ADMIN_PASSWORD`/`DIEWEI_ADMIN_USERNAME`，失败只 warn，账号已存在绝不覆盖密码（D-138）
+- [x] **TOTP 只建 schema 不假装校验**：`totp_enabled=TRUE` 一律明确失败（2004/2005），绝不因无校验器就降级成一因子（D-139）
+- [x] **五处枚举错位集中到映射类**：`provider.status`/`modelType`/`txType`/`plan.status`/`jobStatus`，入参严格、出口允许不对称（D-140）
+- [x] **审计明细白名单 + 值截断**：`SAFE_KEYS` 覆盖全部真实写点、`MAX_STRING_LENGTH=200`、`MAX_LIST_SIZE=20`、嵌套静默丢弃（D-141）
+- [x] **`groupBy` 缺省返回一行 `key=ALL`**，无数据给空页而非全 0 行（D-142）
+- [x] **「立即执行注销」二次确认复用 2006**，不新增错误码（D-143）
+- [x] **V13 迁移**（108 行）：`app_user.username` + `totp_secret` + `totp_enabled` + `ux_app_user_username` 部分唯一索引，**不造任何账号**
+- [x] **两个 SQL 静态扫描进第 4 组门禁**：`gate_sql_xml.py`（注解 SQL 裸 `<>`）、`gate_sql_concat.py`（文本块拼接丢空格）（D-144）
+- [x] **第 7 批 3 个后台端点补权限码**：`@RequirePermission(CONTENT_READ)`，**R-SEC-11 闭环**
+- [x] **冒烟** `database/scripts/smoke_admin.sh`（936 行 / 30 节）：**`PASS=305 FAIL=0`** `SMOKE_ADMIN_PASSED`；第 25 节 AUDITOR 调写接口一律 2002 且留审计、第 26 节重放 refresh 返 1107、第 30 节先删 `user_session` 再删 `app_user`
+- [x] **单测** `AdminRulesTest` 21 + `PermissionCodeTest` 3，全仓 **278 全绿**（+24）
+- [x] **门禁** `bash database/scripts/gate_stage6_batch9.sh`（九组）：**`ALL_GATES_PASSED`**，含**十一套既有冒烟回归 804 条全 0 失败**
+- [ ] **C1 权限缓存 60s TTL 的残留风险**：角色变更后最长 60s 内旧权限仍生效。目前靠 `AdminController` 在服务方法返回（事务已提交）后调 `evict`；**将来新增改角色的写路径若忘记调 `evict`，会退化成纯 TTL**（R-SEC-12）
+- [ ] **C2 TOTP 只有 schema 没有校验器**：启用后账号无法登录（明确失败而非静默降级）。接入校验库后只需换 `AdminAuthService.verifyTotp` 的实现（R-SEC-13）
+- [ ] **C3 超管自举依赖环境变量**：变量泄露 = 后台完全失守。生产必须走密钥管理，`.env.example` 已写明「建好账号后把密码删掉」（R-OPS-01）
+- [ ] **C4 本环境 SMTP 未接入（TBD-06）**：`sendInvite=true` 创建的管理员收不到初始密码，**无法登录**。不打印明文、不塞进响应（宁可功能缺一块也不伪造）（R-OPS-02）
+- [ ] **C5 后台 39 页只有 8 页**：第 10 批范围。接口面已全部打开，页面按权限域分批
 
 - [x] **修复同一笔预扣被终结两次**：`QuotaService.settle/release` 先 `lockAccount`（`FOR UPDATE`）再查终态流水，已终结则静默返回（D-116）
 - [x] **修复取消不等于退款**：`MessageService.cancel` 只在 `PENDING → CANCELLED` 时释放预扣；`STREAMING → CANCELLED` 交给持流方按实际用量结算

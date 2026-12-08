@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-07（阶段 6 第 8 批：订阅 / 额度 / 用量 / 账号注销 §五之十五；App 端五页签 §五之十四；三缺陷+一隐性缺陷修复 §五之十三；额度预扣泄漏修复 §五之十一）
-**当前阶段**：阶段 6（模块开发）第 8 批 — **已完成**（11 端点 + 注销全链路，冒烟 117/117、门禁八组全绿）；App 端五页签已实现，等待用户审核
-**下一阶段**：阶段 6 第 9 批（后台接口 + RBAC，54 端点）；**开工前必须先做 R-ARC-04 额度并发压测**（连续 7 批未关闭，本批已把额度变成用户可见账本）
+**最后更新**：2026-12-08（阶段 6 第 9 批：后台接口 + RBAC 到按钮级 §五之十六）
+**当前阶段**：阶段 6（模块开发）第 9 批 — **已完成**（51 个新增后台端点 + 权限切面 + 管理员会话，冒烟 305/305、门禁九组全绿）；App 端五页签与后台 8 页已实现，等待用户审核
+**下一阶段**：阶段 6 第 10 批（管理后台页面，39 页）；**开工前建议先做 B1b 额度并发扩面压测**（32 并发 + SSE 路径 + 第 9 批新增的「管理员调额度」写入路径）
 
 ---
 
@@ -1433,6 +1433,94 @@ POST /account/deletion-request (202)
 
 ---
 
+## 五之十六、阶段 6 完成明细（第 9 批：后台接口 + RBAC 到按钮级）
+
+> 前 8 批所有端点只有一个鉴权维度——「你是不是这个租户的用户」。从这一批开始出现第二个维度——「你这个管理员有没有这个权限码」。第二个维度一旦写错，症状是**静默的**：写宽了是「任何管理员能改任何东西」，写窄了是「运营点不动按钮」，两种都不抛异常、不进日志、冒烟也未必覆盖。
+
+### 5p.1 端点清单（51 个新增，后台累计 54）
+
+| 组 | 端点 | 说明 |
+| --- | --- | --- |
+| 认证 3 | `POST /admin/auth/login`、`POST /admin/auth/refresh`、`POST /admin/auth/logout` | 登录/刷新 `auth=NONE`（进 `PUBLIC_PATHS` 白名单） |
+| 自身 2 | `GET /admin/me`、`PUT /admin/me/password` | `/me` 返回 21 个权限码供前端 `v-permission` |
+| 管理员 3 | `GET/POST /admin/admins`、`PATCH /admin/admins/{id}` | 改自己 2006；`reason` ≥5 字符（2012） |
+| RBAC 目录 2 | `GET /admin/roles`、`GET /admin/permissions` | 按 code 字典序 |
+| 用户 8 | 列表/详情/状态变更/设备列表/解绑设备/额度/额度调整/用量 | 状态变更与调额度必须带 `Idempotency-Key` |
+| 额度 5 | 账户、流水、规则读、规则写、异常 | 规则 15 条（11 billing + 4 credit） |
+| 用量 1 | `GET /admin/model-usage` | `groupBy` ∈ {`TOTAL`(缺省)/`DAY`/`MODEL`/`USER`} |
+| 套餐 3 | `GET/POST /admin/subscription-plans`、`PATCH /admin/subscription-plans/{id}` | `status=DISABLED` 落库为 `ARCHIVED` |
+| 订阅 2 | `GET /admin/subscriptions`、`GET /admin/subscriptions/expiring` | — |
+| 模型 8 | 供应商 3、模型 4、失败记录 1 | 供应商 `ACTIVE↔ENABLED`；连通性测试 1611 |
+| 系统 7 | 仪表盘 2、配置 3、安全策略 2 | 配置 `is_secret` 掩成 `***`；`editable=false` 报 2008 |
+| 任务 3 | `GET /admin/jobs`、`GET /admin/jobs/{id}`、`POST /admin/jobs/{id}/retry` | 详情只给 `payloadKeys`（键名，不含值）；重试默认重置 attempts |
+| 审计 2 | `GET /admin/audit-logs`、`GET /admin/audit-logs/{id}` | 详情 `detail` 走白名单裁剪 |
+| 注销 2 | `GET /admin/deletion-requests`、`POST /admin/deletion-requests/{id}/execute` | `confirmSubjectHash` 不符 2006，成功 202 |
+
+第 7 批的 3 个（`GET /admin/knowledge/jobs`、`GET /admin/knowledge/storage`、`GET /admin/cleanup-tasks`）本批补上 `@RequirePermission(CONTENT_READ)`，**R-SEC-11 闭环**。
+
+### 5p.2 规模
+
+| 指标 | 本批前 | 本批后 | 增量 |
+| --- | --- | --- | --- |
+| main 文件数 | 373 | **452** | +79 |
+| main 行数 | 40578 | **55016** | +14438 |
+| test 文件数 | 22 | **24** | +2 |
+| test 行数 | 4177 | **4678** | +501 |
+| 单测用例 | 254 | **278** | +24 |
+| 迁移 | 12 | **13**（V13，108 行） | +1 |
+| jar 字节 | 95107926 | **95424036** | +316110 |
+
+新增 Java **81 个 / 13316 行**：`diewei-admin` 18（累计 20 个 Controller）、`application/admin` 27（8 子域）、`diewei-domain` 32（RBAC 四表 + `SystemConfig`/`SystemConfigHistory`/`BillingRule` + 6 个聚合行模型与专用 Mapper）、`diewei-security` 2（`PermissionAspect`/`AdminPermissionCache`）、test 2。改 22 文件 `+1651/-17`。
+
+### 5p.3 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `database/scripts/smoke_admin.sh`（936 行 / 30 节） | **`PASS=305 FAIL=0`** `SMOKE_ADMIN_PASSED` |
+| 单测 | **278 全绿**（+`AdminRulesTest` 21 + `PermissionCodeTest` 3） |
+| `bash database/scripts/gate_stage6_batch9.sh`（九组） | **`ALL_GATES_PASSED`** |
+| 既有十一套冒烟回归 | **804 条全 0 失败**（auth 48 / agent 118 / model 57 / chat 77 / byok 48 / memory 107 / worker 32 / quota 22 / knowledge 86 / media 91 / billing 118） |
+| 端到端断言总数 | **1109**（804 回归 + 305 本批） |
+| 契约生成器 `--check`×3 | 157 接口 / 112 错误码 / 219 schema 全一致 |
+| SQL 静态扫描（门禁第 4 组，本批新增） | `SQL_XML_PROBLEMS=0`、`PASS 检查 67 个文件` |
+
+**冒烟里值得记住的几条断言**：
+
+- 第 25 节用 AUDITOR（12 个 `*:read` 码）调写接口，断言一律 **2002** 且留下 `action=ADMIN_PERMISSION_DENIED` 的审计行——只验「返回非 200」等于没验。
+- 第 26 节重放 refresh token 断言 **1107**（不是 1106，伪造才是 1106）。
+- 第 12 节断言缺省 `groupBy` 返回 **1 行 `key=ALL`**，且 `estimatedCost` 真算出来（非 0 空壳）。
+- 第 18 节仪表盘断言「不是全 0」——真数据与空壳在 JSON 上长得一样。
+- 第 30 节清理必须**先删 `user_session` 再删 `app_user`**，否则外键挡住。
+
+### 5p.4 决策
+
+**D-136**（`PermissionAspect` 必须放 `diewei-security`：`@Aspect` 能编译，但模块无 aop 就永不执行且不报错）/ **D-137**（管理员会话共表靠 `audience` 隔离；refresh 取 `min(配置, 8h)`）/ **D-138**（超管由 `AdminBootstrapRunner` 按环境变量创建，绝不写进迁移）/ **D-139**（TOTP 只建 schema 不假装校验，启用后一律明确失败）/ **D-140**（五处枚举错位集中到映射类，入参严格、出口允许不对称）/ **D-141**（审计明细白名单 + 值截断，不用黑名单）/ **D-142**（`groupBy` 缺省返回一行总计 `key=ALL`，无数据给空页而非全 0 行）/ **D-143**（「立即执行注销」二次确认复用 2006，不新增错误码）/ **D-144**（两个 SQL 静态扫描进第 4 组门禁）。
+
+### 5p.5 本批六个缺陷（全部「第一轮看不出、真跑才炸」）
+
+1. **启动期致命**：`COUNT(*) FILTER (WHERE u.status <> 'SUCCESS')` 的裸 `<>` 是 XML 非法序列 → `SAXParseException`。**编译过、`mvn test` 全绿、`mvn package` 成功**——Mapper 在单测里根本不被解析（D-144）。
+2. **运行期致命**：`inputPricePer1k` 被 MyBatis-Plus 推成 `input_price_per1k`（驼峰转下划线只在大写字母前插），库是 `input_price_per_1k` → 后台建模型第一次走 insert 就炸。此前**只读不写**（读走显式 SQL 别名），错映射潜伏四个批次。**「读路径正确」不代表实体映射正确**。
+3. **25P02**：`@Transactional` 里 catch `DuplicateKeyException` 后还去查库（`actorName`），PG 事务已中止 → 本该 409 的请求变 500。同类 7 处。
+4. **文本块丢空格**：`"SELECT """ + COLUMNS` 拼出 `SELECTid, ...`，`GET /admin/jobs` 必 500。**第 7 批引入、本批才发现**——那批冒烟只断言「用户 token 被拒（!=200）」，500 也满足。
+5. **审计白名单过窄**：第一版 45 个键，真实写点远超 → 库里 `detail` 非空而接口裁成 null，前端显示「无附加信息」。这是**反向说谎**，比泄漏更难发现。
+6. **`smoke_admin.sh` 自身结构性缺陷**：四个断言辅助函数从 **stdin** 读 JSON，而调用点没喂管道 → `JSONDecodeError` 被 `2>/dev/null` 吞掉返回空串 → **14 条断言恒失败**。另有 `b()` 对 list 打印 Python repr（单引号）致 `grep '"postgres"'` 匹配不到；**JSON body 单引号包着致 `$STAMP` 不展开**，写库与核对用了两个不同字符串。四轮收敛 `261/37 → 260/38 → 293/10 → 305/0`——**修好测量工具之后数字会先变难看，这是正常的**。
+
+### 5p.6 五类假断言（教训，非代码缺陷）
+
+| 形态 | 为什么永远为真 |
+| --- | --- |
+| 断言「不等于成功」 | 500 也满足 |
+| 断言「非空」 | 函数坏了返回空 → 恒假（反向陷阱） |
+| 断言「包含子串」 | `b()` 打印 Python repr 用单引号，`grep '"x"'` 匹配不到 |
+| 断言「空列表」 | 「库里确实没有」与「查询写错了」不可区分 |
+| 断言「幂等跳过」 | 本轮没写历史，读到的是上一轮的值 |
+
+纪律：**每条断言都要能说出「什么情况下它会失败」**。说不出来的断言，等于没写。
+
+详见 `docs/05-engineering/STAGE6_BATCH9_ACCEPTANCE_REPORT.md`。
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -1480,9 +1568,9 @@ POST /account/deletion-request (202)
 | 5 | ✅ 第 5 批 | **会话与消息 + 流式**（SSE 五事件、心跳、续传）+ 额度预扣/结算真并发 + `user_api_key` 四端点+ **模型网关与 Provider 适配器**（原第 6 批内容），共 18 个端点 | `SEQUENCE_DIAGRAMS.md`、R-ARC-04、`MODULE_DESIGN.md` §7 |
 | 6 | ✅ 第 6 批 | **记忆与用户认知**（记忆 CRUD + 确认/拒绝 + 冲突裁决 + 三种删除粒度）+ 补做 `POST /personas/generate`（D-070）+ 异步任务链路从零建起，15 个端点 | `API_SPEC.md` memories 段、`V3` |
 | 7 | ✅ 第 7 批 | **知识库与媒体**：对象存储预签名直传 + 文档解析切块 + 混合检索 + 媒体生命周期 + 四个真实 JobHandler + 后台三端点，27 个端点 | `API_SPEC.md` knowledge/media 段、`V3`、`V4`、Redis Stream |
-| 8 | **第 8 批** | 订阅、额度、用量与账号（含注销冷静期与撤销、数据导出），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
-| 9 | 第 9 批 | 后台接口（`diewei-admin` 首次有纵向切片）+ RBAC 到按钮级，54 个端点 | `ADMIN_PAGE_LIST.md` |
-| 10 | 第 10 批 | 后台前端补页面（按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
+| 8 | ✅ 第 8 批 | 订阅、额度、用量与账号（含注销冷静期与撤销），11 个端点 | `API_SPEC.md` subscription/quota/usage/account 段 |
+| 9 | ✅ 第 9 批 | **后台接口**（`diewei-admin` 首次有纵向切片）+ **RBAC 到按钮级**（`PermissionAspect` + 权限码驱动），51 个新增端点（后台累计 54） | `ADMIN_PAGE_LIST.md` |
+| 10 | 第 10 批 | 后台前端补页面（39 页，按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | 第 11 批 | App 补页面（会话/记忆/知识库） | `APP_PAGE_LIST.md` |
 | — | 跨批 | ~~`docker build` 打通 api/worker（AC-P5-09）~~ **已补齐**；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
