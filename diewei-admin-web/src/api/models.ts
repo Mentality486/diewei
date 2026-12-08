@@ -143,8 +143,12 @@ export function listModels(query: {
   return api.get<{ items: AdminModel[] }>('/admin/models', { ...query })
 }
 
-export function createModel(body: AdminModelUpsertRequest): Promise<AdminModel> {
-  return api.post<AdminModel>('/admin/models', body)
+/** 单个模型详情（`GET /admin/models/{id}`）。不存在后端返 1004。 */
+export function getModel(id: number): Promise<AdminModel> {
+  return api.get<AdminModel>(`/admin/models/${id}`)
+}
+
+export function createModel(body: AdminModelUpsertRequest): Promise<AdminModel> {  return api.post<AdminModel>('/admin/models', body)
 }
 
 export function updateModel(id: number, body: AdminModelUpsertRequest): Promise<AdminModel> {

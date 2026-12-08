@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { createPlan, listPlans, updatePlan } from '@/api/subscriptions'
 import type { Plan, PlanUpsertRequest } from '@/api/subscriptions'
 import { formatNumber } from '@/utils/format'
@@ -8,8 +8,7 @@ import { formatNumber } from '@/utils/format'
 /**
  * A-60 套餐管理。
  *
- * 契约 `PlanDto` 没有 id，但 PATCH 需要 id —— 编辑时若行内无 id，
- * 要求操作员手填「套餐 ID」（已知契约缺口，记录在验收报告里）。
+ * 走后台专用 `AdminPlanDto`（已补契约，含 id / status / sortOrder），编辑直接用 `plan.id`。
  */
 const loading = ref(false)
 const errorMessage = ref('')
@@ -70,12 +69,12 @@ function openCreate(): void {
 }
 
 function openEdit(row: Plan): void {
-  editId.value = row.id ?? null
+  editId.value = row.id
   reason.value = ''
   Object.assign(form, {
     code: row.code,
     name: row.name,
-    tier: row.tier,
+    tier: row.tier ?? '',
     priceMonthly: row.priceMonthly,
     priceYearly: row.priceYearly ?? null,
     currency: row.currency,
@@ -118,33 +117,6 @@ async function onSubmit(): Promise<void> {
   }
 }
 
-async function resolveIdForEdit(row: Plan): Promise<void> {
-  if (row.id !== undefined) {
-    openEdit(row)
-    return
-  }
-  try {
-    const { value } = await ElMessageBox.prompt(
-      `契约未返回套餐「${row.code}」的 ID。请输入该套餐的数据库 ID 以更新（≥1 的整数）。`,
-      '需要套餐 ID',
-      {
-        confirmButtonText: '下一步',
-        cancelButtonText: '取消',
-        inputValidator: (v: string) => (/^\d+$/.test(v) && Number(v) > 0 ? true : '请输入正整数 ID')
-      }
-    )
-    editId.value = Number(value)
-    openEditWithId(row, Number(value))
-  } catch {
-    // 取消
-  }
-}
-
-function openEditWithId(row: Plan, id: number): void {
-  openEdit(row)
-  editId.value = id
-}
-
 onMounted(load)
 </script>
 
@@ -183,7 +155,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="resolveIdForEdit(row)">编辑</el-button>
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           </template>
         </el-table-column>
       </el-table>

@@ -2,14 +2,13 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listModels, updateModel } from '@/api/models'
+import { getModel, updateModel } from '@/api/models'
 import type { AdminModel, AdminModelUpsertRequest } from '@/api/models'
 
 /**
  * A-42 模型详情 / 编辑。
  *
- * 契约没有 `GET /admin/models/{id}`，只能取全量列表后按 id 定位。
- * `code` 创建后不可改（契约注明），编辑时禁用。
+ * 走 `GET /admin/models/{id}`（已补契约）；`code` 创建后不可改（契约注明），编辑时禁用。
  */
 const route = useRoute()
 const router = useRouter()
@@ -38,13 +37,8 @@ async function load(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   try {
-    const res = await listModels({})
-    const hit = res.items.find((m) => m.id === modelId) ?? null
+    const hit = await getModel(modelId)
     found.value = hit
-    if (!hit) {
-      errorMessage.value = `未找到 id=${modelId} 的模型`
-      return
-    }
     Object.assign(form, {
       displayName: hit.displayName,
       upstreamName: hit.upstreamName,

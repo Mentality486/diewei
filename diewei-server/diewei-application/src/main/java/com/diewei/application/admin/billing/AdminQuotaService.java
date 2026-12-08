@@ -97,6 +97,8 @@ public class AdminQuotaService {
         for (QuotaAccountAdminRow row : accountMapper.listPage(
                 userId, dbQuotaType, lowOnly, page.size(), page.offset())) {
             items.add(new AdminBillingViews.AdminQuotaAccountView(
+                    row.getAccountId(),
+                    row.getUserId(),
                     row.getQuotaType(),
                     value(row.getTotalGranted()),
                     value(row.getUsedAmount()),

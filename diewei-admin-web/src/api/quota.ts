@@ -12,6 +12,12 @@ import type { QuotaAccount } from './admin'
 
 export type QuotaType = 'TOKEN' | 'STORAGE' | 'CALL'
 
+/** 后台额度账户（`AdminQuotaAccountDto`）：在用户端 `QuotaAccountDto` 之上补 accountId / userId。 */
+export interface AdminQuotaAccount extends QuotaAccount {
+  accountId: number
+  userId: number
+}
+
 /** 额度流水（`QuotaTransactionDto`，api_schemas.py:1017）。 */
 export interface QuotaTransaction {
   id: number
@@ -84,8 +90,8 @@ export function listQuotaAccounts(query: {
   lowBalance?: boolean
   page?: number
   size?: number
-}): Promise<OffsetPage<QuotaAccount>> {
-  return api.get<OffsetPage<QuotaAccount>>('/admin/quota/accounts', { ...query })
+}): Promise<OffsetPage<AdminQuotaAccount>> {
+  return api.get<OffsetPage<AdminQuotaAccount>>('/admin/quota/accounts', { ...query })
 }
 
 /** 额度流水（A-52）。 */

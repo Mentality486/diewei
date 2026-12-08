@@ -50,6 +50,13 @@ public class AdminModelController {
         return ApiResponse.ok(modelService.list(providerCode, modelType, status));
     }
 
+    /** 模型详情（按 id，含价格与能力矩阵）；不存在返 1004。 */
+    @GetMapping("/{id}")
+    @RequirePermission(PermissionCode.MODEL_READ)
+    public ApiResponse<AdminModelViews.AdminModelView> get(@PathVariable Long id) {
+        return ApiResponse.ok(modelService.get(id));
+    }
+
     /**
      * 新建模型；{@code capabilities} 随请求全量写入 {@code model_capability}。
      */

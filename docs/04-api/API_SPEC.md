@@ -113,12 +113,12 @@
 | 23 | 订阅 | 9 |
 | 24 | 管理员认证 | 11 |
 | 25 | 用户管理 | 8 |
-| 26 | 模型管理后台 | 8 |
+| 26 | 模型管理后台 | 9 |
 | 27 | 系统配置 | 7 |
 | 28 | 异步任务 | 6 |
 | 29 | 审计日志 | 2 |
 | 30 | 数据删除 | 7 |
-| | **合计** | **160** |
+| | **合计** | **161** |
 
 ---
 
@@ -1867,7 +1867,7 @@
 | Path 参数 | 无 |
 | Query 参数 | `userId`（按用户过滤，可选）；`quotaType`（按类型过滤，可选）；`lowBalance`（只看余额低于阈值的，可选）；`page`（页码，从 1 起，默认 1，可选）；`size`（每页条数，默认 20，上限 100，可选） |
 | Request | 无请求体 |
-| Response | `OffsetPageOfQuotaAccountDto` |
+| Response | `OffsetPageOfAdminQuotaAccountDto` |
 | 成功状态码 | 200 |
 | 错误码 | `2001`, `2002` |
 | 幂等要求 | 天然幂等（只读） |
@@ -2087,7 +2087,7 @@
 | Path 参数 | 无 |
 | Query 参数 | 无 |
 | Request | 无请求体 |
-| Response | `PlanList` |
+| Response | `AdminPlanList` |
 | 成功状态码 | 200 |
 | 错误码 | `2001`, `2002` |
 | 幂等要求 | 天然幂等（只读） |
@@ -2105,7 +2105,7 @@
 | Path 参数 | 无 |
 | Query 参数 | 无 |
 | Request | `PlanUpsertRequest` |
-| Response | `PlanDto` |
+| Response | `AdminPlanDto` |
 | 成功状态码 | 201 |
 | 错误码 | `2001`, `2002`, `1006`, `1001`, `2012` |
 | 幂等要求 | code 唯一索引 |
@@ -2123,7 +2123,7 @@
 | Path 参数 | `id`（资源 ID） |
 | Query 参数 | 无 |
 | Request | `PlanUpsertRequest` |
-| Response | `PlanDto` |
+| Response | `AdminPlanDto` |
 | 成功状态码 | 200 |
 | 错误码 | `2001`, `2002`, `1004`, `1001`, `2012` |
 | 幂等要求 | 幂等：部分字段覆盖，同一请求体重复提交结果一致 |
@@ -2582,6 +2582,24 @@
 | Response | `AdminModelList` |
 | 成功状态码 | 200 |
 | 错误码 | `2001`, `2002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 300 次/分钟/管理员 |
+
+### GET `/api/v1/admin/models/{id}`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 模型详情 |
+| 说明 | 按 id 取单个模型（含价格、能力矩阵、上下架状态）。 |
+| 认证 | 管理员 JWT |
+| 权限 | `model:read` |
+| Path 参数 | `id`（资源 ID） |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `AdminModelDto` |
+| 成功状态码 | 200 |
+| 错误码 | `2001`, `2002`, `1004` |
 | 幂等要求 | 天然幂等（只读） |
 | 分页 | 无（不分页） |
 | 限流 | 300 次/分钟/管理员 |
@@ -4768,6 +4786,24 @@ Key 连通性测试结果
 | `storageUsedBytes` | int64 | 否 | 已用存储（quotaType=STORAGE） |
 | `storageQuotaBytes` | int64 | 否 | 存储配额 |
 
+### AdminQuotaAccountDto
+
+后台额度账户视图（在 QuotaAccountDto 之上补 accountId/userId，供后台定位到具体账户与所属用户；用户端 QuotaAccountDto 仍不返回这两个字段）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `accountId` | int64 | 是 | 额度账户 ID |
+| `userId` | int64 | 是 | 所属用户 ID |
+| `quotaType` | string (TOKEN\\|STORAGE\\|CALL) | 是 | 类型 |
+| `totalGranted` | int64 | 是 | 累计发放 |
+| `usedAmount` | int64 | 是 | 已使用 |
+| `reservedAmount` | int64 | 是 | 预扣中 |
+| `availableAmount` | int64 | 是 | 可用 = totalGranted - usedAmount - reservedAmount |
+| `periodStart` | string `date-time` | 否 | 周期开始 |
+| `periodEnd` | string `date-time` | 否 | 周期结束 |
+| `storageUsedBytes` | int64 | 否 | 已用存储（quotaType=STORAGE） |
+| `storageQuotaBytes` | int64 | 否 | 存储配额 |
+
 ### QuotaSummaryDto
 
 额度摘要（首页/对话页顶部）
@@ -4867,6 +4903,35 @@ Key 连通性测试结果
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `items` | array<PlanDto> | 是 | 套餐 |
+
+### AdminPlanDto
+
+后台套餐视图（PlanDto 之上补 id/status/sortOrder，供后台按 id 编辑并显示上下架与排序）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | int64 | 是 | 套餐 ID |
+| `code` | string | 是 | 套餐 code |
+| `name` | string | 是 | 名称 |
+| `tier` | string | 否 | 档位 |
+| `priceMonthly` | number | 是 | 月付价格 |
+| `priceYearly` | number | 否 | 年付价格 |
+| `currency` | string | 是 | 币种 |
+| `monthlyTokenQuota` | int64 | 是 | 每月 token 额度 |
+| `storageQuotaBytes` | int64 | 是 | 存储配额 |
+| `knowledgeDocLimit` | int32 | 是 | 知识文档上限 |
+| `agentLimit` | int32 | 是 | Agent 上限 |
+| `features` | object | 否 | 特性开关（byok_enabled / tts_enabled / export_enabled 等） |
+| `status` | string (ACTIVE\\|DISABLED) | 是 | 状态 |
+| `sortOrder` | int32 | 是 | 排序（越小越靠前） |
+
+### AdminPlanList
+
+后台套餐列表
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `items` | array<AdminPlanDto> | 是 | 套餐 |
 
 ### SubscriptionDto
 

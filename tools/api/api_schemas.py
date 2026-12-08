@@ -1007,6 +1007,20 @@ add(O("QuotaAccountDto", "额度账户（quota_account）", [
     F("storageUsedBytes", "int64", "已用存储（quotaType=STORAGE）", req=False, nullable=True),
     F("storageQuotaBytes", "int64", "存储配额", req=False, nullable=True),
 ]))
+add(O("AdminQuotaAccountDto", "后台额度账户视图（在 QuotaAccountDto 之上补 accountId/userId，"
+                        "供后台定位到具体账户与所属用户；用户端 QuotaAccountDto 仍不返回这两个字段）", [
+    F("accountId", "int64", "额度账户 ID"),
+    F("userId", "int64", "所属用户 ID"),
+    F("quotaType", "string", "类型", enum=["TOKEN", "STORAGE", "CALL"]),
+    F("totalGranted", "int64", "累计发放"),
+    F("usedAmount", "int64", "已使用"),
+    F("reservedAmount", "int64", "预扣中"),
+    F("availableAmount", "int64", "可用 = totalGranted - usedAmount - reservedAmount"),
+    F("periodStart", "string", "周期开始", fmt="date-time", req=False),
+    F("periodEnd", "string", "周期结束", fmt="date-time", req=False),
+    F("storageUsedBytes", "int64", "已用存储（quotaType=STORAGE）", req=False, nullable=True),
+    F("storageQuotaBytes", "int64", "存储配额", req=False, nullable=True),
+]))
 add(O("QuotaSummaryDto", "额度摘要（首页/对话页顶部）", [
     F("token", "object", "Token 额度", ref="QuotaAccountDto", req=False),
     F("storage", "object", "存储额度", ref="QuotaAccountDto", req=False),
@@ -1066,6 +1080,25 @@ add(O("PlanDto", "订阅套餐（subscription_plan）", [
 ]))
 add(O("PlanList", "套餐列表", [
     F("items", "array", "套餐", items="PlanDto"),
+]))
+add(O("AdminPlanDto", "后台套餐视图（PlanDto 之上补 id/status/sortOrder，供后台按 id 编辑并显示上下架与排序）", [
+    F("id", "int64", "套餐 ID"),
+    F("code", "string", "套餐 code"),
+    F("name", "string", "名称"),
+    F("tier", "string", "档位", req=False),
+    F("priceMonthly", "number", "月付价格"),
+    F("priceYearly", "number", "年付价格", req=False, nullable=True),
+    F("currency", "string", "币种"),
+    F("monthlyTokenQuota", "int64", "每月 token 额度"),
+    F("storageQuotaBytes", "int64", "存储配额"),
+    F("knowledgeDocLimit", "int32", "知识文档上限"),
+    F("agentLimit", "int32", "Agent 上限"),
+    F("features", "object", "特性开关（byok_enabled / tts_enabled / export_enabled 等）", req=False),
+    F("status", "string", "状态", enum=["ACTIVE", "DISABLED"]),
+    F("sortOrder", "int32", "排序（越小越靠前）"),
+]))
+add(O("AdminPlanList", "后台套餐列表", [
+    F("items", "array", "套餐", items="AdminPlanDto"),
 ]))
 add(O("SubscriptionDto", "订阅（subscription）", [
     F("id", "int64", "订阅 ID"),

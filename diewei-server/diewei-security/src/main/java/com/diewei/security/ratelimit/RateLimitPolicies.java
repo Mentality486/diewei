@@ -293,6 +293,7 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/admin/jobs/*", "admin.read");
         m.put("POST /api/v1/admin/jobs/*/retry", "admin.write");
         m.put("PATCH /api/v1/admin/model-providers/*", "admin.write");
+        m.put("GET /api/v1/admin/models/*", "admin.read");
         m.put("PATCH /api/v1/admin/models/*", "admin.write");
         m.put("POST /api/v1/admin/models/*/test", "admin.model_test");
         m.put("PATCH /api/v1/admin/subscription-plans/*", "admin.write");

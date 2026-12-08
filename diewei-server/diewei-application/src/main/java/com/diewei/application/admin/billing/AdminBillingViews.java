@@ -56,8 +56,10 @@ public final class AdminBillingViews {
     // 额度账户 / 流水 / 规则 / 异常
     // =====================================================================
 
-    /** 契约 {@code QuotaAccountDto}。 */
-    public record AdminQuotaAccountView(String quotaType,
+    /** 契约 {@code AdminQuotaAccountDto}（在 QuotaAccountDto 之上补 accountId/userId，供后台定位账户与所属用户）。 */
+    public record AdminQuotaAccountView(Long accountId,
+                                        Long userId,
+                                        String quotaType,
                                         long totalGranted,
                                         long usedAmount,
                                         long reservedAmount,

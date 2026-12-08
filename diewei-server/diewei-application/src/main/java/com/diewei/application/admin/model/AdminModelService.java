@@ -103,6 +103,18 @@ public class AdminModelService {
         return buildList(rows);
     }
 
+    /**
+     * 按 id 取单个模型（带 providerCode 与能力矩阵），后台模型详情页使用。
+     *
+     * <p>不存在抛 {@code NOT_FOUND(1004)}——「查不到资源」不是参数格式错误。
+     */
+    public AdminModelViews.AdminModelView get(Long id) {
+        if (id == null) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "id 不能为空");
+        }
+        return reloadView(id);
+    }
+
     // =========================================================================
     // 新建
     // =========================================================================

@@ -5833,7 +5833,7 @@ paths:
                     type: string
                     example: 成功
                   data:
-                    $ref: '#/components/schemas/OffsetPageOfQuotaAccountDto'
+                    $ref: '#/components/schemas/OffsetPageOfAdminQuotaAccountDto'
                   requestId:
                     type: string
                   timestamp:
@@ -6568,7 +6568,7 @@ paths:
                     type: string
                     example: 成功
                   data:
-                    $ref: '#/components/schemas/PlanList'
+                    $ref: '#/components/schemas/AdminPlanList'
                   requestId:
                     type: string
                   timestamp:
@@ -6623,7 +6623,7 @@ paths:
                     type: string
                     example: 成功
                   data:
-                    $ref: '#/components/schemas/PlanDto'
+                    $ref: '#/components/schemas/AdminPlanDto'
                   requestId:
                     type: string
                   timestamp:
@@ -6690,7 +6690,7 @@ paths:
                     type: string
                     example: 成功
                   data:
-                    $ref: '#/components/schemas/PlanDto'
+                    $ref: '#/components/schemas/AdminPlanDto'
                   requestId:
                     type: string
                   timestamp:
@@ -8371,6 +8371,63 @@ paths:
         '409':
           $ref: '#/components/responses/Error409'
   /api/v1/admin/models/{id}:
+    get:
+      operationId: get_admin_models_id
+      tags:
+      - 后台模型
+      summary: 模型详情
+      description: '按 id 取单个模型（含价格、能力矩阵、上下架状态）。
+
+
+        **权限要求**：`model:read`'
+      security:
+      - adminAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 资源 ID
+        schema:
+          type: integer
+          format: int64
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/AdminModelDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
     patch:
       operationId: patch_admin_models_id
       tags:
@@ -13195,6 +13252,64 @@ components:
       - usedAmount
       - reservedAmount
       - availableAmount
+    AdminQuotaAccountDto:
+      type: object
+      description: 后台额度账户视图（在 QuotaAccountDto 之上补 accountId/userId，供后台定位到具体账户与所属用户；用户端 QuotaAccountDto 仍不返回这两个字段）
+      properties:
+        accountId:
+          type: integer
+          format: int64
+          description: 额度账户 ID
+        userId:
+          type: integer
+          format: int64
+          description: 所属用户 ID
+        quotaType:
+          allOf:
+          - $ref: '#/components/schemas/QuotaType'
+          description: 类型
+        totalGranted:
+          type: integer
+          format: int64
+          description: 累计发放
+        usedAmount:
+          type: integer
+          format: int64
+          description: 已使用
+        reservedAmount:
+          type: integer
+          format: int64
+          description: 预扣中
+        availableAmount:
+          type: integer
+          format: int64
+          description: 可用 = totalGranted - usedAmount - reservedAmount
+        periodStart:
+          type: string
+          format: date-time
+          description: 周期开始
+        periodEnd:
+          type: string
+          format: date-time
+          description: 周期结束
+        storageUsedBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: 已用存储（quotaType=STORAGE）
+        storageQuotaBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: 存储配额
+      required:
+      - accountId
+      - userId
+      - quotaType
+      - totalGranted
+      - usedAmount
+      - reservedAmount
+      - availableAmount
     QuotaSummaryDto:
       type: object
       description: 额度摘要（首页/对话页顶部）
@@ -13435,6 +13550,85 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlanDto'
+          description: 套餐
+      required:
+      - items
+    AdminPlanDto:
+      type: object
+      description: 后台套餐视图（PlanDto 之上补 id/status/sortOrder，供后台按 id 编辑并显示上下架与排序）
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 套餐 ID
+        code:
+          type: string
+          description: 套餐 code
+        name:
+          type: string
+          description: 名称
+        tier:
+          type: string
+          description: 档位
+        priceMonthly:
+          type: number
+          format: double
+          description: 月付价格
+        priceYearly:
+          type: number
+          format: double
+          nullable: true
+          description: 年付价格
+        currency:
+          type: string
+          description: 币种
+        monthlyTokenQuota:
+          type: integer
+          format: int64
+          description: 每月 token 额度
+        storageQuotaBytes:
+          type: integer
+          format: int64
+          description: 存储配额
+        knowledgeDocLimit:
+          type: integer
+          format: int32
+          description: 知识文档上限
+        agentLimit:
+          type: integer
+          format: int32
+          description: Agent 上限
+        features:
+          type: object
+          description: 特性开关（byok_enabled / tts_enabled / export_enabled 等）
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SpaceStatus'
+          description: 状态
+        sortOrder:
+          type: integer
+          format: int32
+          description: 排序（越小越靠前）
+      required:
+      - id
+      - code
+      - name
+      - priceMonthly
+      - currency
+      - monthlyTokenQuota
+      - storageQuotaBytes
+      - knowledgeDocLimit
+      - agentLimit
+      - status
+      - sortOrder
+    AdminPlanList:
+      type: object
+      description: 后台套餐列表
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPlanDto'
           description: 套餐
       required:
       - items
@@ -15708,9 +15902,9 @@ components:
         hasMore:
           type: boolean
           description: 是否还有更多（不计算 total，避免 COUNT(*)）
-    OffsetPageOfQuotaAccountDto:
+    OffsetPageOfAdminQuotaAccountDto:
       type: object
-      description: QuotaAccountDto 的服务端分页包装
+      description: AdminQuotaAccountDto 的服务端分页包装
       required:
       - items
       - total
@@ -15721,7 +15915,7 @@ components:
           type: array
           description: 当前页数据
           items:
-            $ref: '#/components/schemas/QuotaAccountDto'
+            $ref: '#/components/schemas/AdminQuotaAccountDto'
         total:
           type: integer
           format: int64

@@ -9,17 +9,15 @@ import { api } from './http'
 import type { OffsetPage } from './types'
 
 /**
- * 订阅套餐（`PlanDto`，api_schemas.py:1054）。
+ * 订阅套餐（后台专用 `AdminPlanDto`，api_schemas.py）。
  *
- * 注意：契约的 `PlanDto` **没有 id**，但 `PATCH /admin/subscription-plans/{id}`
- * 需要数字 id——这是契约缺口。这里把 id 标为可选：运行时若后端补了 id 就能直接用，
- * 否则编辑页要求操作员手填套餐 ID（见 A-60 页面）。
+ * 后台契约补了 `id`（PATCH 需要）、`status`、`sortOrder`；用户端 `PlanDto` 仍不含这些。
  */
 export interface Plan {
-  id?: number
+  id: number
   code: string
   name: string
-  tier: string
+  tier?: string | null
   priceMonthly: number
   priceYearly?: number | null
   currency: string
@@ -28,9 +26,9 @@ export interface Plan {
   knowledgeDocLimit: number
   agentLimit: number
   features?: Record<string, unknown>
-  /** 契约补充字段：上下架状态（参考 api_endpoints A-60「含上下架状态与排序」）。 */
-  status?: 'ACTIVE' | 'DISABLED'
-  sortOrder?: number
+  /** 上下架状态（后台补充字段）。 */
+  status: 'ACTIVE' | 'DISABLED'
+  sortOrder: number
 }
 
 /** 新建/更新套餐（`PlanUpsertRequest`，api_schemas.py:1590）。 */

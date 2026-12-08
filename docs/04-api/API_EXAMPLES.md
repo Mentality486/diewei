@@ -2746,7 +2746,7 @@ curl -X GET 'http://127.0.0.1:8080/api/v1/admin/subscription-plans' \
   -H 'X-Request-Id: 9f1c2a7e4b8d'
 ```
 
-成功响应 `data`（`PlanList`）：
+成功响应 `data`（`AdminPlanList`）：
 
 ```json
 {
@@ -2776,19 +2776,21 @@ curl -X POST 'http://127.0.0.1:8080/api/v1/admin/subscription-plans' \
 }
 ```
 
-成功响应 `data`（`PlanDto`）：
+成功响应 `data`（`AdminPlanDto`）：
 
 ```json
 {
+  "id": 1,
   "code": "string",
   "name": "string",
-  "tier": "string",
   "priceMonthly": 1.0,
   "currency": "string",
   "monthlyTokenQuota": 1,
   "storageQuotaBytes": 1,
   "knowledgeDocLimit": 1,
-  "agentLimit": 1
+  "agentLimit": 1,
+  "status": "ACTIVE",
+  "sortOrder": 1
 }
 ```
 
@@ -2814,19 +2816,21 @@ curl -X PATCH 'http://127.0.0.1:8080/api/v1/admin/subscription-plans/{id}' \
 }
 ```
 
-成功响应 `data`（`PlanDto`）：
+成功响应 `data`（`AdminPlanDto`）：
 
 ```json
 {
+  "id": 1,
   "code": "string",
   "name": "string",
-  "tier": "string",
   "priceMonthly": 1.0,
   "currency": "string",
   "monthlyTokenQuota": 1,
   "storageQuotaBytes": 1,
   "knowledgeDocLimit": 1,
-  "agentLimit": 1
+  "agentLimit": 1,
+  "status": "ACTIVE",
+  "sortOrder": 1
 }
 ```
 
@@ -3432,6 +3436,36 @@ curl -X GET 'http://127.0.0.1:8080/api/v1/admin/models' \
 ```
 
 常见错误：`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`。
+
+## GET `/api/v1/admin/models/{id}`
+
+模型详情。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/admin/models/{id}' \
+  -H 'Authorization: Bearer <ADMIN_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`AdminModelDto`）：
+
+```json
+{
+  "id": 1,
+  "providerCode": "string",
+  "code": "string",
+  "displayName": "string",
+  "upstreamName": "string",
+  "modelType": "CHAT",
+  "contextWindow": 1,
+  "maxOutputTokens": 1,
+  "isPlatform": true,
+  "isDefault": true,
+  "status": "ACTIVE"
+}
+```
+
+常见错误：`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`、`1004 NOT_FOUND`。
 
 ## POST `/api/v1/admin/models`
 

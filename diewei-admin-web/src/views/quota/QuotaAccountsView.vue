@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { listQuotaAccounts } from '@/api/quota'
-import type { QuotaType } from '@/api/quota'
-import type { QuotaAccount } from '@/api/admin'
+import type { AdminQuotaAccount, QuotaType } from '@/api/quota'
 import { formatDateTime, formatNumber } from '@/utils/format'
 
 /** A-51 额度账户。按用户/类型筛选；额度是钱，页面只读。 */
 const loading = ref(false)
 const errorMessage = ref('')
-const items = ref<QuotaAccount[]>([])
+const items = ref<AdminQuotaAccount[]>([])
 const total = ref(0)
 const query = reactive<{
   userId?: number
@@ -80,6 +79,8 @@ onMounted(load)
         <template #empty>
           <el-empty description="暂无额度账户" />
         </template>
+        <el-table-column prop="accountId" label="账户 ID" width="100" />
+        <el-table-column prop="userId" label="用户 ID" width="100" />
         <el-table-column prop="quotaType" label="类型" width="120" />
         <el-table-column label="累计发放" min-width="140">
           <template #default="{ row }">{{ formatNumber(row.totalGranted) }}</template>
