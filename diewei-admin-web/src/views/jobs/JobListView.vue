@@ -100,10 +100,10 @@ onMounted(load)
           <el-input-number v-model="query.userId" :min="1" :controls="false" placeholder="可选" style="width: 130px" />
         </el-form-item>
         <el-form-item label="开始日期">
-          <el-date-picker v-model="query.from" type="date" value-format="YYYY-MM-DD" placeholder="from" style="width: 150px" />
+          <el-date-picker v-model="query.from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" style="width: 150px" />
         </el-form-item>
         <el-form-item label="结束日期">
-          <el-date-picker v-model="query.to" type="date" value-format="YYYY-MM-DD" placeholder="to" style="width: 150px" />
+          <el-date-picker v-model="query.to" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" style="width: 150px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="query.page = 1; load()">查询</el-button>
@@ -120,7 +120,7 @@ onMounted(load)
           <el-empty description="暂无任务" />
         </template>
         <el-table-column prop="id" label="任务 ID" width="100" />
-        <el-table-column prop="jobType" label="类型" width="150" />
+        <el-table-column prop="jobType" label="类型" width="175" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag>

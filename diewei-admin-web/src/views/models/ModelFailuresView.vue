@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { listModelFailures } from '@/api/models'
 import type { ModelFailure } from '@/api/models'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, orDash } from '@/utils/format'
 
 /** A-44 模型调用失败记录。只读，用于定位上游问题。 */
 const loading = ref(false)
@@ -77,9 +77,13 @@ onMounted(load)
         <el-table-column prop="id" label="记录 ID" width="110" />
         <el-table-column prop="modelCode" label="模型" min-width="160" />
         <el-table-column prop="userId" label="用户 ID" width="110" />
-        <el-table-column prop="errorCode" label="错误码" width="110" />
+        <el-table-column label="错误码" width="110">
+          <template #default="{ row }">{{ orDash(row.errorCode) }}</template>
+        </el-table-column>
         <el-table-column prop="latencyMs" label="耗时(ms)" width="110" />
-        <el-table-column prop="requestId" label="请求 ID" min-width="200" />
+        <el-table-column label="请求 ID" min-width="220">
+          <template #default="{ row }">{{ orDash(row.requestId) }}</template>
+        </el-table-column>
         <el-table-column label="时间" min-width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>

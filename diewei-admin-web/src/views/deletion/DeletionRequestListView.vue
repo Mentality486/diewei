@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { executeDeletion, listDeletionRequests } from '@/api/deletion'
 import type { DeletionRequest } from '@/api/deletion'
 import { useAuthStore } from '@/stores/auth'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, stripException } from '@/utils/format'
 
 /** A-24 注销申请。立即执行只对 SUPER_ADMIN 开放，且必须二次确认 + 原因 + 确认码。 */
 const auth = useAuthStore()
@@ -113,7 +113,7 @@ onMounted(load)
           <template #default="{ row }">{{ row.userEmail ?? '—' }}</template>
         </el-table-column>
         <el-table-column prop="scopeType" label="粒度" width="120" />
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="120">
           <template #default="{ row }">
             <el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag>
           </template>
@@ -124,8 +124,8 @@ onMounted(load)
         <el-table-column label="计划执行" min-width="170">
           <template #default="{ row }">{{ formatDateTime(row.executeAt) }}</template>
         </el-table-column>
-        <el-table-column prop="errorMessage" label="失败原因" min-width="180">
-          <template #default="{ row }">{{ row.errorMessage ?? '—' }}</template>
+        <el-table-column prop="errorMessage" label="失败原因" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ stripException(row.errorMessage) }}</template>
         </el-table-column>
         <el-table-column v-if="auth.isSuperAdmin" label="操作" width="140" fixed="right">
           <template #default="{ row }">

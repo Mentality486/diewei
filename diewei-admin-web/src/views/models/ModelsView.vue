@@ -169,6 +169,12 @@ onMounted(() => {
             <el-tag :type="statusTag(row.status)">{{ row.status }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="默认" width="80">
+          <template #default="{ row }">
+            <el-tag v-if="row.isDefault" type="success" size="small">默认</el-tag>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push({ name: 'model-detail', params: { id: row.id } })">编辑</el-button>

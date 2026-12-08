@@ -140,7 +140,7 @@ onMounted(load)
         <template #empty>
           <el-empty description="暂无供应商" />
         </template>
-        <el-table-column prop="code" label="code" width="140" />
+        <el-table-column prop="code" label="标识" width="140" />
         <el-table-column prop="name" label="名称" min-width="160" />
         <el-table-column prop="protocol" label="协议" width="130" />
         <el-table-column prop="baseUrl" label="Base URL" min-width="240" />

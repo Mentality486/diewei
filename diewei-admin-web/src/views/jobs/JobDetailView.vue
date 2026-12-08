@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getJob, retryJob } from '@/api/jobs'
 import type { JobDetail } from '@/api/jobs'
 import { useAuthStore } from '@/stores/auth'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, stripException } from '@/utils/format'
 
 /** A-91 任务详情。payload 只给键名（后端脱敏约定），执行日志只给 stackDigest。 */
 const route = useRoute()
@@ -88,7 +88,7 @@ onMounted(load)
           <el-descriptions-item label="开始">{{ formatDateTime(detail.job.startedAt) }}</el-descriptions-item>
           <el-descriptions-item label="结束">{{ formatDateTime(detail.job.finishedAt) }}</el-descriptions-item>
           <el-descriptions-item label="创建">{{ formatDateTime(detail.job.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item label="错误摘要" :span="2">{{ detail.job.errorMessage ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="错误摘要" :span="2">{{ stripException(detail.job.errorMessage) }}</el-descriptions-item>
         </el-descriptions>
 
         <h4>载荷键名</h4>

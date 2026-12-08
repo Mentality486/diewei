@@ -58,7 +58,9 @@ onMounted(load)
           <template #default="{ row }">{{ row.oldValue ?? '—' }}</template>
         </el-table-column>
         <el-table-column prop="newValue" label="新值" min-width="160" />
-        <el-table-column prop="changedBy" label="操作人" width="100" />
+        <el-table-column label="操作人" width="120">
+          <template #default="{ row }">{{ row.changedBy ? `管理员 #${row.changedBy}` : '—' }}</template>
+        </el-table-column>
         <el-table-column prop="changeReason" label="原因" min-width="180">
           <template #default="{ row }">{{ row.changeReason ?? '—' }}</template>
         </el-table-column>

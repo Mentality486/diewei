@@ -3,7 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { listKnowledgeJobs } from '@/api/jobs'
 import type { Job, JobStatus } from '@/api/jobs'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, stripException } from '@/utils/format'
 
 /**
  * A-70 文档处理任务（知识库解析/向量化子集）。
@@ -74,8 +74,8 @@ onMounted(load)
         <el-table-column label="结束时间" min-width="170">
           <template #default="{ row }">{{ formatDateTime(row.finishedAt) }}</template>
         </el-table-column>
-        <el-table-column prop="errorMessage" label="错误摘要" min-width="200">
-          <template #default="{ row }">{{ row.errorMessage ?? '—' }}</template>
+        <el-table-column prop="errorMessage" label="错误摘要" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ stripException(row.errorMessage) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">

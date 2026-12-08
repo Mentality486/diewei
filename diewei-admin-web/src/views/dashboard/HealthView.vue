@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import * as adminApi from '@/api/admin'
 import type { DashboardHealth } from '@/api/admin'
+import { formatDateTime } from '@/utils/format'
 
 /**
  * 系统运行状态（A-11）。
@@ -53,7 +54,7 @@ function tagType(s: 'UP' | 'DEGRADED' | 'DOWN'): 'success' | 'warning' | 'danger
       <div class="overall">
         <span class="overall-label">总体状态</span>
         <el-tag :type="tagType(data.status)" size="large">{{ data.status }}</el-tag>
-        <span class="overall-time">后端探测于 {{ data.checkedAt }}</span>
+        <span class="overall-time">后端探测于 {{ formatDateTime(data.checkedAt) }}</span>
       </div>
     </el-card>
 

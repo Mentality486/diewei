@@ -53,6 +53,29 @@ export function formatNumber(value?: number | null): string {
   return value.toLocaleString('zh-CN')
 }
 
+/** 后端错误摘要可能带 Java 异常类前缀（如 `com.diewei.common.api.BizException: 1509 ...`），展示时剥掉前缀。 */
+export function stripException(value?: string | null): string {
+  if (!value) {
+    return '—'
+  }
+  const idx = value.indexOf(': ')
+  if (idx > 0) {
+    const head = value.slice(0, idx).trim()
+    if (/^[A-Za-z_$][\w$]*(\.[\w$]+)+$/.test(head)) {
+      return value.slice(idx + 2).trim() || '—'
+    }
+  }
+  return value
+}
+
+/** 空值统一显示破折号。 */
+export function orDash(value?: string | number | null): string {
+  if (value === null || value === undefined || value === '') {
+    return '—'
+  }
+  return String(value)
+}
+
 /** 0~1 的比率 → 百分比字符串。 */
 export function formatRate(value?: number | null): string {
   if (value === null || value === undefined) {

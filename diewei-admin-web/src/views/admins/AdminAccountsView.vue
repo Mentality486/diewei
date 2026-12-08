@@ -190,7 +190,7 @@ onMounted(() => {
             <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'">{{ row.status }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="TOTP" width="80">
+        <el-table-column label="双重验证" width="100">
           <template #default="{ row }">{{ row.totpEnabled ? '已启用' : '未启用' }}</template>
         </el-table-column>
         <el-table-column label="最后登录" min-width="160">

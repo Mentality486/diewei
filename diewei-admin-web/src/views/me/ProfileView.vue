@@ -92,7 +92,7 @@ async function submitPwd(): Promise<void> {
         <el-descriptions-item label="管理员 ID">{{ me?.id ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="用户名">{{ me?.username ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="显示名">{{ me?.displayName ?? '—' }}</el-descriptions-item>
-        <el-descriptions-item label="双重验证">
+        <el-descriptions-item label="双重验证（TOTP）">
           <el-tag :type="me?.totpEnabled ? 'success' : 'info'" size="small">
             {{ me?.totpEnabled ? '已启用' : '未启用' }}
           </el-tag>

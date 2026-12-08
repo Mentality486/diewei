@@ -77,6 +77,9 @@ onMounted(load)
           <el-empty description="暂无订阅" />
         </template>
         <el-table-column prop="id" label="订阅 ID" width="100" />
+        <el-table-column label="用户 ID" width="100">
+          <template #default="{ row }">{{ row.userId ?? '—' }}</template>
+        </el-table-column>
         <el-table-column prop="planName" label="套餐" min-width="140" />
         <el-table-column label="状态" width="120">
           <template #default="{ row }">

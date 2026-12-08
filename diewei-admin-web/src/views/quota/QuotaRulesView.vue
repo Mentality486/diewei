@@ -117,7 +117,7 @@ onMounted(load)
         <el-table-column prop="code" label="规则 code" min-width="160" />
         <el-table-column prop="name" label="名称" min-width="150" />
         <el-table-column prop="ruleType" label="类型" width="100" />
-        <el-table-column label="单价" width="140">
+        <el-table-column label="单价" width="160">
           <template #default="{ row }">
             <el-input-number
               :model-value="current(row, 'unitPrice') ?? undefined"
@@ -126,6 +126,7 @@ onMounted(load)
               :step="0.000001"
               :controls="false"
               size="small"
+              style="width: 140px"
               @update:model-value="(v: number | undefined) => patch(row, 'unitPrice', v)"
             />
           </template>
@@ -156,7 +157,7 @@ onMounted(load)
           <template #default="{ row }">{{ row.period ?? '—' }}</template>
         </el-table-column>
         <el-table-column label="生效区间" min-width="180">
-          <template #default="{ row }">{{ formatDate(row.effectiveFrom) }} ~ {{ formatDate(row.effectiveTo) }}</template>
+          <template #default="{ row }">{{ formatDate(row.effectiveFrom) }} ~ {{ row.effectiveTo ? formatDate(row.effectiveTo) : '至今' }}</template>
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
