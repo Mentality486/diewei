@@ -424,6 +424,22 @@
 
 ---
 
+## 阶段 8（部署上线 + 交付验收）
+
+- [x] 生产编排 `docker/docker-compose.prod.yml`（六服务 api/worker/postgres/redis/minio/nginx，仅 nginx 发布端口，资源/日志/重启策略）+ `docker/.env.prod.example` + `docker/nginx/conf.d/diewei.conf`
+- [x] 生产构建：后端 fat-jar 镜像重建（api/worker 共用，含 `db/migration`）；App Web `flutter build web --release` 产物放入 `docker/www/app`、admin `dist` 放入 `docker/www/admin`
+- [x] 起栈验证：六容器 healthy、Flyway 应用 13 迁移（v13）、`verify_prod.sh` `PASS=14/0 PROD_STACK_VERIFIED`
+- [x] 备份恢复演练：`database/scripts/backup_restore_drill.sh` `PASS=18/0`（pg_dump 1,129,142 bytes、12 表行数一致、对象 62/62）
+- [x] `docs/08-deployment/` 四文档（DEPLOYMENT_GUIDE / OPERATIONS / BACKUP_RESTORE / DELIVERY_REPORT）+ 决策 D-159 + 提交 `01854d9`
+- [ ] **WAL 连续归档**（把 RPO 压到分钟级）— 未做，需 PostgreSQL `archive_mode=on` + 归档存储
+- [ ] **异地/跨区备份 + 备份加密/签名** — 未做
+- [ ] **监控与告警接入**（uptime 探针、容器退出、磁盘/内存水位、`async_job` 死信/失败告警）— 未做，当前仅 `/actuator/health` + 主动巡检
+- [ ] **多实例 / 高可用**（`ChatStreamService` 并发闸是进程内计数，多实例各限 3×N；需 Redis 分布式计数并处理实例崩溃释放）— 未做
+- [ ] **真实前端产物入 CI**：`docker/www/{admin,app}` 现放本地构建产物，需 CI 构建后放入
+- [ ] 上线前替换 `.env.prod` 全部 `CHANGE_ME`、换真实证书（自签仅联调）
+
+---
+
 ## 环境待办（阻塞后续阶段）
 
 - [x] ~~安装 Flutter SDK~~ → **已解决**：3.50.1 stable（镜像 `storage.flutter-io.cn`，官方源仅 45 KB/s）

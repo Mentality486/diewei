@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一）
+**最后更新**：2026-12-08（**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一；**阶段 8 部署上线 + 备份恢复演练见 §五之二十三**）
 **当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；App 第 11/12 批 + 导出补批、**后台第 10 批前端 39 页** 均已完成
-**下一阶段**：**第 10 批（后台 Web 前端）已完成**——26 个新视图 + 8 个 api 模块，38 文件 `+4976/−53`，`pnpm build` 0 TS 错误（D-154~D-158，见 §五之二十二；3 页因无后端端点诚实跳过、C-1~C-3 契约缺口已按用户指示补齐、C-4 待定夺）；第 12 批 App 剩余页面与账号数据导出已完成（§五之二十/二十一）；**下一步为阶段 7 E2E-01~13**（待用户确认）
+**下一阶段**：**第 10 批（后台 Web 前端）已完成**——26 个新视图 + 8 个 api 模块，38 文件 `+4976/−53`，`pnpm build` 0 TS 错误（D-154~D-158，见 §五之二十二；3 页因无后端端点诚实跳过、C-1~C-3 契约缺口已按用户指示补齐、C-4 待定夺）；第 12 批 App 剩余页面与账号数据导出已完成（§五之二十/二十一）；**阶段 8 部署上线 + 备份恢复演练已完成**（生产编排六服务 healthy + 备份恢复演练 18/18 + 交付文档，见 §五之二十三 / D-159）；**下一步为阶段 8 补强（多实例 HA / WAL 归档 / 监控告警）与阶段 7 E2E 复核**（待用户确认）
 
 ---
 
@@ -1668,6 +1668,21 @@ POST /account/deletion-request (202)
 **验证**：`pnpm build` 成功、`grep -ic error` = 0；26 个视图 chunk 全部产出；`diewei-admin-web/dist` 构建成功（element-plus 948KB / index 81.7KB）。
 
 **决策 D-154（本批 3 条）**：见 `docs/DECISION_LOG.md` D-154/D-155/D-156。
+
+---
+
+## 五之二十三、阶段 8 部署上线 + 备份恢复演练（2026-12-08）
+
+**结论**：生产编排落地并实测跑通；备份恢复演练通过。阶段 8 出口条件「生产构建 + 备份恢复演练」已具备证据（结论与诚实限制）。
+
+- **生产编排** `docker/docker-compose.prod.yml`：postgres/redis/minio/api/worker/nginx 六服务；**仅 nginx 发布宿主端口**（`PROD_HTTP_PORT`/`PROD_HTTPS_PORT`），其余仅内部网络；每服务 `mem_limit` + `json-file` 日志轮转 + `restart: always`；worker `DIEWEI_FLYWAY_ENABLED=false`。env 模板 `docker/.env.prod.example`（全 `CHANGE_ME`）。反向代理 `docker/nginx/conf.d/diewei.conf`（80→443 + TLS + HSTS + SSE 关缓冲 + `/api/v1/` 反代 api:8080 + `/admin` `/app` 静态）。
+- **生产构建**：`docker compose -f docker-compose.prod.yml build api` 成功（api/worker 共用同一 fat-jar 镜像 `diewei-server:latest`，迁移由 `diewei-boot` 构建期 maven-resources-plugin 拷入 `db/migration`）；App Web `flutter build web --release` ✓ Built（wasm 弃用警告非错），产物放入 `docker/www/app` 经 nginx 200（`/app/` 200 + `main.dart.js` 200 + title `diewei_app`）；admin-web `dist` 放入 `docker/www/admin` 200。
+- **起栈验证**：六容器全部 healthy；`api /actuator/health UP`；Flyway 首次启动应用 **13 条迁移到生产库**（`now at version v13`，127 张 public 表）；`verify_prod.sh` 经 nginx 真实往返 **PASS=14 FAIL=0 · `PROD_STACK_VERIFIED`**（注册→登录→`GET /me` 邮箱一致 + 静态 200 + `http:8088` 301 跳转）。
+- **备份恢复演练** `database/scripts/backup_restore_drill.sh`：**PASS=18 FAIL=0 · `BACKUP_RESTORE_DRILL_PASSED`**。`pg_dump -Fc` 全库 1,129,142 bytes；临时库 `pg_restore` 无致命错误；12 张核心表行数恢复后与源库完全一致（tenant229/app_user230/agent191/agent_memory184/conversation178/message711/knowledge_document68/media_asset81/model_usage297/quota_account229/quota_transaction1013/async_job375）；对象桶 62/62；Flyway 版本一致。
+- **交付物**：`docker/docker-compose.prod.yml`、`docker/.env.prod.example`、`docker/nginx/conf.d/diewei.conf`、`docker/www/{admin,app}/`、`database/scripts/deploy/{deploy,verify_prod,backup,restore,gen-selfsigned}.sh`、`database/scripts/backup_restore_drill.sh`、`docs/08-deployment/{DEPLOYMENT_GUIDE,OPERATIONS,BACKUP_RESTORE,DELIVERY_REPORT}.md`。
+- **三个必踩坑**（见 D-159）：①旧镜像 jar 无 `db/migration`→重建镜像；②镜像自带 `default.conf` 抢占 80→compose `command` 启动前删除；③nginx conf 目录 bind mount 在 WSL 得到空目录→改单文件挂载。
+- **未做 / 诚实限制**：单机无 HA；备份无 WAL 归档（RPO≈24h）、无异地；未接实时监控告警；证书为自签（联调）；embedding / ASR-TTS / 支付外部依赖仍缺（1509 / 1806 / 1706）；`docker/www` 当前放的是本地构建产物（CI 应重建）。
+- **提交**：`01854d9 feat(deploy): 阶段8 生产编排… (D-159)`（`git push` `7c11468..01854d9`）。
 
 ---
 

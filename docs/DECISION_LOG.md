@@ -1696,6 +1696,13 @@
 - 理由：详情是资源定位，用 id 直取才是 REST 语义；「列表过滤」在分页/限量下不可靠。属于补齐既有资源的标准读端点，不是新业务能力（区别于 C-4 的 `/admin/agents`、续费退款端点，那两个是新业务边界，未做）。
 - 状态：生效（路由数 160→161，`RateLimitPoliciesTest` 同步；`pnpm build` 0 TS 错误）
 
+## D-159 阶段 8 生产编排上线：compose 六服务 + nginx 反代 + 备份恢复演练（不改架构）
+
+- 背景：阶段 8「部署上线 + 交付验收」需生产编排、生产构建验证、备份恢复演练与四份交付文档。此前 `docker/` 仅有 dev compose 与 Dockerfile，`docs/08-deployment/` 为空，无部署/备份脚本。
+- 决策：新增 `docker/docker-compose.prod.yml`（postgres/redis/minio/api/worker/nginx 六服务，仅 nginx 发布宿主端口 `PROD_HTTP_PORT`/`PROD_HTTPS_PORT`，其余仅内部网络；每服务 `mem_limit` + `json-file` 日志轮转 + `restart: always`；worker `DIEWEI_FLYWAY_ENABLED=false`）+ `docker/nginx/conf.d/diewei.conf`（80→443 + TLS + HSTS + SSE 关缓冲 + `/api/v1/` 反代 api:8080 + 静态）+ `docker/.env.prod.example` + `database/scripts/deploy/{deploy,verify_prod,backup,restore,gen-selfsigned}.sh` + `database/scripts/backup_restore_drill.sh` + `docs/08-deployment/` 四文档。**复用既有 Dockerfile，不做架构改动**。
+- 三条硬性约束（均实测踩过）：①**生产镜像必须用当前 Dockerfile 重建**——旧 `diewei-server:latest` 的 `/app/app.jar` 不含 `db/migration`，Flyway `No migrations found`、API 缺表 500（迁移在 `diewei-boot` 构建期由 maven-resources-plugin 拷入 `db/migration`）；②**必须移除镜像自带 `default.conf`**（它以 80 端口默认 server 抢占，令本项目 `return 301` 失效）——compose `command` 启动前 `rm -f /etc/nginx/conf.d/default.conf`；③**nginx conf 必须单文件挂载**——WSL + Docker Desktop 下把宿主目录 bind mount 到 `/etc/nginx/conf.d` 会得到空目录（nginx 零 server、端口全拒）。
+- 状态：生效。实测六容器 healthy、Flyway 首次启动应用 13 迁移（`now at version v13`）、`verify_prod.sh` `PASS=14 FAIL=0 PROD_STACK_VERIFIED`、`backup_restore_drill.sh` `PASS=18 FAIL=0`。诚实限制：单机无 HA、无 WAL 归档（RPO≈24h）、无异地备份、未接实时监控告警、证书为自签（联调）。提交 `01854d9`。
+
 ---
 
 ## 变更记录
