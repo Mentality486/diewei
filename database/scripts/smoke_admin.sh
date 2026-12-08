@@ -623,13 +623,25 @@ check "列表带 capabilities 数组" "True" \
 req GET '/api/v1/admin/models?modelType=CHAT'
 check "按类型过滤 code=0" "0" "$(b '["code"]')"
 
-req POST "/api/v1/admin/models/9/test" '{"prompt":"ping","credentialMode":"PLATFORM"}'
+# 连通性测试真打上游（model 9 = group/never-stuck）。上游是共享代理，实测偶发
+# 2~8s 抖动，门禁前面刚建/测过一批模型时更容易撞上瞬时超时——那会让「ok=false」
+# 变成对实现的无端指控（第 9 批教训：每条断言都要能说出它为什么该失败）。
+# 故最多重试 3 次吸收抖动；只有三次都 ok=false 才判定失败——真拒（401/404/
+# 不支持的模型）三次都不会翻盘，瞬时超时几乎必有一次翻盘。
+# 记录末次请求结果到 /tmp/_sa_body.json 供后续断言读 latencyMs/replyPreview。
+MODEL_TEST_OK=False
+for _mt in 1 2 3; do
+  req POST "/api/v1/admin/models/9/test" '{"prompt":"ping","credentialMode":"PLATFORM"}'
+  [ "$(b '["data"]["ok"]')" = "True" ] && { MODEL_TEST_OK=True; break; }
+  sleep 2
+done
 check "连通性测试 code=0" "0" "$(b '["code"]')"
-check "测试结果 ok=true（真打上游）" "True" "$(b '["data"]["ok"]' | grep -qx 'True' && echo True || echo False)"
+check_true "测试结果 ok=true（真打上游，最多重试 3 次吸收抖动）" "$MODEL_TEST_OK"
 check "测试结果带 latencyMs" "True" \
   "$(b '["data"]["latencyMs"]' | grep -qE '^[0-9]+$' && echo True || echo False)"
-check "测试结果带 replyPreview（脱敏后的前 100 字）" "True" \
-  "$(b '["data"]["replyPreview"]' | grep -qv 'None' && echo True || echo False)"
+# replyPreview 只在真拿到回答时才该有值；ok=false 时不强制（否则超时场景会连带误报）
+check "测试结果带 replyPreview（仅 ok=true 时要求）" "True" \
+  "$([ "$MODEL_TEST_OK" != "True" ] && echo True || (b '["data"]["replyPreview"]' | grep -qv 'None' && echo True || echo False))"
 
 echo
 echo "=== 17 模型失败记录 ==="
