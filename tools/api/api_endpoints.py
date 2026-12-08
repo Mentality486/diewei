@@ -174,6 +174,7 @@ def add(*items):
 
 
 P_ID = F("id", "int64", "资源 ID")
+P_ORDER_NO = F("orderNo", "string", "商户订单号")
 
 # 分页参数的统一构造器：所有分页接口共用同一套名字与约束，避免各写各的。
 def _cursor_params(extra=None):
@@ -965,6 +966,44 @@ add(
        "当前周期结束前仍可用，到期后 status=EXPIRED。",
        "USER", resp="SubscriptionDto", errors=["1705", "1706", "1002"],
        idem="重复取消返回当前状态（幂等）", rate="user.write", tags=["订阅"]),
+    _e(C, "POST", "/api/v1/subscription/orders", "创建支付订单",
+       "按套餐价生成微信/支付宝支付订单（金额由服务端计算，客户端不能传金额）。"
+       "返回 payPayload（微信 code_url / 支付宝 qr_code）供前端出示二维码。"
+       "渠道未配置或上游下单失败一律返回 1709，**绝不伪造已支付**。",
+       "USER", body="PaymentCreateRequest", resp="PaymentOrderDto",
+       errors=["1704", "1709", "1001", "1002", "1011", "1012"],
+       idem="Idempotency-Key 必填（唯一索引 (tenant_id,user_id,idempotency_key)，24h 内重复返回同一单）",
+       rate="user.write", tags=["支付"]),
+    _e(C, "GET", "/api/v1/subscription/orders", "我的支付订单",
+       "倒序分页。",
+       "USER", page_items="PaymentOrderDto", page="OFFSET",
+       errors=["1001", "1002"], rate="user.read", tags=["支付"]),
+    _e(C, "GET", "/api/v1/subscription/orders/{orderNo}", "支付订单详情",
+       "含订单状态与支付参数。不存在或不属于当前用户返回 1710。",
+       "USER", resp="PaymentOrderDto", errors=["1710", "1001", "1002"],
+       path_params=[P_ORDER_NO],
+       rate="user.read", tags=["支付"]),
+    _e(C, "POST", "/api/v1/payments/notify/wechat", "微信支付回调",
+       "渠道服务器回调，验签 + AES-GCM 解密后激活订阅。成功返回 {\"code\":\"SUCCESS\"}；失败非 2xx 触发渠道重试。",
+       "NONE", errors=["1005"], rate="user.write", tags=["支付"]),
+    _e(C, "POST", "/api/v1/payments/notify/alipay", "支付宝回调",
+       "渠道服务器回调，RSA2 验签后激活订阅。成功返回文本 success；失败返回 failure。",
+       "NONE", errors=["1005"], rate="user.write", tags=["支付"]),
+    _e(C, "GET", "/api/v1/admin/payments/orders", "后台支付订单列表",
+       "按渠道/状态/单号筛选，用于资金排障。只读，后台不可改订单状态。",
+       "ADMIN", perm="subscription:read", page_items="AdminPaymentOrderDto", page="OFFSET",
+       errors=["2001", "2002"],
+       query=[F("channel", "string", "按渠道过滤", req=False, enum=["WECHAT", "ALIPAY"]),
+              F("status", "string", "按状态过滤", req=False,
+                enum=["CREATED", "PAID", "CLOSED", "FAILED"]),
+              F("orderNo", "string", "按订单号模糊过滤", req=False)],
+       rate="admin.read", tags=["支付"]),
+    _e(C, "GET", "/api/v1/admin/payments/orders/{orderNo}", "后台支付订单详情",
+       "不存在返回 1710。",
+       "ADMIN", perm="subscription:read", resp="AdminPaymentOrderDto",
+       errors=["1710", "2001", "2002"],
+       path_params=[P_ORDER_NO],
+       rate="admin.read", tags=["支付"]),
     _e(C, "GET", "/api/v1/admin/subscription-plans", "后台套餐列表",
        "含上下架状态与排序。",
        "ADMIN", perm="subscription:read", resp="AdminPlanList", errors=["2001", "2002"],

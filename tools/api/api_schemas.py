@@ -1675,3 +1675,47 @@ add(O("JobRetryRequest", "重试异步任务", [
     F("reason", "string", "重试原因，≥5 字符（必填，进审计）", min=5, max=500),
     F("resetAttempts", "boolean", "是否把 attempts 重置为 0（默认 true）", req=False),
 ]))
+
+# ---------- 支付（§payments） ----------
+add(O("PaymentCreateRequest", "创建支付订单（金额由服务端按套餐价计算，客户端不能传金额）", [
+    F("planCode", "string", "目标套餐 code"),
+    F("billingCycle", "string", "计费周期", enum=["MONTHLY", "YEARLY"]),
+    F("channel", "string", "支付渠道", enum=["WECHAT", "ALIPAY"]),
+]))
+add(O("PaymentOrderDto", "支付订单", [
+    F("orderNo", "string", "商户订单号"),
+    F("channel", "string", "支付渠道", enum=["WECHAT", "ALIPAY"]),
+    F("status", "string", "订单状态", enum=["CREATED", "PAID", "CLOSED", "FAILED"]),
+    F("amountCents", "int64", "金额（分）"),
+    F("currency", "string", "币种"),
+    F("planCode", "string", "目标套餐 code"),
+    F("billingCycle", "string", "计费周期", enum=["MONTHLY", "YEARLY"]),
+    F("subject", "string", "商品标题"),
+    F("payPayload", "string", "支付参数（微信 code_url / 支付宝 qr_code；已支付或失败时为空）", req=False, nullable=True),
+    F("expiresAt", "string", "订单过期时间", fmt="date-time"),
+    F("createdAt", "string", "创建时间", fmt="date-time"),
+    F("paidAt", "string", "支付时间", fmt="date-time", req=False, nullable=True),
+]))
+add(O("PaymentOrderList", "我的支付订单列表", [
+    F("items", "array", "订单", items="PaymentOrderDto"),
+    F("total", "int64", "总数"),
+]))
+add(O("AdminPaymentOrderDto", "后台支付订单视图（补用户与渠道交易号，供排障）", [
+    F("orderNo", "string", "商户订单号"),
+    F("userId", "int64", "用户 ID"),
+    F("username", "string", "用户名", req=False, nullable=True),
+    F("channel", "string", "支付渠道", enum=["WECHAT", "ALIPAY"]),
+    F("status", "string", "订单状态", enum=["CREATED", "PAID", "CLOSED", "FAILED"]),
+    F("amountCents", "int64", "金额（分）"),
+    F("currency", "string", "币种"),
+    F("planCode", "string", "目标套餐 code"),
+    F("billingCycle", "string", "计费周期", enum=["MONTHLY", "YEARLY"]),
+    F("externalTradeNo", "string", "渠道交易号", req=False, nullable=True),
+    F("failReason", "string", "失败原因", req=False, nullable=True),
+    F("createdAt", "string", "创建时间", fmt="date-time"),
+    F("paidAt", "string", "支付时间", fmt="date-time", req=False, nullable=True),
+]))
+add(O("AdminPaymentOrderList", "后台支付订单列表", [
+    F("items", "array", "订单", items="AdminPaymentOrderDto"),
+    F("total", "int64", "总数"),
+]))

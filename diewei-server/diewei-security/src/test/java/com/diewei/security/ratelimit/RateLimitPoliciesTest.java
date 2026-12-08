@@ -76,7 +76,11 @@ class RateLimitPoliciesTest {
         // （第 25 批 数据导出），同样是「新增端点」。
         // 2026-12-08：160 -> 161，新增 GET /api/v1/admin/models/{id}（C-3 模型详情），
         // 同样是「新增端点」。
-        assertThat(RateLimitPolicies.routes()).hasSize(161);
+        // 2026-12-08：161 -> 168，新增支付通道 7 个端点：POST/GET /api/v1/subscription/orders、
+        // GET /api/v1/subscription/orders/{orderNo}、POST /api/v1/payments/notify/{wechat,alipay}、
+        // GET /api/v1/admin/payments/orders、GET /api/v1/admin/payments/orders/{orderNo}。
+        // 回调两条 auth=NONE 复用 user.write 的 rate key（无身份请求按 IP 限流）。
+        assertThat(RateLimitPolicies.routes()).hasSize(168);
     }
 
     @Test

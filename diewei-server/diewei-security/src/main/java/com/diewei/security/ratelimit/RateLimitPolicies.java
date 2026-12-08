@@ -229,6 +229,7 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/admin/model-usage", "admin.read");
         m.put("GET /api/v1/admin/models", "admin.read");
         m.put("POST /api/v1/admin/models", "admin.write");
+        m.put("GET /api/v1/admin/payments/orders", "admin.read");
         m.put("GET /api/v1/admin/permissions", "admin.read");
         m.put("GET /api/v1/admin/quota/accounts", "admin.read");
         m.put("GET /api/v1/admin/quota/anomalies", "admin.read");
@@ -277,6 +278,8 @@ public final class RateLimitPolicies {
         m.put("POST /api/v1/memory-deletion-tasks", "user.write");
         m.put("GET /api/v1/memory-deletion-tasks", "user.read");
         m.put("GET /api/v1/models", "user.read");
+        m.put("POST /api/v1/payments/notify/alipay", "user.write");
+        m.put("POST /api/v1/payments/notify/wechat", "user.write");
         m.put("POST /api/v1/personas/generate", "chat.stream");
         m.put("GET /api/v1/plans", "user.read");
         m.put("GET /api/v1/quota", "user.read");
@@ -284,6 +287,8 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/subscription", "user.read");
         m.put("POST /api/v1/subscription/cancel", "user.write");
         m.put("POST /api/v1/subscription/change", "user.write");
+        m.put("POST /api/v1/subscription/orders", "user.write");
+        m.put("GET /api/v1/subscription/orders", "user.read");
         m.put("GET /api/v1/usage/by-model", "usage.read");
         m.put("GET /api/v1/usage/summary", "usage.read");
         m.put("PATCH /api/v1/admin/admins/*", "admin.write");
@@ -296,6 +301,7 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/admin/models/*", "admin.read");
         m.put("PATCH /api/v1/admin/models/*", "admin.write");
         m.put("POST /api/v1/admin/models/*/test", "admin.model_test");
+        m.put("GET /api/v1/admin/payments/orders/*", "admin.read");
         m.put("PATCH /api/v1/admin/subscription-plans/*", "admin.write");
         m.put("GET /api/v1/admin/users/*", "admin.read");
         m.put("GET /api/v1/admin/users/*/devices", "admin.read");
@@ -361,6 +367,7 @@ public final class RateLimitPolicies {
         m.put("POST /api/v1/messages/*/regenerate", "chat.send");
         m.put("POST /api/v1/messages/*/speech", "user.write");
         m.put("GET /api/v1/messages/*/speech", "user.read");
+        m.put("GET /api/v1/subscription/orders/*", "user.read");
         m.put("DELETE /api/v1/admin/users/*/devices/*", "admin.write");
         m.put("PATCH /api/v1/agents/*/model-configs/*", "user.write");
         m.put("POST /api/v1/agents/*/persona/versions/*/rollback", "user.write");

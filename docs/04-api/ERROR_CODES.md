@@ -23,12 +23,12 @@
 | `14xx` | 记忆 | 7 |
 | `15xx` | 知识库 | 10 |
 | `16xx` | 模型与 API Key | 12 |
-| `17xx` | 额度与订阅 | 8 |
+| `17xx` | 额度与订阅 | 10 |
 | `18xx` | 媒体与语音 | 9 |
 | `19xx` | 异步任务与数据删除 | 7 |
 | `20xx` | 管理后台 | 14 |
 
-合计 **112** 个错误码（不含成功码 `0`）。
+合计 **114** 个错误码（不含成功码 `0`）。
 
 ## 2. 全量错误码
 
@@ -153,6 +153,8 @@
 | `1706` | `SUBSCRIPTION_STATE_INVALID` | 409 | 订阅状态不支持该操作 | 否 | 如已 CANCELLED 再取消。 |
 | `1707` | `ENTITLEMENT_DENIED` | 403 | 当前套餐未包含该能力 | 否 | entitlement 校验失败（tts_enabled/export_enabled 等）。data.entitlementKey 指出具体项。 |
 | `1708` | `QUOTA_AMOUNT_INVALID` | 400 | 额度数量不合法 | 否 | amount 为 0 或超出单次调整上限。 |
+| `1709` | `PAYMENT_CHANNEL_UNAVAILABLE` | 503 | 支付通道不可用 | 是 | 所选渠道未配置商户参数（diewei.payment.* 缺失）或上游下单失败。**明确失败，不伪造已支付**；响应 data 含已配置的可用渠道列表；可重试或改选其它渠道。 |
+| `1710` | `PAYMENT_ORDER_NOT_FOUND` | 404 | 支付订单不存在 | 否 | orderNo 不存在或不属于当前用户（含越权）。 |
 
 ### 18xx 媒体与语音
 
@@ -347,6 +349,13 @@
 | 23 | 我的订阅 | GET | `/api/v1/subscription` | `1002`, `1705` |
 | 23 | 变更订阅 | POST | `/api/v1/subscription/change` | `1704`, `1706`, `1001`, `1002`, `1011`, `1012` |
 | 23 | 取消自动续费 | POST | `/api/v1/subscription/cancel` | `1705`, `1706`, `1002` |
+| 23 | 创建支付订单 | POST | `/api/v1/subscription/orders` | `1704`, `1709`, `1001`, `1002`, `1011`, `1012` |
+| 23 | 我的支付订单 | GET | `/api/v1/subscription/orders` | `1001`, `1002` |
+| 23 | 支付订单详情 | GET | `/api/v1/subscription/orders/{orderNo}` | `1710`, `1001`, `1002` |
+| 23 | 微信支付回调 | POST | `/api/v1/payments/notify/wechat` | `1005` |
+| 23 | 支付宝回调 | POST | `/api/v1/payments/notify/alipay` | `1005` |
+| 23 | 后台支付订单列表 | GET | `/api/v1/admin/payments/orders` | `2001`, `2002` |
+| 23 | 后台支付订单详情 | GET | `/api/v1/admin/payments/orders/{orderNo}` | `1710`, `2001`, `2002` |
 | 23 | 后台套餐列表 | GET | `/api/v1/admin/subscription-plans` | `2001`, `2002` |
 | 23 | 新建套餐 | POST | `/api/v1/admin/subscription-plans` | `2001`, `2002`, `1006`, `1001`, `2012` |
 | 23 | 更新套餐 | PATCH | `/api/v1/admin/subscription-plans/{id}` | `2001`, `2002`, `1004`, `1001`, `2012` |

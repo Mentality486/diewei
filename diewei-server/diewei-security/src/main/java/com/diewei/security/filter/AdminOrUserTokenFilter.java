@@ -54,6 +54,11 @@ public class AdminOrUserTokenFilter extends OncePerRequestFilter {
             // 比价页要在未登录状态下列套餐。注意公开路径上「有效 Token」仍会被解析并
             // 设置租户上下文，所以 App 内带 Token 调同一个接口也拿得到身份。
             "/api/v1/plans",
+            // 支付回调（契约 auth: NONE）。渠道服务器回调时不带我们的 JWT，只带渠道自己的
+            // 签名头——放行到控制器层，再在 PaymentGateway.verifyNotify 里用渠道公钥/APIv3
+            // 密钥验签。**放行不等于信任**：验签失败的请求由服务层返回失败、不激活任何订阅。
+            "/api/v1/payments/notify/wechat",
+            "/api/v1/payments/notify/alipay",
             // 后台登录与刷新（第 9 批，契约 auth: NONE）。这两个不能靠踩「有 Token 就解析」
             // 的路径通过：登录时手上根本没有 Token，而 AuthorizationFilter 对白名单之外的
             // 无身份请求一律 401。若不加这两项，POST /api/v1/admin/auth/login 永远 401。

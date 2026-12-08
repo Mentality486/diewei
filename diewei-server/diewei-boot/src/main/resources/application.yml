@@ -233,6 +233,25 @@ diewei:
     ssl: ${DIEWEI_MAIL_SSL:false}
     connect-timeout-ms: ${DIEWEI_MAIL_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${DIEWEI_MAIL_READ_TIMEOUT_MS:5000}
+  payment:
+    # 回调公网基址（微信/支付宝要能回访）；本地 mock 演示时指向 mock 网关
+    notify-base-url: ${DIEWEI_PAY_NOTIFY_BASE_URL:}
+    wechat:
+      enabled: ${DIEWEI_WECHAT_PAY_ENABLED:false}
+      app-id: ${DIEWEI_WECHAT_PAY_APP_ID:}
+      mch-id: ${DIEWEI_WECHAT_PAY_MCH_ID:}
+      serial-no: ${DIEWEI_WECHAT_PAY_SERIAL_NO:}
+      private-key-path: ${DIEWEI_WECHAT_PAY_PRIVATE_KEY_PATH:}
+      api-v3-key: ${DIEWEI_WECHAT_PAY_APIV3_KEY:}
+      platform-public-key-path: ${DIEWEI_WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH:}
+      base-url: ${DIEWEI_WECHAT_PAY_BASE_URL:https://api.mch.weixin.qq.com}
+    alipay:
+      enabled: ${DIEWEI_ALIPAY_ENABLED:false}
+      app-id: ${DIEWEI_ALIPAY_APP_ID:}
+      private-key-path: ${DIEWEI_ALIPAY_PRIVATE_KEY_PATH:}
+      alipay-public-key-path: ${DIEWEI_ALIPAY_PUBLIC_KEY_PATH:}
+      base-url: ${DIEWEI_ALIPAY_BASE_URL:https://openapi.alipay.com/gateway.do}
+      notify-url: ${DIEWEI_ALIPAY_NOTIFY_URL:}
 
 logging:
   level:

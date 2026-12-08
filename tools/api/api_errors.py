@@ -171,6 +171,10 @@ ERRORS = [
     ("1707", "ENTITLEMENT_DENIED", 403, "当前套餐未包含该能力", False,
      "entitlement 校验失败（tts_enabled/export_enabled 等）。data.entitlementKey 指出具体项。"),
     ("1708", "QUOTA_AMOUNT_INVALID", 400, "额度数量不合法", False, "amount 为 0 或超出单次调整上限。"),
+    ("1709", "PAYMENT_CHANNEL_UNAVAILABLE", 503, "支付通道不可用", True,
+     "所选渠道未配置商户参数（diewei.payment.* 缺失）或上游下单失败。**明确失败，不伪造已支付**；"
+     "响应 data 含已配置的可用渠道列表；可重试或改选其它渠道。"),
+    ("1710", "PAYMENT_ORDER_NOT_FOUND", 404, "支付订单不存在", False, "orderNo 不存在或不属于当前用户（含越权）。"),
 
     # ---------- 媒体 18xx ----------
     ("1801", "MEDIA_NOT_FOUND", 404, "媒体资源不存在", False, "含越权访问。"),

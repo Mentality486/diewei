@@ -174,4 +174,26 @@ public interface SubscriptionMapper extends BaseMapper<Subscription> {
               AND s.current_period_end <= #{to}
             """)
     long countExpiring(@Param("from") Instant from, @Param("to") Instant to);
+
+    // ------------------------------------------------------------------
+    // 支付通道（V14）新增：支付成功后需先结束旧的 ACTIVE 再插新订阅。
+    // ------------------------------------------------------------------
+
+    /**
+     * 把某条 ACTIVE 订阅置为 EXPIRED（支付成功后切换套餐时用）。
+     *
+     * <p>必须在插入新 ACTIVE 订阅之前调用：{@code ux_subscription_active} 只允许
+     * 同一用户同时存在一条 ACTIVE，不先结束旧的会撞唯一索引（D-128 同类问题）。
+     * 带 {@code status='ACTIVE'} 条件，避免误伤已取消/过期的行。
+     */
+    @Update("""
+            UPDATE subscription
+               SET status = 'EXPIRED',
+                   updated_at = now()
+             WHERE id = #{id}
+               AND tenant_id = #{tenantId}
+               AND status = 'ACTIVE'
+               AND deleted_at IS NULL
+            """)
+    int expire(@Param("tenantId") Long tenantId, @Param("id") Long id);
 }

@@ -535,6 +535,18 @@ public enum ErrorCode {
     QUOTA_AMOUNT_INVALID("1708", HttpStatus.BAD_REQUEST, "额度数量不合法", false),
 
     /**
+     * 所选渠道未配置商户参数（diewei.payment.* 缺失）或上游下单失败。**明确失败，不伪造已支付**；响应 data 含已配置的可用渠道列表；可重试或改选其它渠道。
+     * <p>分段：额度与订阅；接口级，需在接口 errors 中登记。
+     */
+    PAYMENT_CHANNEL_UNAVAILABLE("1709", HttpStatus.SERVICE_UNAVAILABLE, "支付通道不可用", true),
+
+    /**
+     * orderNo 不存在或不属于当前用户（含越权）。
+     * <p>分段：额度与订阅；接口级，需在接口 errors 中登记。
+     */
+    PAYMENT_ORDER_NOT_FOUND("1710", HttpStatus.NOT_FOUND, "支付订单不存在", false),
+
+    /**
      * 含越权访问。
      * <p>分段：媒体与语音；接口级，需在接口 errors 中登记。
      */

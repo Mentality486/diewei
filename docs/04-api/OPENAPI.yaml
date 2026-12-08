@@ -81,6 +81,8 @@ tags:
   description: 覆盖 m00002 第七章第 22 类接口：资源使用
 - name: 订阅
   description: 覆盖 m00002 第七章第 23 类接口：订阅
+- name: 支付
+  description: 覆盖 m00002 第七章第 23 类接口：订阅
 - name: 后台认证
   description: 覆盖 m00002 第七章第 24 类接口：管理员认证
 - name: 后台用户
@@ -6529,6 +6531,421 @@ paths:
           $ref: '#/components/responses/Error404'
         '409':
           $ref: '#/components/responses/Error409'
+  /api/v1/subscription/orders:
+    post:
+      operationId: post_subscription_orders
+      tags:
+      - 支付
+      summary: 创建支付订单
+      description: 按套餐价生成微信/支付宝支付订单（金额由服务端计算，客户端不能传金额）。返回 payPayload（微信 code_url / 支付宝 qr_code）供前端出示二维码。渠道未配置或上游下单失败一律返回 1709，**绝不伪造已支付**。
+      security:
+      - userAuth: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      - $ref: '#/components/parameters/Idempotency-Key'
+      requestBody:
+        required: true
+        description: 创建支付订单（金额由服务端按套餐价计算，客户端不能传金额）
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCreateRequest'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/PaymentOrderDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
+    get:
+      operationId: get_subscription_orders
+      tags:
+      - 支付
+      summary: 我的支付订单
+      description: 倒序分页。
+      security:
+      - userAuth: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: 页码，从 1 起，默认 1
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+      - name: size
+        in: query
+        required: false
+        description: 每页条数，默认 20，上限 100
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/OffsetPageOfPaymentOrderDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /api/v1/subscription/orders/{orderNo}:
+    get:
+      operationId: get_subscription_orders_orderNo
+      tags:
+      - 支付
+      summary: 支付订单详情
+      description: 含订单状态与支付参数。不存在或不属于当前用户返回 1710。
+      security:
+      - userAuth: []
+      parameters:
+      - name: orderNo
+        in: path
+        required: true
+        description: 商户订单号
+        schema:
+          type: string
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/PaymentOrderDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /api/v1/payments/notify/wechat:
+    post:
+      operationId: post_payments_notify_wechat
+      tags:
+      - 支付
+      summary: 微信支付回调
+      description: 渠道服务器回调，验签 + AES-GCM 解密后激活订阅。成功返回 {"code":"SUCCESS"}；失败非 2xx 触发渠道重试。
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    type: object
+                    nullable: true
+                    description: 无数据（恒为 null）
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '429':
+          $ref: '#/components/responses/Error429'
+  /api/v1/payments/notify/alipay:
+    post:
+      operationId: post_payments_notify_alipay
+      tags:
+      - 支付
+      summary: 支付宝回调
+      description: 渠道服务器回调，RSA2 验签后激活订阅。成功返回文本 success；失败返回 failure。
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    type: object
+                    nullable: true
+                    description: 无数据（恒为 null）
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '429':
+          $ref: '#/components/responses/Error429'
+  /api/v1/admin/payments/orders:
+    get:
+      operationId: get_admin_payments_orders
+      tags:
+      - 支付
+      summary: 后台支付订单列表
+      description: '按渠道/状态/单号筛选，用于资金排障。只读，后台不可改订单状态。
+
+
+        **权限要求**：`subscription:read`'
+      security:
+      - adminAuth: []
+      parameters:
+      - name: channel
+        in: query
+        required: false
+        description: 按渠道过滤
+        schema:
+          type: string
+          enum:
+          - WECHAT
+          - ALIPAY
+      - name: status
+        in: query
+        required: false
+        description: 按状态过滤
+        schema:
+          type: string
+          enum:
+          - CREATED
+          - PAID
+          - CLOSED
+          - FAILED
+      - name: orderNo
+        in: query
+        required: false
+        description: 按订单号模糊过滤
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        description: 页码，从 1 起，默认 1
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+      - name: size
+        in: query
+        required: false
+        description: 每页条数，默认 20，上限 100
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/OffsetPageOfAdminPaymentOrderDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /api/v1/admin/payments/orders/{orderNo}:
+    get:
+      operationId: get_admin_payments_orders_orderNo
+      tags:
+      - 支付
+      summary: 后台支付订单详情
+      description: '不存在返回 1710。
+
+
+        **权限要求**：`subscription:read`'
+      security:
+      - adminAuth: []
+      parameters:
+      - name: orderNo
+        in: path
+        required: true
+        description: 商户订单号
+        schema:
+          type: string
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/AdminPaymentOrderDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /api/v1/admin/subscription-plans:
     get:
       operationId: get_admin_subscription_plans
@@ -15826,6 +16243,195 @@ components:
           description: 是否把 attempts 重置为 0（默认 true）
       required:
       - reason
+    PaymentCreateRequest:
+      type: object
+      description: 创建支付订单（金额由服务端按套餐价计算，客户端不能传金额）
+      properties:
+        planCode:
+          type: string
+          description: 目标套餐 code
+        billingCycle:
+          allOf:
+          - $ref: '#/components/schemas/BillingCycle'
+          description: 计费周期
+        channel:
+          type: string
+          enum:
+          - WECHAT
+          - ALIPAY
+          description: 支付渠道
+      required:
+      - planCode
+      - billingCycle
+      - channel
+    PaymentOrderDto:
+      type: object
+      description: 支付订单
+      properties:
+        orderNo:
+          type: string
+          description: 商户订单号
+        channel:
+          type: string
+          enum:
+          - WECHAT
+          - ALIPAY
+          description: 支付渠道
+        status:
+          type: string
+          enum:
+          - CREATED
+          - PAID
+          - CLOSED
+          - FAILED
+          description: 订单状态
+        amountCents:
+          type: integer
+          format: int64
+          description: 金额（分）
+        currency:
+          type: string
+          description: 币种
+        planCode:
+          type: string
+          description: 目标套餐 code
+        billingCycle:
+          allOf:
+          - $ref: '#/components/schemas/BillingCycle'
+          description: 计费周期
+        subject:
+          type: string
+          description: 商品标题
+        payPayload:
+          type: string
+          nullable: true
+          description: 支付参数（微信 code_url / 支付宝 qr_code；已支付或失败时为空）
+        expiresAt:
+          type: string
+          format: date-time
+          description: 订单过期时间
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 支付时间
+      required:
+      - orderNo
+      - channel
+      - status
+      - amountCents
+      - currency
+      - planCode
+      - billingCycle
+      - subject
+      - expiresAt
+      - createdAt
+    PaymentOrderList:
+      type: object
+      description: 我的支付订单列表
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentOrderDto'
+          description: 订单
+        total:
+          type: integer
+          format: int64
+          description: 总数
+      required:
+      - items
+      - total
+    AdminPaymentOrderDto:
+      type: object
+      description: 后台支付订单视图（补用户与渠道交易号，供排障）
+      properties:
+        orderNo:
+          type: string
+          description: 商户订单号
+        userId:
+          type: integer
+          format: int64
+          description: 用户 ID
+        username:
+          type: string
+          nullable: true
+          description: 用户名
+        channel:
+          type: string
+          enum:
+          - WECHAT
+          - ALIPAY
+          description: 支付渠道
+        status:
+          type: string
+          enum:
+          - CREATED
+          - PAID
+          - CLOSED
+          - FAILED
+          description: 订单状态
+        amountCents:
+          type: integer
+          format: int64
+          description: 金额（分）
+        currency:
+          type: string
+          description: 币种
+        planCode:
+          type: string
+          description: 目标套餐 code
+        billingCycle:
+          allOf:
+          - $ref: '#/components/schemas/BillingCycle'
+          description: 计费周期
+        externalTradeNo:
+          type: string
+          nullable: true
+          description: 渠道交易号
+        failReason:
+          type: string
+          nullable: true
+          description: 失败原因
+        createdAt:
+          type: string
+          format: date-time
+          description: 创建时间
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 支付时间
+      required:
+      - orderNo
+      - userId
+      - channel
+      - status
+      - amountCents
+      - currency
+      - planCode
+      - billingCycle
+      - createdAt
+    AdminPaymentOrderList:
+      type: object
+      description: 后台支付订单列表
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPaymentOrderDto'
+          description: 订单
+        total:
+          type: integer
+          format: int64
+          description: 总数
+      required:
+      - items
+      - total
     CursorPageOfMemorySearchHit:
       type: object
       description: MemorySearchHit 的游标分页（不返回总数）包装
@@ -15994,6 +16600,58 @@ components:
           description: 当前页数据
           items:
             $ref: '#/components/schemas/UsageAggregateDto'
+        total:
+          type: integer
+          format: int64
+          description: 符合条件的总条数（后台允许 COUNT，需配合索引）
+        page:
+          type: integer
+          format: int32
+          description: 当前页码，从 1 起
+        size:
+          type: integer
+          format: int32
+          description: 每页大小
+    OffsetPageOfPaymentOrderDto:
+      type: object
+      description: PaymentOrderDto 的服务端分页包装
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          description: 当前页数据
+          items:
+            $ref: '#/components/schemas/PaymentOrderDto'
+        total:
+          type: integer
+          format: int64
+          description: 符合条件的总条数（后台允许 COUNT，需配合索引）
+        page:
+          type: integer
+          format: int32
+          description: 当前页码，从 1 起
+        size:
+          type: integer
+          format: int32
+          description: 每页大小
+    OffsetPageOfAdminPaymentOrderDto:
+      type: object
+      description: AdminPaymentOrderDto 的服务端分页包装
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          description: 当前页数据
+          items:
+            $ref: '#/components/schemas/AdminPaymentOrderDto'
         total:
           type: integer
           format: int64
@@ -16275,7 +16933,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Error404:
-      description: 1004 NOT_FOUND；1111 SESSION_NOT_FOUND；1112 DEVICE_NOT_FOUND；1202 AGENT_NOT_FOUND；1207 GROWTH_NOT_AVAILABLE；1301 CONVERSATION_NOT_FOUND；1302 MESSAGE_NOT_FOUND；1401 MEMORY_NOT_FOUND；1402 MEMORY_CONFLICT_NOT_FOUND；1501 SPACE_NOT_FOUND；1502 DOCUMENT_NOT_FOUND；1609 APIKEY_NOT_FOUND；1610 PROVIDER_NOT_FOUND；1701 QUOTA_ACCOUNT_NOT_FOUND；1704 PLAN_NOT_FOUND；1705 SUBSCRIPTION_NOT_FOUND；1801 MEDIA_NOT_FOUND；1808 TRANSCRIBE_JOB_NOT_FOUND；1901 JOB_NOT_FOUND；1904 DELETION_REQUEST_NOT_FOUND；2010 USER_NOT_FOUND
+      description: 1004 NOT_FOUND；1111 SESSION_NOT_FOUND；1112 DEVICE_NOT_FOUND；1202 AGENT_NOT_FOUND；1207 GROWTH_NOT_AVAILABLE；1301 CONVERSATION_NOT_FOUND；1302 MESSAGE_NOT_FOUND；1401 MEMORY_NOT_FOUND；1402 MEMORY_CONFLICT_NOT_FOUND；1501 SPACE_NOT_FOUND；1502 DOCUMENT_NOT_FOUND；1609 APIKEY_NOT_FOUND；1610 PROVIDER_NOT_FOUND；1701 QUOTA_ACCOUNT_NOT_FOUND；1704 PLAN_NOT_FOUND；1705 SUBSCRIPTION_NOT_FOUND；1710 PAYMENT_ORDER_NOT_FOUND；1801 MEDIA_NOT_FOUND；1808 TRANSCRIBE_JOB_NOT_FOUND；1901 JOB_NOT_FOUND；1904 DELETION_REQUEST_NOT_FOUND；2010 USER_NOT_FOUND
       headers:
         X-Request-Id:
           description: 请求追踪 ID
@@ -16395,7 +17053,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Error503:
-      description: 1008 SERVICE_UNAVAILABLE；1611 MODEL_CIRCUIT_OPEN；1806 ASR_NOT_CONFIGURED；1807 TTS_NOT_CONFIGURED；2014 ADMIN_ONBOARDING_UNAVAILABLE
+      description: 1008 SERVICE_UNAVAILABLE；1611 MODEL_CIRCUIT_OPEN；1709 PAYMENT_CHANNEL_UNAVAILABLE；1806 ASR_NOT_CONFIGURED；1807 TTS_NOT_CONFIGURED；2014 ADMIN_ONBOARDING_UNAVAILABLE
       headers:
         X-Request-Id:
           description: 请求追踪 ID

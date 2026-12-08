@@ -51,6 +51,12 @@
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcprov-jdk18on</artifactId>
     </dependency>
+    <!-- 支付适配器解析渠道响应 / 微信 APIv3 报文用 ObjectMapper（D-160）。
+         common 模块对 jackson 是 compile 依赖，这里显式声明以表达直接使用。 -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
     <!--
       对象存储客户端放在 security 模块（D-101）。
 

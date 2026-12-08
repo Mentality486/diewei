@@ -234,6 +234,14 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '审计详情', permission: PermissionCode.AUDIT_READ, hidden: true, group: '审计' }
       },
 
+      // ---- 支付 ----
+      {
+        path: 'payments',
+        name: 'payments',
+        component: () => import('@/views/payments/PaymentOrdersView.vue'),
+        meta: { title: '支付订单', permission: PermissionCode.SUBSCRIPTION_READ, icon: 'Wallet', group: '支付' }
+      },
+
       // ---- 我的 ----
       {
         path: 'me',

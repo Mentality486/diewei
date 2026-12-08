@@ -2736,6 +2736,151 @@ curl -X POST 'http://127.0.0.1:8080/api/v1/subscription/cancel' \
 
 常见错误：`1705 SUBSCRIPTION_NOT_FOUND`、`1706 SUBSCRIPTION_STATE_INVALID`、`1002 UNAUTHENTICATED`。
 
+## POST `/api/v1/subscription/orders`
+
+创建支付订单。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/subscription/orders' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d' \
+  -H 'Idempotency-Key: 6f0a1d2c-3b4e-4f5a-8c9d-0e1f2a3b4c5d' \
+  -H 'Content-Type: application/json' \
+  -d '{"planCode": "string", "billingCycle": "MONTHLY", "channel": "WECHAT"}'
+```
+
+请求体（`PaymentCreateRequest`，仅列必填字段）：
+
+```json
+{
+  "planCode": "string",
+  "billingCycle": "MONTHLY",
+  "channel": "WECHAT"
+}
+```
+
+成功响应 `data`（`PaymentOrderDto`）：
+
+```json
+{
+  "orderNo": "string",
+  "channel": "WECHAT",
+  "status": "CREATED",
+  "amountCents": 1,
+  "currency": "string",
+  "planCode": "string",
+  "billingCycle": "MONTHLY",
+  "subject": "string",
+  "expiresAt": "2026-12-03T05:21:00Z",
+  "createdAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1704 PLAN_NOT_FOUND`、`1709 PAYMENT_CHANNEL_UNAVAILABLE`、`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`、`1011 IDEMPOTENCY_IN_PROGRESS`。
+
+## GET `/api/v1/subscription/orders`
+
+我的支付订单。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/subscription/orders' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+常见错误：`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`。
+
+## GET `/api/v1/subscription/orders/{orderNo}`
+
+支付订单详情。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/subscription/orders/{orderNo}' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`PaymentOrderDto`）：
+
+```json
+{
+  "orderNo": "string",
+  "channel": "WECHAT",
+  "status": "CREATED",
+  "amountCents": 1,
+  "currency": "string",
+  "planCode": "string",
+  "billingCycle": "MONTHLY",
+  "subject": "string",
+  "expiresAt": "2026-12-03T05:21:00Z",
+  "createdAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1710 PAYMENT_ORDER_NOT_FOUND`、`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`。
+
+## POST `/api/v1/payments/notify/wechat`
+
+微信支付回调。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/payments/notify/wechat' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+常见错误：`1005 RATE_LIMITED`。
+
+## POST `/api/v1/payments/notify/alipay`
+
+支付宝回调。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/payments/notify/alipay' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+常见错误：`1005 RATE_LIMITED`。
+
+## GET `/api/v1/admin/payments/orders`
+
+后台支付订单列表。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/admin/payments/orders' \
+  -H 'Authorization: Bearer <ADMIN_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+常见错误：`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`。
+
+## GET `/api/v1/admin/payments/orders/{orderNo}`
+
+后台支付订单详情。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/admin/payments/orders/{orderNo}' \
+  -H 'Authorization: Bearer <ADMIN_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`AdminPaymentOrderDto`）：
+
+```json
+{
+  "orderNo": "string",
+  "userId": 1,
+  "channel": "WECHAT",
+  "status": "CREATED",
+  "amountCents": 1,
+  "currency": "string",
+  "planCode": "string",
+  "billingCycle": "MONTHLY",
+  "createdAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1710 PAYMENT_ORDER_NOT_FOUND`、`2001 ADMIN_AUTH_REQUIRED`、`2002 ADMIN_PERMISSION_DENIED`。
+
 ## GET `/api/v1/admin/subscription-plans`
 
 后台套餐列表。

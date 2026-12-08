@@ -110,7 +110,7 @@
 | 20 | 模型切换 | 1 |
 | 21 | 额度 | 7 |
 | 22 | 资源使用 | 3 |
-| 23 | 订阅 | 9 |
+| 23 | 订阅 | 16 |
 | 24 | 管理员认证 | 11 |
 | 25 | 用户管理 | 8 |
 | 26 | 模型管理后台 | 9 |
@@ -118,7 +118,7 @@
 | 28 | 异步任务 | 6 |
 | 29 | 审计日志 | 2 |
 | 30 | 数据删除 | 7 |
-| | **合计** | **161** |
+| | **合计** | **168** |
 
 ---
 
@@ -2075,6 +2075,132 @@
 | 幂等要求 | 重复取消返回当前状态（幂等） |
 | 分页 | 无（不分页） |
 | 限流 | 120 次/分钟/用户 |
+
+### POST `/api/v1/subscription/orders`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 创建支付订单 |
+| 说明 | 按套餐价生成微信/支付宝支付订单（金额由服务端计算，客户端不能传金额）。返回 payPayload（微信 code_url / 支付宝 qr_code）供前端出示二维码。渠道未配置或上游下单失败一律返回 1709，**绝不伪造已支付**。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | `PaymentCreateRequest` |
+| Response | `PaymentOrderDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1704`, `1709`, `1001`, `1002`, `1011`, `1012` |
+| 幂等要求 | Idempotency-Key 必填（唯一索引 (tenant_id,user_id,idempotency_key)，24h 内重复返回同一单） |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### GET `/api/v1/subscription/orders`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 我的支付订单 |
+| 说明 | 倒序分页。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | `page`（页码，从 1 起，默认 1，可选）；`size`（每页条数，默认 20，上限 100，可选） |
+| Request | 无请求体 |
+| Response | `OffsetPageOfPaymentOrderDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1001`, `1002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 服务端分页：`page`（从 1 起）+ `size`（默认 20，上限 100）；返回 `items` / `total` / `page` / `size` |
+| 限流 | 600 次/分钟/用户 |
+
+### GET `/api/v1/subscription/orders/{orderNo}`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 支付订单详情 |
+| 说明 | 含订单状态与支付参数。不存在或不属于当前用户返回 1710。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | `orderNo`（商户订单号） |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `PaymentOrderDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1710`, `1001`, `1002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 600 次/分钟/用户 |
+
+### POST `/api/v1/payments/notify/wechat`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 微信支付回调 |
+| 说明 | 渠道服务器回调，验签 + AES-GCM 解密后激活订阅。成功返回 {"code":"SUCCESS"}；失败非 2xx 触发渠道重试。 |
+| 认证 | 无 |
+| 权限 | 公开接口（无需登录） |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | 无 data |
+| 成功状态码 | 200 |
+| 错误码 | `1005` |
+| 幂等要求 | 非幂等（重复调用会重复生效，客户端须自行防抖） |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### POST `/api/v1/payments/notify/alipay`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 支付宝回调 |
+| 说明 | 渠道服务器回调，RSA2 验签后激活订阅。成功返回文本 success；失败返回 failure。 |
+| 认证 | 无 |
+| 权限 | 公开接口（无需登录） |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | 无 data |
+| 成功状态码 | 200 |
+| 错误码 | `1005` |
+| 幂等要求 | 非幂等（重复调用会重复生效，客户端须自行防抖） |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### GET `/api/v1/admin/payments/orders`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 后台支付订单列表 |
+| 说明 | 按渠道/状态/单号筛选，用于资金排障。只读，后台不可改订单状态。 |
+| 认证 | 管理员 JWT |
+| 权限 | `subscription:read` |
+| Path 参数 | 无 |
+| Query 参数 | `channel`（按渠道过滤，可选）；`status`（按状态过滤，可选）；`orderNo`（按订单号模糊过滤，可选）；`page`（页码，从 1 起，默认 1，可选）；`size`（每页条数，默认 20，上限 100，可选） |
+| Request | 无请求体 |
+| Response | `OffsetPageOfAdminPaymentOrderDto` |
+| 成功状态码 | 200 |
+| 错误码 | `2001`, `2002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 服务端分页：`page`（从 1 起）+ `size`（默认 20，上限 100）；返回 `items` / `total` / `page` / `size` |
+| 限流 | 300 次/分钟/管理员 |
+
+### GET `/api/v1/admin/payments/orders/{orderNo}`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 后台支付订单详情 |
+| 说明 | 不存在返回 1710。 |
+| 认证 | 管理员 JWT |
+| 权限 | `subscription:read` |
+| Path 参数 | `orderNo`（商户订单号） |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `AdminPaymentOrderDto` |
+| 成功状态码 | 200 |
+| 错误码 | `1710`, `2001`, `2002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 300 次/分钟/管理员 |
 
 ### GET `/api/v1/admin/subscription-plans`
 
@@ -5800,4 +5926,71 @@ Key 连通性测试结果
 | --- | --- | --- | --- |
 | `reason` | string | 是 | 重试原因，≥5 字符（必填，进审计） |
 | `resetAttempts` | boolean | 否 | 是否把 attempts 重置为 0（默认 true） |
+
+### PaymentCreateRequest
+
+创建支付订单（金额由服务端按套餐价计算，客户端不能传金额）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `planCode` | string | 是 | 目标套餐 code |
+| `billingCycle` | string (MONTHLY\\|YEARLY) | 是 | 计费周期 |
+| `channel` | string (WECHAT\\|ALIPAY) | 是 | 支付渠道 |
+
+### PaymentOrderDto
+
+支付订单
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `orderNo` | string | 是 | 商户订单号 |
+| `channel` | string (WECHAT\\|ALIPAY) | 是 | 支付渠道 |
+| `status` | string (CREATED\\|PAID\\|CLOSED\\|FAILED) | 是 | 订单状态 |
+| `amountCents` | int64 | 是 | 金额（分） |
+| `currency` | string | 是 | 币种 |
+| `planCode` | string | 是 | 目标套餐 code |
+| `billingCycle` | string (MONTHLY\\|YEARLY) | 是 | 计费周期 |
+| `subject` | string | 是 | 商品标题 |
+| `payPayload` | string | 否 | 支付参数（微信 code_url / 支付宝 qr_code；已支付或失败时为空） |
+| `expiresAt` | string `date-time` | 是 | 订单过期时间 |
+| `createdAt` | string `date-time` | 是 | 创建时间 |
+| `paidAt` | string `date-time` | 否 | 支付时间 |
+
+### PaymentOrderList
+
+我的支付订单列表
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `items` | array<PaymentOrderDto> | 是 | 订单 |
+| `total` | int64 | 是 | 总数 |
+
+### AdminPaymentOrderDto
+
+后台支付订单视图（补用户与渠道交易号，供排障）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `orderNo` | string | 是 | 商户订单号 |
+| `userId` | int64 | 是 | 用户 ID |
+| `username` | string | 否 | 用户名 |
+| `channel` | string (WECHAT\\|ALIPAY) | 是 | 支付渠道 |
+| `status` | string (CREATED\\|PAID\\|CLOSED\\|FAILED) | 是 | 订单状态 |
+| `amountCents` | int64 | 是 | 金额（分） |
+| `currency` | string | 是 | 币种 |
+| `planCode` | string | 是 | 目标套餐 code |
+| `billingCycle` | string (MONTHLY\\|YEARLY) | 是 | 计费周期 |
+| `externalTradeNo` | string | 否 | 渠道交易号 |
+| `failReason` | string | 否 | 失败原因 |
+| `createdAt` | string `date-time` | 是 | 创建时间 |
+| `paidAt` | string `date-time` | 否 | 支付时间 |
+
+### AdminPaymentOrderList
+
+后台支付订单列表
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `items` | array<AdminPaymentOrderDto> | 是 | 订单 |
+| `total` | int64 | 是 | 总数 |
 
