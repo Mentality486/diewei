@@ -399,6 +399,18 @@
 - [ ] **Q2 对账脚本目前靠人工跑**：若再次泄漏不会自动发现，第 8 批做额度域时接入定时对账 + 监控指标
 - [ ] **Q3 单账户粒度 `FOR UPDATE`**：同一用户并发结算会串行（一条 `UPDATE` 的时长），可接受，暂不优化
 
+### 阶段 6 第 10 批：后台 Web 前端 39 页（2026-12-08）
+
+- [x] **26 个新视图 + 8 个 api 模块 + 路由 + 布局**：`diewei-admin-web/src` 38 文件 `+4976/−53`；`pnpm build`（`vue-tsc --noEmit && vite build`）**0 TS 错误**（D-154~D-156）
+- [x] **权限码驱动**：`meta.permission` 声明式守卫 + 按钮级 `auth.has()`；菜单从路由表推导（D-154）
+- [x] **无空壳**：3 个无后端端点的页面诚实跳过（A-30/A-31 Agent 管理、A-62 续费/退款）
+- [x] **验收报告** `docs/05-engineering/STAGE6_BATCH10_ACCEPTANCE_REPORT.md`
+- [ ] **W1 C-1 契约缺口**：`QuotaAccountDto` 无 `userId` → 后台额度列表无法显示归属用户，需后端补字段
+- [ ] **W2 C-2 契约缺口**：`PlanDto` 无 `id` → 套餐编辑只能 prompt 手填 ID，需后端补 `id`
+- [ ] **W3 C-3 契约缺口**：无 `GET /admin/models/{id}` → 模型详情改由列表定位，需后端补详情端点
+- [ ] **W4 C-4 缺端点**：A-30/A-31（`/admin/agents`）、A-62（续费/退款记录）无后端端点，页面未做
+- [ ] **W5 视觉/交互待用户审核**：本批只到「构建通过 + 逻辑对齐契约」，未做像素级 UI 走查
+
 ### 三缺陷 + 一隐性缺陷修复（2026-12-07，第 7 批后补，非新增批次）
 
 - [x] **缺陷①同步路径丢错误码**：`POST /conversations/{id}/messages`（不带 `stream`）在模型不可用时返 `1007 服务器内部错误`，而流式路径同场景能正确给出 `1601/1604`。根因是 `MessageService.send` 的 `catch` 里 `throw e` 把 `ModelUpstreamException` 原样抛给 api 层，而 `GlobalExceptionHandler` 只特判两个 Spring Security 异常。修法：application 层 `translateFailure` + `userFacingOf` 六档文案，`BizException` 原样 rethrow（D-117）

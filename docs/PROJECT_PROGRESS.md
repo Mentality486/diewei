@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八；**第 12 批 App 剩余页面见 §五之二十**；**账号数据导出（EXPORT handler + 导出端点 + App 导出页 P-97）见 §五之二十一**）
-**当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；**第 11 批 App 补页面已由并行会话完成并提交**（`738f17c`/`7070f10`）
-**下一阶段**：**第 12 批 App 剩余页面已完成**（用量/额度流水/订阅/设备/注销/模型目录，analyze 0 issue、test 12 passed/1 skipped、build web EXIT=0，见 §五之二十）；**账号数据导出已完成**（后端 EXPORT handler + `POST/GET /account/export-request` + App 导出页 P-97，mvn package/test 绿、smoke_export 29/29、app analyze 0 issue/test 10 passed/build EXIT=0，见 §五之二十一）；第 10 批（后台前端 39 页）由另一会话负责；下一步为阶段 7 E2E-01~13
+**最后更新**：2026-12-08（**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一）
+**当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；App 第 11/12 批 + 导出补批、**后台第 10 批前端 39 页** 均已完成
+**下一阶段**：**第 10 批（后台 Web 前端）已完成**——26 个新视图 + 8 个 api 模块，38 文件 `+4976/−53`，`pnpm build` 0 TS 错误（D-154~D-156，见 §五之二十二；3 页因无后端端点诚实跳过、4 条契约缺口待后端补）；第 12 批 App 剩余页面与账号数据导出已完成（§五之二十/二十一）；**下一步为阶段 7 E2E-01~13**（待用户确认）
 
 ---
 
@@ -1637,6 +1637,37 @@ POST /account/deletion-request (202)
 **诚实边界**：导出为异步快照，期间新增数据不含；媒体只导出清单与元信息（不含二进制本体，避免对象存储大包）；无支付/无 embedding 的限制不影响导出。
 
 **决策 D-153**：导出复用 `JobType.EXPORT` + `async_job.result` 存产物元信息，不新增迁移；下载走对象存储 `presignGet` 短时链接；导出不含密码哈希/TOTP 密钥等凭据字段。
+
+---
+
+## 五之二十二、阶段 6 第 10 批：后台 Web 前端 39 页（2026-12-08）
+
+**背景**：用户（m24471）「开始」。第 9 批把后端 54 个 `/api/v1/admin/**` 端点做完，`diewei-admin-web/` 仍只有 8 页。本批把后台前端补齐到 `ADMIN_PAGE_LIST` 的 39 页，全部接真后端（`/api/v1`，`@RequirePermission` 对应权限码），不做空壳假页。
+
+**规模（`git diff --stat -- diewei-admin-web/src`）**：**38 files changed，+4976 / −53** = 26 个新视图 + 8 个新 api 模块 + `utils/format.ts` + 3 个改造（`api/types.ts`、`layouts/AdminLayout.vue`、`router/index.ts`）。**`pnpm build`（`vue-tsc --noEmit && vite build`）通过，0 TS 错误**（Vue 3.5 + TS 5.7 strict + Vite 6 + Element Plus 2.9）。
+
+**api 层（8 个新模块）**：`quota.ts` / `subscriptions.ts` / `models.ts` / `system.ts` / `jobs.ts` / `audit.ts` / `deletion.ts` / `rbac.ts`；`api/types.ts` 增 `ADMIN_ONBOARDING_UNAVAILABLE:'2014'`；`utils/format.ts` 提供 `formatDateTime/formatDate/formatBytes/formatNumber/formatRate`（null 安全）。列表端点统一用 `OffsetPage<T>`（后端 OFFSET 分页）。
+
+**路由与布局**：`router/index.ts` 全量重写为 38 条路由，`meta.group` 分组（概览/用户/模型/额度/订阅/内容/任务/系统/权限/审计/我的）+ `meta.permission` 声明式守卫 + `beforeEach`（`auth.restore()` → perm 不满足跳 `forbidden` 带 query.path+permission）+ `afterEach` 标题；详情页 `hidden`（user-detail / model-detail / model-test / job-detail / audit-detail）。`AdminLayout.vue` 菜单从路由表推导（`meta.title`+`meta.group`+`meta.permission`，`el-menu-item-group` 分组），`DETAIL_PARENT` 让详情页高亮父项，无权限菜单项不显示。
+
+**26 个新视图（每个含 6 态：加载/空/错误/无权限/无网络/正常 + 分页 + 写操作二次确认必填 reason + 脱敏）**：
+- 用户/注销：`deletion/DeletionRequestListView.vue`（仅 `isSuperAdmin` 显示执行，两次 prompt：confirmSubjectHash + reason≥5，仅 COOLING/FAILED 可执行）
+- 模型 6：`ProvidersView`（新建/编辑 + 启停二次确认，**无密钥输入**）、`ModelsView`、`ModelDetailView`（**契约无 `GET /admin/models/{id}`** → 取 list 后按 id 定位）、`ModelTestView`（prompt+credentialMode，展示 ok/httpStatus/latencyMs/replyPreview/normalizedError/rawError；embedding 返回「embedding ok：vectors=N dim=D」属 D-151 正常）、`ModelFailuresView`、`ModelUsageView`（groupBy=DAY|MODEL|USER）
+- 额度 4：`QuotaAccountsView`、`QuotaTransactionsView`（正绿负红）、`QuotaRulesView`（按 code 批量 upsert + 整批 reason）、`QuotaAnomaliesView`
+- 订阅 3：`SubscriptionPlansView`（**`PlanDto` 契约无 id** → 编辑前若行无 id 则 prompt 手填套餐 ID，见缺口 C-2）、`SubscriptionsView`、`ExpiringSubscriptionsView`
+- 内容 3：`ContentDocumentsView`（`listKnowledgeJobs`，**无文件名/正文**）、`ContentStorageView`、`CleanupTasksView`
+- 任务 2：`JobListView`（FAILED/DEAD 行重试，`auth.has('job:write')`+reason）、`JobDetailView`（payloadKeys 只给键名 + executions 只给 stackDigest + 重试）
+- 系统 3：`SystemConfigView`（isSecret 显示 ••••、仅 editable 可改、批量保存 reason）、`ConfigHistoryView`、`SecurityPolicyView`（整体保存 reason + IP 白名单 allow-create 多选）
+- 权限 2：`AdminAccountsView`（新建 sendInvite 开关 + 未配 SMTP 时提示 2014 兜底 + 编辑/改角色/**重置口令 → 一次性口令 dialog「关闭后无法再次查看」**）、`RolesView`（只读角色 + 权限码目录）
+- 审计 2：`AuditLogListView`、`AuditLogDetailView`（detail JSON 原样展示）
+
+**明确不做（诚实登记，3 页）**：A-30/A-31（Agent 管理，后端无 `/admin/agents`）、A-62（续费/退款记录，无端点）——按 AGENTS §5.1 不用空占位页冒充。
+
+**契约缺口（需后端补，登记）**：① **C-1** `QuotaAccountDto` 无 `userId`（后台额度列表无法显示归属用户，只能靠筛选）；② **C-2** `PlanDto` 无 `id`（`PATCH /admin/subscription-plans/{id}` 前端只能靠 prompt 手填）；③ **C-3** 无 `GET /admin/models/{id}`（详情页改为列表定位）；④ **C-4** A-30/A-31/A-62 无端点。均属「前端按现有契约尽力实现」，不改后端。
+
+**验证**：`pnpm build` 成功、`grep -ic error` = 0；26 个视图 chunk 全部产出；`diewei-admin-web/dist` 构建成功（element-plus 948KB / index 81.7KB）。
+
+**决策 D-154（本批 3 条）**：见 `docs/DECISION_LOG.md` D-154/D-155/D-156。
 
 ---
 
