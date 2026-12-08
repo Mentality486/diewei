@@ -24,6 +24,7 @@ import 'package:diewei_app/features/account/deletion_page.dart';
 import 'package:diewei_app/features/account/devices_page.dart';
 import 'package:diewei_app/features/account/export_page.dart';
 import 'package:diewei_app/features/account/models_page.dart';
+import 'package:diewei_app/features/account/speech_page.dart';
 import 'package:diewei_app/features/usage/quota_transactions_page.dart';
 import 'package:diewei_app/features/usage/subscription_page.dart';
 import 'package:diewei_app/features/usage/usage_center_page.dart';
@@ -265,5 +266,21 @@ void main() {
     // 否则 Flutter 会报 “A Timer is still pending”。
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('语音页在无供应商时如实展示不可用说明与自动播报开关', (tester) async {
+    final state = _state(_mock(<String, Object?>{
+      '/me/settings': <String, dynamic>{'autoPlayTts': false},
+    }));
+
+    await _pump(tester, SpeechPage(state: state));
+
+    expect(find.text('语音'), findsOneWidget);
+    expect(find.text('语音播报与语音输入'), findsOneWidget);
+    expect(find.textContaining('语音播报（TTS）'), findsOneWidget);
+    expect(find.textContaining('语音输入（ASR）'), findsOneWidget);
+    expect(find.text('自动播放语音回复'), findsOneWidget);
+    // 诚实边界：必须明确提示当前未接入供应商
+    expect(find.textContaining('尚未接入语音服务供应商'), findsOneWidget);
   });
 }

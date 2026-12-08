@@ -14,6 +14,7 @@ import 'deletion_page.dart';
 import 'devices_page.dart';
 import 'export_page.dart';
 import 'models_page.dart';
+import 'speech_page.dart';
 
 /// 「我的」页签（原型 P-72 / P-73 / P-80~P-82 / P-90 / P-96 / P-98）。
 ///
@@ -881,6 +882,18 @@ class _SettingsCard extends StatelessWidget {
             secondary: const Icon(Icons.dark_mode_outlined),
             title: const Text('深色模式'),
             subtitle: const Text('只影响这台设备，暂未同步到账号'),
+          ),
+          const Divider(height: 0.5),
+          ListTile(
+            leading: const Icon(Icons.record_voice_over_outlined),
+            title: const Text('语音'),
+            subtitle: const Text('语音播报与语音输入（当前未接入供应商）'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SpeechPage(state: state),
+              ),
+            ),
           ),
           const Divider(height: 0.5),
           ListTile(
