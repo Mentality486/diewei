@@ -5,6 +5,7 @@ import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_views.dart';
 import '../../domain/models/memory.dart';
+import 'memory_detail_page.dart';
 import 'memory_editor.dart';
 
 /// 记忆页签。
@@ -32,6 +33,9 @@ class _MemoryTabState extends State<MemoryTab>
   ConflictList? _conflicts;
   String? _searchQuery;
   MemorySearchPage? _searchHits;
+
+  /// 「全部」标签页里当前选中的类型筛选（null = 全部类型）。
+  String? _typeFilter;
 
   /// 当前数据对应的 Agent（见 growth_tab 里同名字段的说明）。
   int? _boundAgentId;
@@ -189,50 +193,113 @@ class _MemoryTabState extends State<MemoryTab>
       );
     }
 
-    // 按类型分组展示。类型不是用户主动选的，所以只在有多个类型时才分组，
-    // 一个类型时平铺——给 3 条同类型记忆分三个组只会增加噪音。
+    // 按类型分组（用于筛选栏与分组标题）。
     final grouped = <String, List<Memory>>{};
     for (final memory in page.items) {
       grouped.putIfAbsent(memory.typeLabel, () => <Memory>[]).add(memory);
     }
+
+    // 有多个类型时才给筛选栏：只有一个类型时筛选毫无意义，只会占地方。
+    final showFilter = grouped.length > 1;
+    // 选中的类型可能因为数据刷新而消失，此时回落到「全部」。
+    final activeFilter =
+        (_typeFilter != null && grouped.containsKey(_typeFilter))
+            ? _typeFilter
+            : null;
+
+    final visible = activeFilter == null
+        ? page.items
+        : grouped[activeFilter] ?? const <Memory>[];
 
     return RefreshIndicator(
       onRefresh: _reload,
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppTheme.gapSmall),
         children: [
-          for (final entry in grouped.entries) ...[
-            if (grouped.length > 1)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppTheme.gap,
-                  AppTheme.gap,
-                  AppTheme.gap,
-                  6,
-                ),
-                child: Text(
-                  entry.key,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+          if (showFilter)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(
+                AppTheme.gap,
+                0,
+                AppTheme.gap,
+                AppTheme.gapSmall,
+              ),
+              child: Row(
+                children: [
+                  _TypeChip(
+                    label: '全部',
+                    count: page.items.length,
+                    selected: activeFilter == null,
+                    onTap: () => setState(() => _typeFilter = null),
+                  ),
+                  for (final entry in grouped.entries) ...[
+                    const SizedBox(width: 8),
+                    _TypeChip(
+                      label: entry.key,
+                      count: entry.value.length,
+                      selected: activeFilter == entry.key,
+                      onTap: () => setState(() => _typeFilter = entry.key),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          // 有筛选栏且选了具体类型时，不再重复分组标题——筛选本身就是分组。
+          if (!showFilter || activeFilter == null)
+            for (final entry in grouped.entries) ...[
+              if (activeFilter == null && grouped.length > 1)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.gap,
+                    AppTheme.gap,
+                    AppTheme.gap,
+                    6,
+                  ),
+                  child: Text(
+                    entry.key,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            for (final memory in entry.value)
-              _MemoryTile(
-                memory: memory,
-                onTap: () => _openEditor(context, agentId, existing: memory),
-                onToggleLock: () async {
-                  await widget.state.memories
-                      .lock(agentId, [memory.id], !memory.isLocked);
-                  await _reload();
-                },
-                onDelete: () => _confirmDelete(context, memory),
-              ),
-          ],
+              for (final memory in entry.value) _tile(context, agentId, memory),
+            ]
+          else
+            for (final memory in visible) _tile(context, agentId, memory),
           const SizedBox(height: 72),
         ],
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, int agentId, Memory memory) {
+    return _MemoryTile(
+      memory: memory,
+      onTap: () => _openDetail(context, agentId, memory),
+      onToggleLock: () async {
+        await widget.state.memories.lock(agentId, [memory.id], !memory.isLocked);
+        await _reload();
+      },
+      onDelete: () => _confirmDelete(context, memory),
+    );
+  }
+
+  Future<void> _openDetail(
+    BuildContext context,
+    int agentId,
+    Memory memory,
+  ) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => MemoryDetailPage(
+          state: widget.state,
+          agentId: agentId,
+          memory: memory,
+          onChanged: _reload,
+        ),
       ),
     );
   }
@@ -461,6 +528,62 @@ class _MemoryTabState extends State<MemoryTab>
         },
       ),
     ).whenComplete(input.dispose);
+  }
+}
+
+class _TypeChip extends StatelessWidget {
+  const _TypeChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? scheme.primary : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                color: selected ? scheme.onPrimary : scheme.onSurface,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 11,
+                color: selected
+                    ? scheme.onPrimary.withValues(alpha: 0.8)
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

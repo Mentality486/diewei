@@ -9,6 +9,7 @@ import '../data/repositories/auth_repository.dart';
 import '../data/repositories/conversation_repository.dart';
 import '../data/repositories/knowledge_repository.dart';
 import '../data/repositories/me_repository.dart';
+import '../data/repositories/media_repository.dart';
 import '../data/repositories/memory_repository.dart';
 import '../domain/models/agent.dart';
 import '../domain/models/user.dart';
@@ -30,7 +31,8 @@ class AppState extends ChangeNotifier {
         _me = MeRepository(client),
         _conversations = ConversationRepository(client),
         _memories = MemoryRepository(client),
-        _knowledge = KnowledgeRepository(client);
+        _knowledge = KnowledgeRepository(client),
+        _media = MediaRepository(client);
 
   final ApiClient _client;
   final TokenStore _tokens;
@@ -41,6 +43,7 @@ class AppState extends ChangeNotifier {
   final ConversationRepository _conversations;
   final MemoryRepository _memories;
   final KnowledgeRepository _knowledge;
+  final MediaRepository _media;
 
   /// 当前选中的 Agent。
   ///
@@ -166,6 +169,7 @@ class AppState extends ChangeNotifier {
   ConversationRepository get conversations => _conversations;
   MemoryRepository get memories => _memories;
   KnowledgeRepository get knowledge => _knowledge;
+  MediaRepository get media => _media;
 
   /// 认证仓库。页面直接用它，不必各自 new 一个——
   /// 之前登录页/注册页各自构造，一旦仓库要加参数就得改多处。

@@ -106,6 +106,58 @@ class ApiClient {
 
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
+  /// 把字节 **PUT 到一个预签名对象存储地址**（S3/MinIO 直传）。
+  ///
+  /// 它和 `put()` 是两件不同的事：
+  ///   * 目标不是我们的 `/api/v1` 后端，而是 `uploadUrl` 里那段带签名的完整地址；
+  ///   * **绝不能带 Authorization 头**——签名已经在 URL 的 query 里了，
+  ///     多一个 Authorization 会让 S3 判 `SignatureDoesNotMatch`（400）；
+  ///   * 成功时对象存储可能返回 200 或 204，都没有我们的 `ApiResponse` 包裹，
+  ///     所以这里只看状态码，不 `_decode`。返回响应头里的 `ETag`（去两侧引号，
+  ///     取不到则空串）——上传后续的 `complete` 用得上。
+  ///
+  /// 失败分两类，调用方需要区分：网络层抛 `network`；4xx/5xx 抛带状态码的
+  /// `ApiException`（重新 presign 往往能修掉过期的 403）。
+  Future<String> putBytes(
+    String uploadUrl,
+    List<int> bytes, {
+    Map<String, String> headers = const {},
+  }) async {
+    final uri = Uri.tryParse(uploadUrl);
+    if (uri == null || !uri.hasScheme) {
+      throw ApiException.malformed('上传地址无效');
+    }
+    // 只放调用方给的签名头（通常是 Content-Type），绝不注入 Authorization。
+    final requestHeaders = <String, String>{
+      'Content-Type': 'application/octet-stream',
+      ...headers,
+    }
+      ..remove('Authorization');
+    http.Response response;
+    try {
+      response = await _http
+          .put(uri, headers: requestHeaders, body: bytes)
+          .timeout(AppConfig.requestTimeout);
+    } on SocketException {
+      throw ApiException.network('上传失败：网络不可用');
+    } on TimeoutException {
+      throw ApiException.network('上传超时，请重试');
+    } on http.ClientException {
+      throw ApiException.network('上传失败：网络异常');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        code: '',
+        message: '对象存储拒绝上传（HTTP ${response.statusCode}），'
+            '可能预签名已过期，请重试',
+        httpStatus: response.statusCode,
+      );
+    }
+    // S3 的 ETag 形如 `"abc123"`（带双引号），去掉引号再交给后端。
+    final etag = response.headers['etag'] ?? response.headers['ETag'] ?? '';
+    return etag.replaceAll('"', '').trim();
+  }
+
   // ---------------------------------------------------------------- 内部实现
 
   Future<Map<String, dynamic>> _send(

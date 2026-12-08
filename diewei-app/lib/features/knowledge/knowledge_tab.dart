@@ -8,6 +8,9 @@ import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/state_views.dart';
 import '../../domain/models/knowledge.dart';
+import 'document_detail_page.dart';
+import 'search_sheet.dart';
+import 'upload_sheet.dart';
 
 /// 知识页签（原型 P-60 / P-61 / P-63）。
 ///
@@ -443,6 +446,16 @@ class _SpaceDetailPageState extends State<SpaceDetailPage>
         title: Text(widget.space.name),
         actions: [
           IconButton(
+            onPressed: _openUpload,
+            icon: const Icon(Icons.upload_file_outlined),
+            tooltip: '上传文件',
+          ),
+          IconButton(
+            onPressed: _openSearch,
+            icon: const Icon(Icons.search),
+            tooltip: '检索',
+          ),
+          IconButton(
             onPressed: _load,
             icon: const Icon(Icons.refresh),
             tooltip: '刷新',
@@ -475,6 +488,8 @@ class _SpaceDetailPageState extends State<SpaceDetailPage>
                     title: '这个空间还是空的',
                     body: 'PDF、Word、纯文本都可以。上传后它会先解析、切块，'
                         '再等向量模型建索引。',
+                    actionLabel: '上传文件',
+                    onAction: _openUpload,
                   ),
                 ],
               );
@@ -487,10 +502,53 @@ class _SpaceDetailPageState extends State<SpaceDetailPage>
                 state: widget.state,
                 document: items[index],
                 onChanged: _load,
+                onOpen: () => _openDocument(items[index]),
               ),
             );
           },
         ),
+      ),
+    );
+  }
+
+  Future<void> _openUpload() async {
+    final uploaded = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => KnowledgeUploadSheet(
+        state: widget.state,
+        space: widget.space,
+        onUploaded: _load,
+      ),
+    );
+    if (uploaded == true) {
+      _load();
+    }
+  }
+
+  Future<void> _openDocument(KnowledgeDocument document) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DocumentDetailPage(
+          state: widget.state,
+          documentId: document.id,
+          spaceId: widget.space.id,
+          initial: document,
+        ),
+      ),
+    );
+    _load();
+  }
+
+  Future<void> _openSearch() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => KnowledgeSearchSheet(
+        state: widget.state,
+        space: widget.space,
       ),
     );
   }
@@ -501,11 +559,13 @@ class _DocumentTile extends StatelessWidget {
     required this.state,
     required this.document,
     required this.onChanged,
+    required this.onOpen,
   });
 
   final AppState state;
   final KnowledgeDocument document;
   final VoidCallback onChanged;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -517,6 +577,7 @@ class _DocumentTile extends StatelessWidget {
     };
     return ListTile(
       contentPadding: EdgeInsets.zero,
+      onTap: onOpen,
       leading: Icon(
         icon,
         color: document.status == DocumentStatus.failed

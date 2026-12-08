@@ -209,9 +209,9 @@ class ChatController extends ChangeNotifier {
   /// 顺序是刻意的：先本地插占位 → 再发请求 → 拿到 id 后把占位换成真消息 →
   /// 再连 SSE。**不能等 SSE 才显示用户自己那句话**，那会在慢网络上让
   /// 用户以为发送失败而重复点。
-  Future<void> send(String text) async {
+  Future<void> send(String text, {List<int> mediaAssetIds = const []}) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _sending) {
+    if ((trimmed.isEmpty && mediaAssetIds.isEmpty) || _sending) {
       return;
     }
     final conv = _current ?? await createSession();
@@ -245,6 +245,7 @@ class ChatController extends ChangeNotifier {
         content: trimmed,
         idempotencyKey: _turnKey!,
         clientMessageId: 'app-${now.microsecondsSinceEpoch}',
+        mediaAssetIds: mediaAssetIds,
         stream: true,
       );
       final sent = result;

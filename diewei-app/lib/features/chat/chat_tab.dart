@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_state.dart';
+import '../../core/error/api_exception.dart';
 import '../../core/format/formatters.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/file_utils.dart';
 import '../../core/widgets/state_views.dart';
 import '../../domain/models/agent.dart';
 import '../../domain/models/conversation.dart';
@@ -31,6 +35,16 @@ class _ChatTabState extends State<ChatTab> {
   final _composer = TextEditingController();
   final _scroll = ScrollController();
   bool _showArchived = false;
+
+  /// 待发送的图片（已选、尚未随消息发出去的）。
+  ///
+  /// 每条占一个占位卡；上传成功后才拿到 `mediaAssetId`，失败时卡片标红可重试。
+  /// **不预上传**：用户选了图又删掉就不该占存储与额度，所以上传发生在
+  /// 「选完立即后台上传」但资产归属本次消息——这里保留 assetId 与本地预览。
+  final List<_PendingImage> _pendingImages = [];
+
+  /// 正在挑选/上传图片时禁用发送，避免用户以为没反应而重复点。
+  bool _pickingImage = false;
 
   /// 控制器当前绑定的 Agent。
   ///
@@ -455,6 +469,7 @@ class _ChatTabState extends State<ChatTab> {
     ColorScheme scheme,
   ) {
     final streaming = controller.streamingId != null;
+    final hasImages = _pendingImages.isNotEmpty;
     return Container(
       decoration: BoxDecoration(
         color: scheme.surface,
@@ -466,71 +481,193 @@ class _ChatTabState extends State<ChatTab> {
         AppTheme.gap,
         AppTheme.gapSmall + MediaQuery.viewInsetsOf(context).bottom,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _composer,
-              minLines: 1,
-              maxLines: 5,
-              textInputAction: TextInputAction.newline,
-              enabled: !streaming,
-              decoration: const InputDecoration(
-                hintText: '说点什么…',
-                isDense: true,
+          if (hasImages) _buildPendingStrip(context, scheme),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Tooltip(
+                message: '添加图片',
+                child: IconButton(
+                  onPressed: (streaming || _pickingImage)
+                      ? null
+                      : () => _pickImages(controller),
+                  icon: _pickingImage
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined),
+                ),
               ),
-            ),
+              Expanded(
+                child: TextField(
+                  controller: _composer,
+                  minLines: 1,
+                  maxLines: 5,
+                  textInputAction: TextInputAction.newline,
+                  enabled: !streaming,
+                  decoration: const InputDecoration(
+                    hintText: '说点什么…',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppTheme.gapSmall),
+              if (streaming)
+                // 生成中是方形停止键，不是发送键：同一个位置放两个不同动作，
+                // 用户会误点。方形也是「停」的通用形状。
+                //
+                // 两个按钮都套 `Tooltip`：图标按钮没有文字，读屏软件与自动化
+                // （CDP 走语义树时）只能靠 `aria-label` 认它。这条是截图脚本
+                // 找不到「发送」键才补的——顺带也是无障碍的必需项。
+                Tooltip(
+                  message: '停止生成',
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: FilledButton(
+                      onPressed: controller.stop,
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(44, 44),
+                      ),
+                      child: const Icon(Icons.stop, size: 20),
+                    ),
+                  ),
+                )
+              else
+                Tooltip(
+                  message: '发送',
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: FilledButton(
+                      onPressed: () async {
+                        final text = _composer.text;
+                        final mediaIds = <int>[
+                          for (final p in _pendingImages)
+                            if (p.assetId != null) p.assetId!,
+                        ];
+                        // 纯图片消息（无文字）也允许发；两者都空才拦截。
+                        if (text.trim().isEmpty && mediaIds.isEmpty) {
+                          return;
+                        }
+                        // 还有图片没上传完就发，会丢掉它们——明确挡住。
+                        if (_pendingImages.any((p) => p.assetId == null)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('图片还在上传，稍等一下～')),
+                          );
+                          return;
+                        }
+                        _composer.clear();
+                        setState(_pendingImages.clear);
+                        await controller.send(text, mediaAssetIds: mediaIds);
+                      },
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(44, 44),
+                      ),
+                      child: const Icon(Icons.arrow_upward, size: 20),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(width: AppTheme.gapSmall),
-          if (streaming)
-            // 生成中是方形停止键，不是发送键：同一个位置放两个不同动作，
-            // 用户会误点。方形也是「停」的通用形状。
-            //
-            // 两个按钮都套 `Tooltip`：图标按钮没有文字，读屏软件与自动化
-            // （CDP 走语义树时）只能靠 `aria-label` 认它。这条是截图脚本
-            // 找不到「发送」键才补的——顺带也是无障碍的必需项。
-            Tooltip(
-              message: '停止生成',
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: FilledButton(
-                  onPressed: controller.stop,
-                  style: FilledButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(44, 44),
-                  ),
-                  child: const Icon(Icons.stop, size: 20),
-                ),
-              ),
-            )
-          else
-            Tooltip(
-              message: '发送',
-              child: SizedBox(
-                width: 44,
-                height: 44,
-                child: FilledButton(
-                  onPressed: () async {
-                    final text = _composer.text;
-                    if (text.trim().isEmpty) {
-                      return;
-                    }
-                    _composer.clear();
-                    await controller.send(text);
-                  },
-                  style: FilledButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(44, 44),
-                  ),
-                  child: const Icon(Icons.arrow_upward, size: 20),
-                ),
-              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingStrip(BuildContext context, ColorScheme scheme) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTheme.gapSmall),
+      child: Wrap(
+        spacing: AppTheme.gapSmall,
+        runSpacing: AppTheme.gapSmall,
+        children: [
+          for (var i = 0; i < _pendingImages.length; i++)
+            _PendingThumb(
+              image: _pendingImages[i],
+              onRemove: () => setState(() => _pendingImages.removeAt(i)),
             ),
         ],
       ),
     );
+  }
+
+  Future<void> _pickImages(ChatController controller) async {
+    // 剩余可加张数：一张消息最多 9 张图（与后端契约一致）。
+    const maxPerMessage = 9;
+    final room = maxPerMessage - _pendingImages.length;
+    if (room <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('一条消息最多 9 张图')),
+      );
+      return;
+    }
+    setState(() => _pickingImage = true);
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.image,
+        allowMultiple: true,
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) {
+        return;
+      }
+      final picked = result.files.take(room).toList(growable: false);
+      if (!mounted) {
+        return;
+      }
+      final added = <_PendingImage>[
+        for (final f in picked) _PendingImage(fileName: f.name, bytes: f.bytes),
+      ];
+      setState(() => _pendingImages.addAll(added));
+      // 逐张后台上传，边传边更新状态；不阻塞 UI。
+      for (final item in added) {
+        unawaited(_uploadPending(item));
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toDisplayString())));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pickingImage = false);
+      }
+    }
+  }
+
+  Future<void> _uploadPending(_PendingImage item) async {
+    final bytes = item.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      setState(() => item.error = '读取不到图片数据');
+      return;
+    }
+    try {
+      final asset = await widget.state.media.uploadImage(
+        mime: mimeFromFileName(item.fileName),
+        size: bytes.length,
+        bytes: bytes,
+        sha256: sha256Hex(bytes),
+        fileName: item.fileName,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() => item.assetId = asset.id);
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      final message = e is ApiException ? e.toDisplayString() : '上传失败';
+      setState(() => item.error = message);
+    }
   }
 
   void _showMessageActions(
@@ -768,6 +905,108 @@ class _SessionTile extends StatelessWidget {
             const SizedBox(height: AppTheme.gapSmall),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 一条待发送的图片（本地预览 + 上传进度/结果）。
+class _PendingImage {
+  _PendingImage({required this.fileName, this.bytes});
+
+  final String fileName;
+  final Uint8List? bytes;
+
+  /// 上传成功后的媒体资产 id；为空表示还没传完或失败。
+  int? assetId;
+
+  /// 上传失败的原因；非空时卡片标红。
+  String? error;
+
+  bool get ready => assetId != null;
+}
+
+class _PendingThumb extends StatelessWidget {
+  const _PendingThumb({required this.image, required this.onRemove});
+
+  final _PendingImage image;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final failed = image.error != null;
+    return SizedBox(
+      width: 64,
+      height: 64,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 64,
+              height: 64,
+              color: scheme.surfaceContainerHighest,
+              child: image.bytes != null
+                  ? Image.memory(image.bytes!, fit: BoxFit.cover)
+                  : Icon(Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant),
+            ),
+          ),
+          if (!image.ready && !failed)
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  color: Colors.black.withValues(alpha: 0.35),
+                  child: const Center(
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (failed)
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  color: scheme.errorContainer.withValues(alpha: 0.75),
+                  child: Tooltip(
+                    message: image.error!,
+                    child: Center(
+                      child: Icon(Icons.error_outline,
+                          size: 20, color: scheme.onErrorContainer),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            top: -6,
+            right: -6,
+            child: GestureDetector(
+              onTap: onRemove,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Icon(Icons.close, size: 14, color: scheme.onSurface),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

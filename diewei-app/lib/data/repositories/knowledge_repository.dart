@@ -80,6 +80,20 @@ class KnowledgeRepository {
     return PresignTicket.fromJson(json);
   }
 
+  /// 把文件字节直传到预签名地址（对象存储）。
+  ///
+  /// 返回对象存储回包里的 `ETag`（去掉两侧引号）；拿不到就返回空串——
+  /// `complete` 的 etag 字段在后端只用于二次校验，缺失不应阻断上传。
+  /// **这个 PUT 不能带 Authorization 头**（签名在 URL query 里）。
+  Future<String> uploadBytes(PresignTicket ticket, List<int> bytes) async {
+    final etag = await _client.putBytes(
+      ticket.uploadUrl,
+      bytes,
+      headers: ticket.headers,
+    );
+    return etag;
+  }
+
   /// 上传完成后通知后端。**只有这一步之后文档才会进解析队列。**
   Future<KnowledgeDocument> complete(
     int documentId,

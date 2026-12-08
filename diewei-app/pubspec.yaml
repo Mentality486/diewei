@@ -28,6 +28,8 @@ dependencies:
 
   # 非敏感本地配置（时区、字号、上次登录邮箱等）。
   shared_preferences: ^2.3.2
+  crypto: ^3.0.8
+  file_picker: ^11.0.3
 
 dev_dependencies:
   flutter_test:

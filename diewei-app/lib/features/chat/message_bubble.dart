@@ -135,7 +135,11 @@ class _MessageBubbleState extends State<MessageBubble>
     }
 
     final text = message.content;
-    return Row(
+    final imageParts = message.parts
+        .where((p) => p.isImage && (p.mediaUrl != null && p.mediaUrl!.isNotEmpty))
+        .toList(growable: false);
+
+    final bubble = Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -175,6 +179,59 @@ class _MessageBubbleState extends State<MessageBubble>
               ),
             ),
           ),
+      ],
+    );
+
+    if (imageParts.isEmpty) {
+      // 纯图片消息没有文字：不要画一个空气泡，只显示图片。
+      if (text.trim().isEmpty) {
+        return const SizedBox.shrink();
+      }
+      return bubble;
+    }
+
+    // 图片在气泡上方单独排布（不塞进气泡内，保持正文可选中、图片可缩放）。
+    return Column(
+      crossAxisAlignment:
+          isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        for (final part in imageParts)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppTheme.radius),
+              child: Image.network(
+                part.mediaUrl!,
+                width: 200,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  width: 200,
+                  height: 120,
+                  color: scheme.surfaceContainerHighest,
+                  child: Icon(Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant),
+                ),
+                loadingBuilder: (context, child, progress) {
+                  if (progress == null) {
+                    return child;
+                  }
+                  return Container(
+                    width: 200,
+                    height: 120,
+                    color: scheme.surfaceContainerHighest,
+                    child: const Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        if (text.trim().isNotEmpty) bubble,
       ],
     );
   }
