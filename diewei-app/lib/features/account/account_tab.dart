@@ -12,13 +12,14 @@ import '../usage/subscription_page.dart';
 import '../usage/usage_center_page.dart';
 import 'deletion_page.dart';
 import 'devices_page.dart';
+import 'export_page.dart';
 import 'models_page.dart';
 
 /// 「我的」页签（原型 P-72 / P-73 / P-80~P-82 / P-90 / P-96 / P-98）。
 ///
-/// 用量明细、额度流水、订阅与套餐、模型目录、登录设备、注销账号这些入口
-/// 第 12 批已接真后端，点进去是完整页面；只有「导出我的数据」仍置灰
-/// （后端还没有导出任务端点），并写明原因，不藏起来。
+/// 用量明细、额度流水、订阅与套餐、模型目录、登录设备、注销账号、导出我的数据这些入口
+/// 均已接真后端，点进去是完整页面。
+/// （第 12 批接了前面几项；第 25 批补了「导出我的数据」——后端 EXPORT 异步导出端点已就绪。）
 class AccountTab extends StatefulWidget {
   const AccountTab({super.key, required this.state});
 
@@ -894,12 +895,16 @@ class _SettingsCard extends StatelessWidget {
             ),
           ),
           const Divider(height: 0.5),
-          const ListTile(
-            leading: Icon(Icons.ios_share_outlined),
-            title: Text('导出我的数据'),
-            subtitle: Text('导出任务尚未开放'),
-            trailing: Icon(Icons.lock_outline, size: 16),
-            enabled: false,
+          ListTile(
+            leading: const Icon(Icons.ios_share_outlined),
+            title: const Text('导出我的数据'),
+            subtitle: const Text('异步生成 JSON 包，生成后可下载（保留 7 天）'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ExportPage(state: state),
+              ),
+            ),
           ),
         ],
       ),

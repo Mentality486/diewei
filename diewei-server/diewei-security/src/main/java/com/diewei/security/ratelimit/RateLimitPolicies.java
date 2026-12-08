@@ -206,6 +206,8 @@ public final class RateLimitPolicies {
         m.put("POST /api/v1/account/deletion-request", "auth.password");
         m.put("GET /api/v1/account/deletion-request", "user.read");
         m.put("POST /api/v1/account/deletion-request/cancel", "user.write");
+        m.put("POST /api/v1/account/export-request", "user.write");
+        m.put("GET /api/v1/account/export-request", "user.read");
         m.put("GET /api/v1/admin/admins", "admin.read");
         m.put("POST /api/v1/admin/admins", "admin.write");
         m.put("GET /api/v1/admin/audit-logs", "admin.read");

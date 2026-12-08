@@ -397,6 +397,8 @@
 | 30 | 提交账号注销申请 | POST | `/api/v1/account/deletion-request` | `1907`, `1906`, `1102`, `1001`, `1002` |
 | 30 | 查询注销申请状态 | GET | `/api/v1/account/deletion-request` | `1904`, `1004`, `1002` |
 | 30 | 撤销注销申请 | POST | `/api/v1/account/deletion-request/cancel` | `1904`, `1905`, `1002` |
+| 30 | 发起数据导出 | POST | `/api/v1/account/export-request` | `1002`, `1001` |
+| 30 | 查询数据导出状态 | GET | `/api/v1/account/export-request` | `1002` |
 | 30 | 注销申请列表 | GET | `/api/v1/admin/deletion-requests` | `2001`, `2002` |
 | 30 | 立即执行注销 | POST | `/api/v1/admin/deletion-requests/{id}/execute` | `1904`, `1905`, `2012`, `2001`, `2002`, `2006` |
 

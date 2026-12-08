@@ -185,4 +185,18 @@ class MeRepository {
     final json = await _client.post('/account/deletion-request/cancel');
     return AccountDeletion.fromJson(json);
   }
+
+  // -------------------------------------------------------------------------
+  // 数据导出（异步生成 JSON 包）
+  // -------------------------------------------------------------------------
+
+  /// 最近一次数据导出状态；从未发起过时后端 data 为 null → 返回 null。
+  Future<ExportRequest?> exportStatus() async {
+    final json = await _client.get('/account/export-request');
+    return json.isEmpty ? null : ExportRequest.fromJson(json);
+  }
+
+  /// 发起数据导出（异步）。已有进行中任务时后端会返回该任务（不重复创建）。
+  Future<ExportRequest> requestExport() async =>
+      ExportRequest.fromJson(await _client.post('/account/export-request'));
 }

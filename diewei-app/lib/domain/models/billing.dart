@@ -375,3 +375,45 @@ class AccountDeletion {
         _ => status,
       };
 }
+
+// ---------------------------------------------------------------------------
+// 数据导出（异步生成 JSON 包）
+// ---------------------------------------------------------------------------
+/// 数据导出任务状态（GET/POST /account/export-request）。
+class ExportRequest {
+  const ExportRequest({
+    required this.requestId,
+    required this.status,
+    required this.requestedAt,
+    required this.expiresAt,
+    required this.sizeBytes,
+    required this.downloadUrl,
+  });
+
+  factory ExportRequest.fromJson(Map<String, dynamic> json) => ExportRequest(
+        requestId: _int(json['requestId']),
+        status: (json['status'] as String?) ?? '',
+        requestedAt: _time(json['requestedAt']),
+        expiresAt: _time(json['expiresAt']),
+        sizeBytes: json['sizeBytes'] == null ? 0 : _int(json['sizeBytes']),
+        downloadUrl: json['downloadUrl'] as String?,
+      );
+
+  final int requestId;
+  final String status;
+  final DateTime? requestedAt;
+  final DateTime? expiresAt;
+  final int sizeBytes;
+  final String? downloadUrl;
+
+  bool get isReady => status == 'READY' && (downloadUrl?.isNotEmpty ?? false);
+  bool get isProcessing => status == 'PROCESSING';
+
+  String get statusLabel => switch (status) {
+        'PROCESSING' => '生成中',
+        'READY' => '可下载',
+        'EXPIRED' => '已过期',
+        'FAILED' => '生成失败',
+        _ => status,
+      };
+}

@@ -22,6 +22,7 @@ import 'package:diewei_app/core/storage/token_store.dart';
 import 'package:diewei_app/core/theme/app_theme.dart';
 import 'package:diewei_app/features/account/deletion_page.dart';
 import 'package:diewei_app/features/account/devices_page.dart';
+import 'package:diewei_app/features/account/export_page.dart';
 import 'package:diewei_app/features/account/models_page.dart';
 import 'package:diewei_app/features/usage/quota_transactions_page.dart';
 import 'package:diewei_app/features/usage/subscription_page.dart';
@@ -215,5 +216,54 @@ void main() {
     await _pump(tester, ModelsPage(state: state));
 
     expect(find.text('暂无可用模型'), findsOneWidget);
+  });
+
+  testWidgets('导出页在未发起时展示空态与说明', (tester) async {
+    final state = _state(_mock(<String, Object?>{
+      '/account/export-request': null,
+    }));
+
+    await _pump(tester, ExportPage(state: state));
+
+    expect(find.text('导出我的数据'), findsOneWidget);
+    expect(find.text('还没有导出过'), findsOneWidget);
+    expect(find.text('发起导出'), findsOneWidget);
+  });
+
+  testWidgets('导出页在 READY 时展示下载链接与大小', (tester) async {
+    final state = _state(_mock(<String, Object?>{
+      '/account/export-request': <String, dynamic>{
+        'requestId': 7,
+        'status': 'READY',
+        'requestedAt': '2026-12-08T04:00:00Z',
+        'expiresAt': '2026-12-15T04:00:00Z',
+        'sizeBytes': 20480,
+        'downloadUrl': 'http://minio.local/diewei/1/exports/2/7.json?sign=x',
+      },
+    }));
+
+    await _pump(tester, ExportPage(state: state));
+
+    expect(find.text('可下载'), findsOneWidget);
+    expect(find.text('下载链接（10 分钟内有效）'), findsOneWidget);
+    expect(find.text('复制链接'), findsOneWidget);
+  });
+
+  testWidgets('导出页在 PROCESSING 时展示生成中进度', (tester) async {
+    final state = _state(_mock(<String, Object?>{
+      '/account/export-request': <String, dynamic>{
+        'requestId': 8,
+        'status': 'PROCESSING',
+        'requestedAt': '2026-12-08T04:00:00Z',
+      },
+    }));
+
+    await _pump(tester, ExportPage(state: state));
+    expect(find.text('生成中'), findsWidgets);
+
+    // 生成中会挂一个 3 秒轮询定时器，测试结束前必须销毁页面以取消它，
+    // 否则 Flutter 会报 “A Timer is still pending”。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

@@ -304,4 +304,20 @@ public interface AsyncJobMapper extends BaseMapper<AsyncJob> {
                AND deleted_at IS NULL
             """)
     int resetForRetry(@Param("id") Long id);
+
+    /**
+     * 取某用户最近一条 {@code EXPORT} 任务（数据导出状态查询用）。
+     *
+     * <p><b>为什么按 {@code payload->>'userId'} 过滤</b>：{@code async_job} 没有 user 列，
+     * 用户维度只存在于载荷里；{@code tenant_id} 只到租户层，同一租户下若有多个用户会串。
+     * {@code payload->>'userId'} 取文本，右侧 {@code CAST(... AS text)} 避免类型不匹配。
+     *
+     * <p><b>为什么不再加 {@code status} 过滤</b>：状态接口要把「最近一条」完整拿出来，
+     * 由应用层映射成 PROCESSING/READY/EXPIRED/FAILED；任何状态都可能是「最近一次」。
+     */
+    @Select("SELECT " + COLUMNS + " FROM async_job "
+            + "WHERE job_type = 'EXPORT' AND tenant_id = #{tenantId} "
+            + "AND payload ->> 'userId' = CAST(#{userId} AS text) AND deleted_at IS NULL "
+            + "ORDER BY id DESC LIMIT 1")
+    AsyncJob findLatestExport(@Param("tenantId") Long tenantId, @Param("userId") Long userId);
 }

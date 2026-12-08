@@ -9740,6 +9740,95 @@ paths:
           $ref: '#/components/responses/Error404'
         '409':
           $ref: '#/components/responses/Error409'
+  /api/v1/account/export-request:
+    post:
+      operationId: post_account_export_request
+      tags:
+      - 数据删除
+      summary: 发起数据导出
+      description: 异步生成用户数据导出包（资料/设置/Agent/记忆/会话与消息/知识文档清单/媒体清单），写入对象存储后由 GET 提供预签名下载链接。包内**不含密码哈希与 TOTP 密钥**，也不含其它用户数据；媒体与知识文档只导出元信息清单。产物保留 7 天。
+      security:
+      - userAuth: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '202':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/ExportRequestView'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+    get:
+      operationId: get_account_export_request
+      tags:
+      - 数据删除
+      summary: 查询数据导出状态
+      description: 返回最近一次导出的状态；从未发起过时 data 为 null。status=READY 时带 downloadUrl（每次现签、有效期 10 分钟）；超过保留期（7 天）回 status=EXPIRED 且无下载链接。
+      security:
+      - userAuth: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/ExportRequestView'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
   /api/v1/admin/deletion-requests:
     get:
       operationId: get_admin_deletion_requests
@@ -14753,6 +14842,44 @@ components:
       - status
       - executeAt
       - cancellable
+    ExportRequestView:
+      type: object
+      description: 数据导出申请状态（异步生成 JSON 包）
+      properties:
+        requestId:
+          type: integer
+          format: int64
+          description: 导出任务 ID（async_job.id）
+        status:
+          type: string
+          enum:
+          - PROCESSING
+          - READY
+          - EXPIRED
+          - FAILED
+          description: 状态：生成中 / 可下载 / 已过期 / 失败
+        requestedAt:
+          type: string
+          format: date-time
+          description: 发起时间
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 产物保留到期时间（生成后 7 天）
+        sizeBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: 导出包字节数
+        downloadUrl:
+          type: string
+          nullable: true
+          description: 预签名下载链接（仅 status=READY 且未过期时有值，有效期 10 分钟）
+      required:
+      - requestId
+      - status
+      - requestedAt
     DeletionRequestDto:
       type: object
       description: 注销申请（后台视图）

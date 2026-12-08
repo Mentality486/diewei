@@ -117,8 +117,8 @@
 | 27 | 系统配置 | 7 |
 | 28 | 异步任务 | 6 |
 | 29 | 审计日志 | 2 |
-| 30 | 数据删除 | 5 |
-| | **合计** | **158** |
+| 30 | 数据删除 | 7 |
+| | **合计** | **160** |
 
 ---
 
@@ -2990,6 +2990,42 @@
 | 分页 | 无（不分页） |
 | 限流 | 120 次/分钟/用户 |
 
+### POST `/api/v1/account/export-request`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 发起数据导出 |
+| 说明 | 异步生成用户数据导出包（资料/设置/Agent/记忆/会话与消息/知识文档清单/媒体清单），写入对象存储后由 GET 提供预签名下载链接。包内**不含密码哈希与 TOTP 密钥**，也不含其它用户数据；媒体与知识文档只导出元信息清单。产物保留 7 天。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `ExportRequestView` |
+| 成功状态码 | 202 |
+| 错误码 | `1002`, `1001` |
+| 幂等要求 | 已有进行中（PROCESSING）的导出任务时返回该任务，不重复创建 |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### GET `/api/v1/account/export-request`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 查询数据导出状态 |
+| 说明 | 返回最近一次导出的状态；从未发起过时 data 为 null。status=READY 时带 downloadUrl（每次现签、有效期 10 分钟）；超过保留期（7 天）回 status=EXPIRED 且无下载链接。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `ExportRequestView` |
+| 成功状态码 | 200 |
+| 错误码 | `1002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 600 次/分钟/用户 |
+
 ### GET `/api/v1/admin/deletion-requests`
 
 | 项 | 内容 |
@@ -5399,6 +5435,19 @@ Key 连通性测试结果
 | `status` | string (COOLING\\|RUNNING\\|SUCCEEDED\\|FAILED\\|CANCELLED) | 是 | 状态 |
 | `executeAt` | string `date-time` | 是 | 计划执行时间（默认 now+7d） |
 | `cancellable` | boolean | 是 | 冷静期内是否可撤销 |
+
+### ExportRequestView
+
+数据导出申请状态（异步生成 JSON 包）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `requestId` | int64 | 是 | 导出任务 ID（async_job.id） |
+| `status` | string (PROCESSING\\|READY\\|EXPIRED\\|FAILED) | 是 | 状态：生成中 / 可下载 / 已过期 / 失败 |
+| `requestedAt` | string `date-time` | 是 | 发起时间 |
+| `expiresAt` | string `date-time` | 否 | 产物保留到期时间（生成后 7 天） |
+| `sizeBytes` | int64 | 否 | 导出包字节数 |
+| `downloadUrl` | string | 否 | 预签名下载链接（仅 status=READY 且未过期时有值，有效期 10 分钟） |
 
 ### DeletionRequestDto
 

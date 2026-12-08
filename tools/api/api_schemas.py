@@ -1441,6 +1441,18 @@ add(O("AccountDeletionResponse", "注销申请受理结果", [
     F("executeAt", "string", "计划执行时间（默认 now+7d）", fmt="date-time"),
     F("cancellable", "boolean", "冷静期内是否可撤销"),
 ]))
+add(O("ExportRequestView", "数据导出申请状态（异步生成 JSON 包）", [
+    F("requestId", "int64", "导出任务 ID（async_job.id）"),
+    F("status", "string", "状态：生成中 / 可下载 / 已过期 / 失败",
+      enum=["PROCESSING", "READY", "EXPIRED", "FAILED"]),
+    F("requestedAt", "string", "发起时间", fmt="date-time"),
+    F("expiresAt", "string", "产物保留到期时间（生成后 7 天）", fmt="date-time",
+      req=False, nullable=True),
+    F("sizeBytes", "int64", "导出包字节数", req=False, nullable=True),
+    F("downloadUrl", "string",
+      "预签名下载链接（仅 status=READY 且未过期时有值，有效期 10 分钟）",
+      req=False, nullable=True),
+]))
 add(O("DeletionRequestDto", "注销申请（后台视图）", [
     F("id", "int64", "申请 ID"),
     F("userId", "int64", "用户 ID（脱敏后为空）", req=False, nullable=True),

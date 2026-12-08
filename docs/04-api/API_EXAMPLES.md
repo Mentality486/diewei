@@ -3994,6 +3994,50 @@ curl -X POST 'http://127.0.0.1:8080/api/v1/account/deletion-request/cancel' \
 
 常见错误：`1904 DELETION_REQUEST_NOT_FOUND`、`1905 DELETION_ALREADY_EXECUTED`、`1002 UNAUTHENTICATED`。
 
+## POST `/api/v1/account/export-request`
+
+发起数据导出。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/account/export-request' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`ExportRequestView`）：
+
+```json
+{
+  "requestId": 1,
+  "status": "PROCESSING",
+  "requestedAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1002 UNAUTHENTICATED`、`1001 INVALID_PARAM`。
+
+## GET `/api/v1/account/export-request`
+
+查询数据导出状态。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/account/export-request' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`ExportRequestView`）：
+
+```json
+{
+  "requestId": 1,
+  "status": "PROCESSING",
+  "requestedAt": "2026-12-03T05:21:00Z"
+}
+```
+
+常见错误：`1002 UNAUTHENTICATED`。
+
 ## GET `/api/v1/admin/deletion-requests`
 
 注销申请列表。

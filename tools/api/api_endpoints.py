@@ -1298,6 +1298,19 @@ add(
        "USER", resp="AccountDeletionResponse",
        errors=["1904", "1905", "1002"], idem="已撤销再撤销返回当前状态（幂等）",
        rate="user.write", tags=["数据删除"]),
+    _e(C, "POST", "/api/v1/account/export-request", "发起数据导出",
+       "异步生成用户数据导出包（资料/设置/Agent/记忆/会话与消息/知识文档清单/媒体清单），"
+       "写入对象存储后由 GET 提供预签名下载链接。包内**不含密码哈希与 TOTP 密钥**，"
+       "也不含其它用户数据；媒体与知识文档只导出元信息清单。产物保留 7 天。",
+       "USER", resp="ExportRequestView", status=202,
+       errors=["1002", "1001"],
+       idem="已有进行中（PROCESSING）的导出任务时返回该任务，不重复创建",
+       rate="user.write", tags=["数据删除"]),
+    _e(C, "GET", "/api/v1/account/export-request", "查询数据导出状态",
+       "返回最近一次导出的状态；从未发起过时 data 为 null。status=READY 时带 downloadUrl"
+       "（每次现签、有效期 10 分钟）；超过保留期（7 天）回 status=EXPIRED 且无下载链接。",
+       "USER", resp="ExportRequestView",
+       errors=["1002"], rate="user.read", tags=["数据删除"]),
     _e(C, "GET", "/api/v1/admin/deletion-requests", "注销申请列表",
        "按状态筛选，含分步执行进度（stepStatus）。**用户邮箱脱敏**。",
        "ADMIN", perm="deletion:read", resp="DeletionRequestList",
