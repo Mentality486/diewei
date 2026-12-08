@@ -23,6 +23,9 @@ networks:
 
 volumes:
   pgdata:
+  # WAL 连续归档目录：archive_mode=on 时已提交的 WAL 段落到此卷，
+  # 配合 backup.sh 的 base backup 可将 RPO 从「距上次全备」（≈24h）压到分钟级。
+  pgwalarchive:
   redisdata:
   miniodata:
 
@@ -37,9 +40,20 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       TZ: UTC
       PGTZ: UTC
+    # WAL 连续归档（D-164）：archive_mode=on，已提交 WAL 段复制到独立卷。
+    # 归档目录在镜像里不存在，先在 root 阶段建好并交给 postgres 用户，
+    # 再 exec 官方 entrypoint（它会 gosu 到 postgres 并追加 -c 参数）。
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /var/lib/postgresql/wal_archive
+        chown postgres:postgres /var/lib/postgresql/wal_archive
+        exec docker-entrypoint.sh postgres -c archive_mode=on -c archive_command='cp %p /var/lib/postgresql/wal_archive/%f'
     # 不映射宿主端口：仅容器网络内可达
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - pgwalarchive:/var/lib/postgresql/wal_archive
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
       interval: 10s
