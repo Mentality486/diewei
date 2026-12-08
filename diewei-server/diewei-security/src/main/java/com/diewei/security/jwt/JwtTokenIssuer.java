@@ -5,6 +5,7 @@ import com.diewei.common.util.OpaqueTokens;
 import com.diewei.common.util.Sha256;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -23,6 +24,14 @@ import java.time.Instant;
  */
 @Component
 public class JwtTokenIssuer implements TokenIssuer {
+
+    /**
+     * 契约规定的后台 refresh 有效期上限。
+     *
+     * <p>写在这里而不是散在方法体里：它是「契约」而非「配置」，与 {@code application.yml}
+     * 的 {@code diewei.jwt.admin.refresh-ttl} 是钳制关系，不是替代关系。
+     */
+    private static final Duration ADMIN_REFRESH_CONTRACT_TTL = Duration.ofHours(8);
 
     private final JwtTokenProvider provider;
     private final JwtProperties props;
@@ -61,5 +70,35 @@ public class JwtTokenIssuer implements TokenIssuer {
     @Override
     public Instant refreshTokenExpiry(Instant issuedAt) {
         return issuedAt.plus(props.user().refreshTtl());
+    }
+
+    // ------------------------------------------------------------------
+    // 后台令牌（第 9 批）
+    // ------------------------------------------------------------------
+
+    @Override
+    public String issueAdminAccessToken(Long adminId, String sessionId) {
+        // 管理员令牌用独立的 admin 密钥与 ADMIN audience 签发，验签时由
+        // JwtTokenProvider.parseAdminToken 校验 audience，端用户令牌进不了后台。
+        return provider.issueAdminToken(adminId, sessionId);
+    }
+
+    @Override
+    public long adminAccessTokenTtlSeconds() {
+        return props.admin().accessTtl().toSeconds();
+    }
+
+    @Override
+    public Instant adminRefreshTokenExpiry(Instant issuedAt) {
+        Duration configured = props.admin().refreshTtl();
+        // 契约要求后台 refresh 有效期 8 小时，而 yml 里 admin.refresh-ttl 配的是 7d
+        // （那是端用户「长期免登录」的习惯值）。管理后台是高风险入口，一次登录换来
+        // 一周的会话意味着令牌泄露后一周内都能改数据，所以这里按契约把上限收到 8 小时：
+        // 配置写得更长时被收紧，写得更短（例如 2h）是合法的收紧，照配置执行。
+        // 收到这一层而不是直接写死 8 小时，是因为后续要做「按环境调更短」时不必改代码。
+        Duration effective = configured.compareTo(ADMIN_REFRESH_CONTRACT_TTL) > 0
+                ? ADMIN_REFRESH_CONTRACT_TTL
+                : configured;
+        return issuedAt.plus(effective);
     }
 }

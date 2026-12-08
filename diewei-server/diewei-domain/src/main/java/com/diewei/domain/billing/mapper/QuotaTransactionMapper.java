@@ -106,4 +106,79 @@ public interface QuotaTransactionMapper extends BaseMapper<QuotaTransaction> {
                                       @Param("cursorCreatedAt") java.time.Instant cursorCreatedAt,
                                       @Param("cursorId") Long cursorId,
                                       @Param("limit") int limit);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 后台额度流水分页列表（{@code GET /api/v1/admin/quota/transactions}）。
+     *
+     * <p><b>这里是 OFFSET 分页而不是游标分页</b>，与 {@link #pageOfUser} 刻意不同：
+     * 用户侧要的是「往下刷不断线」，游标才能保证不重不漏；后台要的是
+     * 「跳到第 7 页」和「一共多少条」，OFFSET 才能直接对上页码。
+     * 后台流量小、且通常先按 userId/txType 收窄，OFFSET 的深翻页代价可接受。
+     *
+     * <p><b>不带 {@code tenant_id} 条件</b>：本表按 {@code tenant_id} HASH 分区，
+     * 后台是跨租户查询，写死某个 tenant 反而查不到。PG 会把无分区键的查询
+     * 展开到全部分区（16 个），这是后台列表愿意付的代价——它本来就要看全平台。
+     * 也正因为如此，这个查询<b>不能进任何用户侧的同步路径</b>。
+     *
+     * <p>{@code from} / {@code to} 落在 {@code created_at} 上，配合
+     * {@code ix_quota_tx_user (tenant_id, user_id, created_at DESC)}
+     * 在指定 userId 时把扫描压到单个分区内的一个索引区间。
+     *
+     * <p><b>注意本表没有 {@code deleted_at} 列</b>（append-only，不软删），
+     * 所以这里没有也不该有 {@code deleted_at IS NULL}。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM quota_transaction
+            WHERE 1 = 1
+            <if test="userId != null">
+              AND user_id = #{userId}
+            </if>
+            <if test="txType != null and txType != ''">
+              AND tx_type = #{txType}
+            </if>
+            <if test="from != null">
+              AND created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+              AND created_at &lt;= #{to}
+            </if>
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<QuotaTransaction> listPageAdmin(@Param("userId") Long userId,
+                                         @Param("txType") String txType,
+                                         @Param("from") java.time.Instant from,
+                                         @Param("to") java.time.Instant to,
+                                         @Param("limit") int limit,
+                                         @Param("offset") long offset);
+
+    /** 与 {@link #listPageAdmin} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM quota_transaction
+            WHERE 1 = 1
+            <if test="userId != null">
+              AND user_id = #{userId}
+            </if>
+            <if test="txType != null and txType != ''">
+              AND tx_type = #{txType}
+            </if>
+            <if test="from != null">
+              AND created_at &gt;= #{from}
+            </if>
+            <if test="to != null">
+              AND created_at &lt;= #{to}
+            </if>
+            </script>
+            """)
+    long countPageAdmin(@Param("userId") Long userId,
+                        @Param("txType") String txType,
+                        @Param("from") java.time.Instant from,
+                        @Param("to") java.time.Instant to);
 }

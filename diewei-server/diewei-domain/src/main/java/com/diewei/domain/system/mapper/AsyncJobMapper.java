@@ -190,10 +190,17 @@ public interface AsyncJobMapper extends BaseMapper<AsyncJob> {
      * 用户维度只存在于 payload 里。{@code payload ->> 'userId'} 取出的是文本，
      * 所以右侧要 {@code CAST(... AS text)}，否则 PG 会报类型不匹配
      * （{@code operator does not exist: text = bigint}）。
+     *
+     * <p><b>{@code SELECT} 后面的空格必须写在文本块外面</b>：文本块会剥离每行尾随空格，
+     * 所以写成 {@code SELECT """ + COLUMNS} 会拼出 {@code SELECTid, tenant_id, ...}
+     * ——编译期完全正常，运行到这里才由 PG 报 {@code syntax error at or near "SELECTid"}。
+     * 这里把 {@code "SELECT "} 作为普通字符串与文本块拼接，空格才不会被吃掉。
+     * （第 9 批静态自检发现：该写法此前已编译进 jar，而冒烟脚本只断言
+     * 「用户 token 访问被拒」，把 500 也算成了通过，所以一直没暴露。）
      */
-    @Select("""
-            <script>
-            SELECT """ + COLUMNS + """
+    @Select("<script>"
+            + "SELECT " + COLUMNS
+            + """
               FROM async_job
              WHERE deleted_at IS NULL
             <if test="jobTypes != null and jobTypes.size() > 0">
@@ -249,4 +256,52 @@ public interface AsyncJobMapper extends BaseMapper<AsyncJob> {
              WHERE id = #{id} AND status IN ('PENDING', 'RUNNING')
             """)
     int markDeadLetter(@Param("id") Long id, @Param("error") String error);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 人工重试：把一条终止态任务打回 {@code PENDING}（{@code POST /admin/jobs/{id}/retry}）。
+     *
+     * <p><b>为什么要重置 {@code attempts} 而不是只改状态</b>：任务进 {@code DEAD_LETTER}
+     * 的前提就是 {@code attempts >= max_attempts}。只把状态拨回 {@code PENDING}
+     * 而不动计数，worker 一认领就会立刻再判一次「次数已用尽」，任务瞬间回到死信——
+     * 后台看起来「点了重试、状态跳了一下又变回去」，实际是一次空转。
+     * 所以这里把 {@code attempts} 归零并<b>同时把 {@code max_attempts} 抬到
+     * {@code GREATEST(max_attempts, 当前值)} 不需要</b>——归零就够了，
+     * 因为计数是从零重新累加的。
+     *
+     * <p><b>{@code dedup_key} 必须显式清空</b>：唯一索引
+     * {@code ux_async_job_dedup (job_type, dedup_key) WHERE dedup_key IS NOT NULL AND status IN ('PENDING','RUNNING','SUCCEEDED')}
+     * 把 {@code SUCCEEDED} 也算占用。若不动 dedup_key，而原任务是因为
+     * 「同 dedup_key 的旧任务已成功」而卡死的，重试后仍会撞同一条索引。
+     * 把 {@code dedup_key} 置空等于宣告「这条任务从此不再参与去重」——
+     * 人工重试本来就是打破自动去重语义的动作，保留旧键只会让重试无法生效。
+     *
+     * <p>{@code finished_at} / {@code error_message} 一并清空：它们描述的是
+     * <b>上一次</b>执行，留着会让后台详情页同时显示「正在排队」与「12:03 失败」，
+     * 运维会误判这条任务其实已经跑过了。历史失败可通过 {@code job_execution_log} 追溯。
+     *
+     * <p>WHERE 里限定 {@code status IN ('FAILED','DEAD_LETTER','CANCELLED')}：
+     * 只允许从终止态重开。对 {@code RUNNING} 的票点重试会让两个 worker 同时持有同一 job，
+     * 那比不重试更糟——句柄会被后来的那条覆盖，先前的 worker 的收尾结果丢失。
+     *
+     * @return 受影响行数；0 表示任务不在可重试状态（调用方应报冲突而不是当作成功）
+     */
+    @Update("""
+            UPDATE async_job
+               SET status = 'PENDING',
+                   attempts = 0,
+                   dedup_key = NULL,
+                   started_at = NULL,
+                   finished_at = NULL,
+                   error_message = NULL,
+                   scheduled_at = now(),
+                   updated_at = now()
+             WHERE id = #{id}
+               AND status IN ('FAILED', 'DEAD_LETTER', 'CANCELLED')
+               AND deleted_at IS NULL
+            """)
+    int resetForRetry(@Param("id") Long id);
 }

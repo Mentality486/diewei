@@ -60,8 +60,17 @@ public class ModelDefinition {
 
     private Integer maxOutputTokens;
 
+    /**
+     * 注意必须显式写列名：MyBatis-Plus 的驼峰转下划线只在大写字母前插下划线，
+     * {@code inputPricePer1k} 会被推成 {@code input_price_per1k}（少一个下划线），
+     * 而库里的列是 {@code input_price_per_1k}。此前只读不写，走的是显式 SQL 的别名，
+     * 所以这个错映射一直没暴露——后台建模型（第 9 批）第一次走 insert 就炸
+     * {@code column "input_price_per1k" of relation "model_definition" does not exist}。
+     */
+    @TableField("input_price_per_1k")
     private BigDecimal inputPricePer1k;
 
+    @TableField("output_price_per_1k")
     private BigDecimal outputPricePer1k;
 
     private String currency;

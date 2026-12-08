@@ -41,4 +41,45 @@ public interface SubscriptionPlanMapper extends BaseMapper<SubscriptionPlan> {
             ORDER BY sort_order, id
             """)
     java.util.List<SubscriptionPlan> listActive();
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 后台套餐分页列表（{@code GET /api/v1/admin/subscription-plans}）。
+     *
+     * <p><b>与 {@link #listActive()} 的关键差别是不过滤 {@code status}</b>：
+     * 后台必须看得到 {@code ARCHIVED} 的套餐，理由很实际——运营把某个套餐下架
+     * 之后，还要能在后台列表里找到它、改回去或者确认其历史订阅还在引用。
+     * 若这里也按 {@code ACTIVE} 过滤，"下架"就变成了一个单向不可逆操作。
+     *
+     * @param status 可空的精确状态过滤（ACTIVE / ARCHIVED / 其它库内值）
+     */
+    @Select("""
+            <script>
+            SELECT * FROM subscription_plan
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            ORDER BY sort_order, id
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    java.util.List<SubscriptionPlan> listPage(@Param("status") String status,
+                                              @Param("limit") int limit,
+                                              @Param("offset") long offset);
+
+    /** 与 {@link #listPage} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM subscription_plan
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            </script>
+            """)
+    long countPage(@Param("status") String status);
 }

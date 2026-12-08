@@ -135,4 +135,129 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
                AND deleted_at IS NULL
             """)
     int updateStatus(@Param("id") Long id, @Param("status") String status, @Param("now") Instant now);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口 + RBAC）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 按管理员登录名查账号（{@code POST /api/v1/admin/auth/login} 的唯一入口）。
+     *
+     * <p>{@code username} 列是 V13 才加的，只有管理员有值，所以不需要再过滤
+     * {@code user_type='ADMIN'}——端用户这一列全是 NULL，等值比较天然不命中。
+     * 但入库时仍是显式写 {@code deleted_at IS NULL}：手写 SQL 不受 {@code @TableLogic} 管辖，
+     * 漏写会让一个已注销的管理员仍然能登录。
+     *
+     * <p>值不做大小写折叠（不像邮箱）：后台用户名由超管指定，是精确标识，
+     * 存储时统一小写由写入侧保证，读取侧再折叠会让「a 与 A 是两个人」变得不可表达。
+     */
+    @Select("""
+            SELECT * FROM app_user
+             WHERE username = #{username}
+               AND deleted_at IS NULL
+             LIMIT 1
+            """)
+    AppUser findByUsername(@Param("username") String username);
+
+    /**
+     * 按主键查账号。
+     *
+     * <p>刻意覆盖 {@code BaseMapper.selectById} 的语义而不是复用它：
+     * {@code selectById} 会带上 {@code @TableLogic} 条件（这一层是等价的），
+     * 但这里显式写出来，让「查不到已删账号」成为可读的约定，
+     * 而且调用方（切面、登录）需要的是一个明确的方法名而不是继承来的泛型接口。
+     */
+    @Select("""
+            SELECT * FROM app_user
+             WHERE id = #{id}
+               AND deleted_at IS NULL
+            """)
+    AppUser findById(@Param("id") Long id);
+
+    /**
+     * 后台管理员分页列表（{@code GET /api/v1/admin/admins}）。
+     *
+     * <p>固定 {@code user_type='ADMIN'}：这个端点的语义就是「管理员列表」，
+     * 不该由调用方传参决定——传错就是把几十万端用户吐到后台界面上。
+     *
+     * <p>{@code keyword} 同时匹配 {@code username} 与 {@code display_name}：
+     * 运营在找人时通常记得一个而记不清另一个。{@code ILIKE} 走不到索引，
+     * 但管理员表只有几十行，可接受（端用户的检索在 USER 分片的 {@code users} 端点里，
+     * 那边同样是 {@code ILIKE}，规模问题登记在 {@code docs/TODO.md} 的 K5）。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM app_user
+             WHERE user_type = 'ADMIN'
+               AND deleted_at IS NULL
+            <if test="keyword != null and keyword != ''">
+               AND (username ILIKE '%' || #{keyword} || '%'
+                    OR display_name ILIKE '%' || #{keyword} || '%')
+            </if>
+            <if test="status != null and status != ''">
+               AND status = #{status}
+            </if>
+             ORDER BY id ASC
+             LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    java.util.List<AppUser> listPage(@Param("keyword") String keyword,
+                                     @Param("status") String status,
+                                     @Param("limit") int limit,
+                                     @Param("offset") long offset);
+
+    /** 与 {@link #listPage} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM app_user
+             WHERE user_type = 'ADMIN'
+               AND deleted_at IS NULL
+            <if test="keyword != null and keyword != ''">
+               AND (username ILIKE '%' || #{keyword} || '%'
+                    OR display_name ILIKE '%' || #{keyword} || '%')
+            </if>
+            <if test="status != null and status != ''">
+               AND status = #{status}
+            </if>
+            </script>
+            """)
+    long countPage(@Param("keyword") String keyword, @Param("status") String status);
+
+    /**
+     * 统计某角色下的管理员数（用于「最后一个超管不能降级」这类守卫）。
+     *
+     * <p>统计口径必须含 {@code deleted_at IS NULL} 与 {@code status='ACTIVE'}：
+     * 一个已停用或已注销的超管账号不该被算作「还有人能管后台」，
+     * 否则会出现「系统里一个能登录的超管都没有」的死锁状态。
+     */
+    @Select("""
+            SELECT COUNT(*)
+              FROM app_user u
+              JOIN user_role ur ON ur.user_id = u.id AND ur.deleted_at IS NULL
+              JOIN role r ON r.id = ur.role_id AND r.deleted_at IS NULL
+             WHERE r.code = #{roleCode}
+               AND u.user_type = 'ADMIN'
+               AND u.status = 'ACTIVE'
+               AND u.deleted_at IS NULL
+            """)
+    long countActiveByRoleCode(@Param("roleCode") String roleCode);
+
+    /**
+     * 改管理员密码哈希（与 {@link #updatePasswordHash} 同义，但带上「必须是管理员」的守卫）。
+     *
+     * <p>为什么不复用上面那个：端用户的改密入口来自 App，管理员的来自后台，
+     * 两条链路的权限校验完全不同。共用一个方法会让「管理员改密接口写错 id
+     * 就把某个端用户密码改了」成为可能，多一列 {@code user_type} 判定成本几乎为零。
+     */
+    @Update("""
+            UPDATE app_user
+               SET password_hash = #{passwordHash},
+                   updated_at    = #{now}
+             WHERE id = #{id}
+               AND user_type = 'ADMIN'
+               AND deleted_at IS NULL
+            """)
+    int updateAdminPasswordHash(@Param("id") Long id,
+                                @Param("passwordHash") String passwordHash,
+                                @Param("now") Instant now);
 }

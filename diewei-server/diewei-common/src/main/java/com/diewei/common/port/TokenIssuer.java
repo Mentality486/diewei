@@ -80,4 +80,47 @@ public interface TokenIssuer {
      * @return 到期时刻（{@code issuedAt + refresh_token_ttl}）
      */
     Instant refreshTokenExpiry(Instant issuedAt);
+
+    // ------------------------------------------------------------------
+    // 后台（管理员）令牌（第 9 批）。
+    //
+    // 为什么不复用上面那组按参数重载：端用户与管理员的令牌是**两个密钥、两个
+    // audience**（JwtTokenProvider 在验签阶段就分开）。若共用同一个方法靠"传
+    // tenantId=null 表示管理员"来区分，那么任何一次漏传就会把端用户令牌签成
+    // 管理员令牌（或反过来），而这类错误在编译期完全看不出来。
+    // 方法名带 Admin 前缀，让调用点一眼可见"这是后台令牌"。
+    // ------------------------------------------------------------------
+
+    /**
+     * 签发管理员访问令牌。
+     *
+     * <p>管理员没有租户（{@code app_user.ck_app_user_tenant} 强制 ADMIN 时
+     * {@code tenant_id} 为 NULL），所以没有 tenantId 参数；设备指纹同理——
+     * 后台是浏览器，没有 App 那种稳定设备标识。
+     *
+     * @param adminId   管理员 ID（{@code app_user.id}）
+     * @param sessionId 会话 ID（{@code user_session.id}），用于登出与改密时保留当前会话
+     * @return 紧凑的 JWT 字符串（{@code aud=ADMIN}）
+     */
+    String issueAdminAccessToken(Long adminId, String sessionId);
+
+    /**
+     * 管理员访问令牌的有效期（秒），供 {@code AdminLoginResponse.expiresIn} 使用。
+     *
+     * @return 秒数
+     */
+    long adminAccessTokenTtlSeconds();
+
+    /**
+     * 由签发时刻推算后台刷新令牌的到期时刻。
+     *
+     * <p><b>与 {@link #refreshTokenExpiry(Instant)} 分开的原因</b>：两者时长不同。
+     * 端用户 refresh 是 30 天（App 长期免登录），后台 refresh 按契约只给 8 小时
+     * （管理后台是高风险入口，必须每天上班重新登录）。共用一个方法的话，
+     * 改其中一侧必然影响另一侧。
+     *
+     * @param issuedAt 签发时刻
+     * @return 到期时刻
+     */
+    Instant adminRefreshTokenExpiry(Instant issuedAt);
 }

@@ -64,4 +64,62 @@ public interface ModelProviderMapper extends BaseMapper<ModelProvider> {
             ORDER BY sort_order ASC, id ASC
             """)
     List<ModelProvider> listEnabled();
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 列出全部供应商（含已停用），{@code GET /api/v1/admin/model-providers} 的数据源。
+     *
+     * <p>与 {@link #listEnabled()} 的区别只有一个：后台必须看得到
+     * {@code status='DISABLED'} 的供应商，否则停用之后就再也改不回来了
+     * ——「看不见所以改不了」是后台最常见的自锁形态。
+     */
+    @Select("""
+            SELECT * FROM model_provider
+            WHERE deleted_at IS NULL
+            ORDER BY sort_order ASC, id ASC
+            """)
+    List<ModelProvider> listAll();
+
+    /**
+     * 供应商分页列表。
+     *
+     * <p>{@code status} 为空表示不过滤。这里的 {@code ILIKE} 与端用户检索同一取舍：
+     * 供应商只有几条，扫表代价可忽略，为它建 {@code pg_trgm} 索引不划算。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM model_provider
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            <if test="keyword != null and keyword != ''">
+              AND (code ILIKE '%' || #{keyword} || '%' OR name ILIKE '%' || #{keyword} || '%')
+            </if>
+            ORDER BY sort_order ASC, id ASC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<ModelProvider> listPage(@Param("status") String status,
+                                 @Param("keyword") String keyword,
+                                 @Param("limit") int limit,
+                                 @Param("offset") long offset);
+
+    /** 与 {@link #listPage} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM model_provider
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            <if test="keyword != null and keyword != ''">
+              AND (code ILIKE '%' || #{keyword} || '%' OR name ILIKE '%' || #{keyword} || '%')
+            </if>
+            </script>
+            """)
+    long countPage(@Param("status") String status, @Param("keyword") String keyword);
 }

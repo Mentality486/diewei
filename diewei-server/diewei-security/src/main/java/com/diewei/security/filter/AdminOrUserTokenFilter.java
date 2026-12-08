@@ -54,6 +54,13 @@ public class AdminOrUserTokenFilter extends OncePerRequestFilter {
             // 比价页要在未登录状态下列套餐。注意公开路径上「有效 Token」仍会被解析并
             // 设置租户上下文，所以 App 内带 Token 调同一个接口也拿得到身份。
             "/api/v1/plans",
+            // 后台登录与刷新（第 9 批，契约 auth: NONE）。这两个不能靠踩「有 Token 就解析」
+            // 的路径通过：登录时手上根本没有 Token，而 AuthorizationFilter 对白名单之外的
+            // 无身份请求一律 401。若不加这两项，POST /api/v1/admin/auth/login 永远 401。
+            // 放行只放行到控制器层：真正的口令校验、失败锁定、TOTP 降级都在
+            // AdminAuthService 里做，白名单不等于「无校验」。
+            "/api/v1/admin/auth/login",
+            "/api/v1/admin/auth/refresh",
             "/actuator/health",
             "/actuator/info"
     );

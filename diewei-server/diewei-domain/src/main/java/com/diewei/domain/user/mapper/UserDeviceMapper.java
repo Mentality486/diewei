@@ -104,4 +104,48 @@ public interface UserDeviceMapper extends BaseMapper<UserDevice> {
              WHERE id = #{id} AND revoked_at IS NULL AND deleted_at IS NULL
             """)
     int revoke(@Param("id") Long id, @Param("now") Instant now);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 某用户的全部设备（含已解绑），后台设备列表用（{@code GET /admin/users/{id}/devices}）。
+     *
+     * <p><b>与 {@link #listActive} 的差别是不过滤 {@code revoked_at}</b>：
+     * 后台查设备是为了排查「这个账号在哪些设备上登录过」，已解绑的设备恰恰是
+     * 最需要看的（比如用户投诉「我被别的设备踢了」，得能看到那次解绑记录）。
+     * 若沿用 {@code listActive}，这类记录会从后台视野里彻底消失。
+     *
+     * <p><b>不带 {@code tenant_id}</b>：管理员身份没有租户。若带上某个 tenant_id，
+     * 该管理员就只能看到一个租户的设备，而平台管理员本该能按 userId 看全部。
+     * {@code user_id} 已经是足够强的收窄条件（走 {@code ix_user_device_active} 的
+     * 前缀 {@code (tenant_id, user_id)} 时以 user_id 单独过滤只能全表扫，
+     * 但后台设备查询频次极低，这个代价换「跨租户可见」是值得的）。
+     *
+     * <p>排序把未解绑的排在前面（{@code revoked_at NULLS FIRST}），再按最近活跃：
+     * 前台一眼看到的是「当前还在用的设备」，历史设备沉到下面。
+     */
+    @Select("""
+            SELECT * FROM user_device
+             WHERE user_id = #{userId}
+               AND deleted_at IS NULL
+             ORDER BY revoked_at NULLS FIRST, last_active_at DESC NULLS LAST, id DESC
+            """)
+    List<UserDevice> listByUser(@Param("userId") Long userId);
+
+    /**
+     * 某用户未解绑设备数（后台用户列表的 {@code deviceCount} 列）。
+     *
+     * <p>只数未解绑的与 {@link #listActive} 口径一致：用户列表里的
+     * 「设备数」应当对应用户自己能看到的设备数量，否则用户看到 2 台、
+     * 后台显示 5 台，第一反应是数据出错了。
+     */
+    @Select("""
+            SELECT COUNT(*) FROM user_device
+             WHERE user_id = #{userId}
+               AND revoked_at IS NULL
+               AND deleted_at IS NULL
+            """)
+    long countByUser(@Param("userId") Long userId);
 }

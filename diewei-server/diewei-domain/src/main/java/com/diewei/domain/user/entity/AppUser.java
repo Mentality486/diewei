@@ -23,6 +23,20 @@ import java.time.Instant;
 @TableName("app_user")
 public class AppUser {
 
+    /** 端用户（有租户）。 */
+    public static final String USER_TYPE_END_USER = "END_USER";
+
+    /** 管理员（无租户，{@code ck_app_user_tenant} 强制 {@code tenant_id IS NULL}）。 */
+    public static final String USER_TYPE_ADMIN = "ADMIN";
+
+    public static final String STATUS_ACTIVE = "ACTIVE";
+
+    public static final String STATUS_LOCKED = "LOCKED";
+
+    public static final String STATUS_DISABLED = "DISABLED";
+
+    public static final String STATUS_PENDING_DELETION = "PENDING_DELETION";
+
     @TableId
     private Long id;
 
@@ -65,6 +79,40 @@ public class AppUser {
 
     private String registeredChannel;
 
+    /**
+     * 管理员登录名（第 9 批随 V13 新增）。
+     *
+     * <p><b>只对 {@code user_type='ADMIN'} 有值，端用户恒为 NULL</b>：端用户用邮箱/手机号
+     * 登录，后台用用户名登录，两套标识互不覆盖。列可空 + 部分唯一索引
+     * （{@code ux_app_user_username ... WHERE username IS NOT NULL}）让几十万端用户
+     * 的 NULL 不参与唯一判定，也避免「所有端用户都叫 null 导致唯一冲突」这种荒谬情形。
+     */
+    private String username;
+
+    /**
+     * TOTP 密钥（Base32，第 9 批随 V13 新增）。
+     *
+     * <p><b>永不返回给任何接口</b>：它是二次验证的第二因子，泄露等于 2FA 失效。
+     * 实体里留着它只为让登录流程读取校验，出口视图一律不带这一列。
+     *
+     * <p>与 {@link #totpEnabled} 分开存：只绑定未验证时 {@code totp_secret} 有值而
+     * {@code totp_enabled=false}，用户扫了码却没输过一次正确验证码——这时不能放行登录，
+     * 但也不能丢掉密钥让用户重扫。
+     */
+    private String totpSecret;
+
+    /**
+     * 是否已启用二次验证（第 9 批随 V13 新增）。
+     *
+     * <p>库上有 {@code NOT NULL DEFAULT FALSE}，所以老行天然是「未启用」，不需要回填。
+     *
+     * <p><b>没有手写 {@code isTotpEnabled()}</b>：Lombok 会生成
+     * {@code Boolean getTotpEnabled()}，再叠一个返回 {@code boolean} 的同名 {@code is*} 方法
+     * 会让 MyBatis 报 {@code Illegal overloaded getter method}，整个实体的映射全部失效。
+     * 需要一个布尔语义时用 {@link #hasTotpEnabled()}。
+     */
+    private Boolean totpEnabled;
+
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant createdAt;
 
@@ -94,5 +142,15 @@ public class AppUser {
      */
     public boolean hasVerifiedEmail() {
         return Boolean.TRUE.equals(emailVerified);
+    }
+
+    /** 是否已启用 TOTP（供登录流程判定是否需要第二因子）。 */
+    public boolean hasTotpEnabled() {
+        return Boolean.TRUE.equals(totpEnabled);
+    }
+
+    /** 是否管理员账号（{@code tenant_id} 恒为 NULL，走后台登录链路）。 */
+    public boolean isAdmin() {
+        return USER_TYPE_ADMIN.equals(userType);
     }
 }

@@ -2,6 +2,7 @@ package com.diewei.domain.model.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.diewei.domain.model.entity.ModelDefinition;
+import com.diewei.domain.model.model.ModelWithProviderRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -194,4 +195,121 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinition> {
             LIMIT 1
             """)
     ModelDefinition findEnabledByCode(@Param("code") String code, @Param("modelType") String modelType);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 后台模型列表的联合投影列，避免四条查询各写一遍别名。
+     *
+     * <p><b>末尾那个空格是必需的</b>：它被当作 {@code SELECT} 与 {@code FROM} 之间的
+     * 分隔符直接拼进 SQL。拼进 SQL 的下一段常常是文本块，而文本块会剥离每行尾随空格，
+     * 所以不能指望下一段自带前导空白——少这一个空格就会拼出
+     * {@code ... sort_orderFROM model_definition}，编译期看不出来，
+     * 运行到这个接口才报语法错。
+     */
+    String ADMIN_COLUMNS = "d.id AS id, "
+            + "p.code AS provider_code, "
+            + "d.code AS code, "
+            + "d.display_name AS display_name, "
+            + "d.upstream_name AS upstream_name, "
+            + "d.model_type AS model_type, "
+            + "d.context_window AS context_window, "
+            + "d.max_output_tokens AS max_output_tokens, "
+            + "d.input_price_per_1k AS input_price_per_1k, "
+            + "d.output_price_per_1k AS output_price_per_1k, "
+            + "d.currency AS currency, "
+            + "d.is_platform AS is_platform, "
+            + "d.is_default AS is_default, "
+            + "d.status AS status, "
+            + "d.sort_order AS sort_order ";
+
+    /**
+     * 后台模型全量列表（{@code GET /api/v1/admin/models} 无过滤分支）。
+     *
+     * <p>与 {@link #listUsable} 的差别是<b>不带任何业务过滤</b>：后台要能看到
+     * {@code DISABLED} / {@code DEPRECATED} / {@code is_platform=FALSE} 的模型，
+     * 否则下架一个模型之后就再也改不回来。
+     */
+    @Select("SELECT " + ADMIN_COLUMNS + """
+            FROM model_definition d
+            LEFT JOIN model_provider p ON p.id = d.provider_id
+            WHERE d.deleted_at IS NULL
+            ORDER BY p.sort_order ASC NULLS LAST, d.sort_order ASC, d.id ASC
+            """)
+    List<ModelWithProviderRow> listAllWithProvider();
+
+    /**
+     * 后台模型分页列表（三个过滤条件都可为空）。
+     *
+     * <p>{@code providerCode} 过滤落在 join 后的 {@code p.code} 上而不是
+     * {@code d.provider_id}：后台界面的下拉框里给用户看的是 code，让他先查
+     * id 再填是多余的。走 {@code LEFT JOIN} 后这个条件实际会退化成内连接语义
+     * （{@code p.code} 为 null 的行永不匹配），这正是「按供应商筛选」应有的行为。
+     */
+    @Select("<script>SELECT " + ADMIN_COLUMNS + """
+            FROM model_definition d
+            LEFT JOIN model_provider p ON p.id = d.provider_id
+            WHERE d.deleted_at IS NULL
+            <if test="providerCode != null and providerCode != ''">
+              AND p.code = #{providerCode}
+            </if>
+            <if test="modelType != null and modelType != ''">
+              AND d.model_type = #{modelType}
+            </if>
+            <if test="status != null and status != ''">
+              AND d.status = #{status}
+            </if>
+            ORDER BY p.sort_order ASC NULLS LAST, d.sort_order ASC, d.id ASC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<ModelWithProviderRow> listPage(@Param("providerCode") String providerCode,
+                                        @Param("modelType") String modelType,
+                                        @Param("status") String status,
+                                        @Param("limit") int limit,
+                                        @Param("offset") long offset);
+
+    /** 与 {@link #listPage} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM model_definition d
+            LEFT JOIN model_provider p ON p.id = d.provider_id
+            WHERE d.deleted_at IS NULL
+            <if test="providerCode != null and providerCode != ''">
+              AND p.code = #{providerCode}
+            </if>
+            <if test="modelType != null and modelType != ''">
+              AND d.model_type = #{modelType}
+            </if>
+            <if test="status != null and status != ''">
+              AND d.status = #{status}
+            </if>
+            </script>
+            """)
+    long countPage(@Param("providerCode") String providerCode,
+                   @Param("modelType") String modelType,
+                   @Param("status") String status);
+
+    /**
+     * 按 id 批量取联合投影（后台详情/列表回填供应商）。调用方短路空集。
+     *
+     * <p><b>这里整段用普通字符串拼接而不是文本块</b>：{@link #ADMIN_COLUMNS}
+     * 本身是普通字符串拼接、末尾没有换行符，而文本块会剥离每行尾随空格，
+     * 写成 {@code SELECT """ + ADMIN_COLUMNS} 会拼出 {@code SELECTd.id AS id}
+     * ——SQL 语法错，但编译期完全看不出来，只有运行时才报。
+     * 统一用 {@code "SELECT " + ...} 显式带一个空格，是这里唯一安全的写法。
+     */
+    @Select("<script>"
+            + "SELECT " + ADMIN_COLUMNS + " "
+            + "FROM model_definition d "
+            + "LEFT JOIN model_provider p ON p.id = d.provider_id "
+            + "WHERE d.deleted_at IS NULL "
+            + "  AND d.id IN "
+            + "<foreach collection=\"ids\" item=\"id\" open=\"(\" separator=\",\" close=\")\">#{id}</foreach> "
+            + "ORDER BY d.id ASC "
+            + "</script>")
+    List<ModelWithProviderRow> listWithProviderByIds(@Param("ids") List<Long> ids);
 }

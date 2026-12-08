@@ -167,4 +167,59 @@ public interface DataDeletionRequestMapper extends BaseMapper<DataDeletionReques
              WHERE id = #{id}
             """)
     int updateStepStatus(@Param("id") Long id, @Param("stepStatus") String stepStatus);
+
+    // ------------------------------------------------------------------
+    // 第 9 批（后台接口）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 后台注销申请分页列表（{@code GET /api/v1/admin/deletion-requests}）。
+     *
+     * <p>不带 {@code tenant_id}：后台是跨租户视图，按状态与时间看全平台。
+     *
+     * <p><b>默认排序把「还在冷静期里」的排前面</b>：用
+     * {@code CASE WHEN status IN ('PENDING','SCHEDULED') THEN 0 ELSE 1 END}
+     * 做第一排序键，再按 {@code execute_at} 升序。
+     * 理由是这两类状态<b>还能被用户撤销</b>，是唯一需要运营关注是否会误删的窗口；
+     * 已 {@code SUCCEEDED} 的记录只是合规证据，翻出来看一眼就够了。
+     * 若按 {@code id DESC} 排，一个刚注销成功的账号会把这批待执行的压在后面。
+     *
+     * <p>{@code execute_at} 可能为 null（申请刚创建、还没排期），
+     * 用 {@code NULLS LAST} 让它们沉底，不要因为「没有时间」就排在最前面干扰判断。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM data_deletion_request
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            <if test="userId != null">
+              AND user_id = #{userId}
+            </if>
+            ORDER BY CASE WHEN status IN ('PENDING', 'SCHEDULED') THEN 0 ELSE 1 END ASC,
+                     execute_at ASC NULLS LAST,
+                     id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<DataDeletionRequest> listPage(@Param("status") String status,
+                                       @Param("userId") Long userId,
+                                       @Param("limit") int limit,
+                                       @Param("offset") long offset);
+
+    /** 与 {@link #listPage} 同条件的总数。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM data_deletion_request
+            WHERE deleted_at IS NULL
+            <if test="status != null and status != ''">
+              AND status = #{status}
+            </if>
+            <if test="userId != null">
+              AND user_id = #{userId}
+            </if>
+            </script>
+            """)
+    long countPage(@Param("status") String status, @Param("userId") Long userId);
 }
