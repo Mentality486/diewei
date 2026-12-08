@@ -1,0 +1,184 @@
+# ---------------------------------------------------------------------------
+# DIEWEI 迭未 · 生产编排（阶段 8）
+#
+# 与开发态 docker-compose.yml 的差异（对应 DEPLOYMENT_ARCHITECTURE §2/§3/§10）：
+#   1. 只有 nginx 暴露端口；postgres/redis/minio/api 一律不映射宿主端口（减少攻击面）
+#   2. 增加 nginx 反代 + TLS 终止 + 静态站（admin/app）
+#   3. 每服务加 mem_limit / 日志轮转 / 重启策略
+#   4. worker 关闭 Flyway（迁移只由 api 执行一次）
+#
+# 用法（在一台干净 Ubuntu 24.04 上）：
+#   cp .env.prod.example .env && 填真实密钥
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml ps
+#
+# 注意：本文件为「可验证结构」的生产编排；真实上线还需放置 TLS 证书与前端 dist，
+# 见 docs/08-deployment/DEPLOYMENT_GUIDE.md。
+# ---------------------------------------------------------------------------
+name: diewei-prod
+
+networks:
+  diewei-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: diewei-prod-postgres
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: UTC
+      PGTZ: UTC
+    # 不映射宿主端口：仅容器网络内可达
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 3g
+    restart: always
+    logging: &default-logging
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+    networks: [diewei-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: diewei-prod-redis
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD}
+    volumes:
+      - redisdata:/data
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 768m
+    restart: always
+    logging: *default-logging
+    networks: [diewei-net]
+
+  minio:
+    image: pgsty/silo:latest
+    container_name: diewei-prod-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 768m
+    restart: always
+    logging: *default-logging
+    networks: [diewei-net]
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: diewei-server:latest
+    container_name: diewei-prod-api
+    command: ["--spring.profiles.active=api"]
+    env_file: .env
+    environment:
+      DIEWEI_DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      DIEWEI_DB_USER: ${DB_USER}
+      DIEWEI_DB_PASSWORD: ${DB_PASSWORD}
+      DIEWEI_REDIS_HOST: redis
+      DIEWEI_REDIS_PORT: "6379"
+      DIEWEI_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DIEWEI_JWT_USER_SECRET: ${JWT_USER_SECRET}
+      DIEWEI_JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    mem_limit: 3g
+    restart: always
+    logging: *default-logging
+    networks: [diewei-net]
+
+  worker:
+    image: diewei-server:latest
+    container_name: diewei-prod-worker
+    command: ["--spring.profiles.active=worker"]
+    env_file: .env
+    environment:
+      DIEWEI_DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      DIEWEI_DB_USER: ${DB_USER}
+      DIEWEI_DB_PASSWORD: ${DB_PASSWORD}
+      DIEWEI_REDIS_HOST: redis
+      DIEWEI_REDIS_PORT: "6379"
+      DIEWEI_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      DIEWEI_JWT_USER_SECRET: ${JWT_USER_SECRET}
+      DIEWEI_JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      DIEWEI_FLYWAY_ENABLED: "false"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/diewei-worker.alive && last=$$(cat /tmp/diewei-worker.alive) && now=$$(date +%s000) && test $$((now - last)) -lt 120000"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    mem_limit: 1536m
+    restart: always
+    logging: *default-logging
+    networks: [diewei-net]
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: diewei-prod-nginx
+    ports:
+      - "${PROD_HTTP_PORT:-80}:80"
+      - "${PROD_HTTPS_PORT:-443}:443"
+    # 删除镜像自带的 default.conf（否则它以默认 server 身份抢占 80 端口 server）
+    command: ["sh", "-c", "rm -f /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+    volumes:
+      # 单文件挂载（已验证可用）。镜像自带的 default.conf 会抢占 80 端口 server，
+      # 故通过 command 在启动前删除它，只保留本项目的 diewei.conf。
+      - ./nginx/conf.d/diewei.conf:/etc/nginx/conf.d/diewei.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./www/admin:/usr/share/nginx/html/admin:ro
+      - ./www/app:/usr/share/nginx/html/app:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on: [api]
+    mem_limit: 128m
+    restart: always
+    logging: *default-logging
+    networks: [diewei-net]

@@ -28,7 +28,11 @@ venv/
 .env.local
 *.env.local
 docker/.env
+docker/.env.prod
 !docker/.env.example
+!docker/.env.prod.example
+# TLS 私钥（gen-selfsigned.sh 生成，绝不可入库）
+docker/certs/
 
 # --- IDE / 编辑器 ---
 .idea/
