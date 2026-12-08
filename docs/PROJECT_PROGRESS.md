@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八）
+**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八；**第 12 批 App 剩余页面见 §五之二十**）
 **当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；**第 11 批 App 补页面已由并行会话完成并提交**（`738f17c`/`7070f10`）
-**下一阶段**：第 10 批（后台前端 39 页）由另一会话负责；R-EXT-09 的「无上游时检索降级策略」与两条数据层假可用待用户定夺
+**下一阶段**：**第 12 批 App 剩余页面已完成**（用量/额度流水/订阅/设备/注销/模型目录，analyze 0 issue、test 12 passed/1 skipped、build web EXIT=0，见 §五之二十）；第 10 批（后台前端 39 页）由另一会话负责；R-EXT-09 的「无上游时检索降级策略」与两条数据层假可用待用户定夺
 
 ---
 
@@ -1587,6 +1587,29 @@ POST /account/deletion-request (202)
 **门禁**：`gate_stage6_batch9.sh` 由 9 组扩到 **10 组**（新增第 10 组 R-OPS-02），`ALL_GATES_PASSED`；`smoke_admin.sh` **319/0**（第 9 批 305 + 14）；十一套回归零 FAIL；单测全绿；jar 约 96.4 MB。
 
 **改文件（非 App）**：17 个 tracked 文件 `+375/−37`（含 `AdminAccountService` +105、`AdminModelService` +58、`AppUserMapper` +24、`AdminController` +18、`pom.xml` +21、`application.yml` +15、`LoggingMailSenderConfig`、`ErrorCode`/`RateLimitPolicies` 生成物、`docker/.env.example`、`tools/api/*` 3 个、`docs/04-api/*` 4 个、`smoke_admin.sh` +49、`gate_stage6_batch9.sh`）；新增 `SmtpMailProperties`(43)/`SmtpMailSenderConfig`(133)/`SmtpMailPropertiesTest`(55)/`smtp_sink.py`(118)/`gate_r_ops_02.sh`(236)。**无迁移改动**（`ck_mail_type` 复用 `RESET_PASSWORD`，`AppUserMapper` 只加方法）。
+
+## 五之二十、阶段 6 第 12 批：App 剩余页面（用量/额度流水/订阅/设备/注销/模型目录，2026-12-08）
+
+**背景**：用户（m08075）「那继续完成app页面」。第 11 批把会话/记忆/知识库补到可用后，「我的」页签仍留着一批写着「接口未实现（第8批）」的禁用占位——但对应端点第 8 批其实已实现（`GET /usage/summary`、`/usage/by-model`、`/quota/transactions`、`/plans`、`/subscription`、`/devices`、`/account/deletion-request`、`/models`）。本批把这些占位全部换成接真后端的页面，不改后端/契约。
+
+**新增页面（6 个）**
+- `diewei-app/lib/features/usage/usage_center_page.dart`（P-80）：近 7/30/90 天切换 + 总览（请求数 / 输入 / 输出 / total tokens / 预估费用 / 失败数）+ 按模型列表。
+- `diewei-app/lib/features/usage/quota_transactions_page.dart`（P-81）：全部 / Token / 存储筛选 + 游标「加载更多」+ 逐条流水。
+- `diewei-app/lib/features/usage/subscription_page.dart`（P-82）：当前订阅卡 + 套餐卡 + 切换确认；未接支付时 `POST /subscription/change` 返回 **1706** 弹「在线支付尚未开放」，**不伪造成功**；可取消自动续费。
+- `diewei-app/lib/features/account/devices_page.dart`（P-96）：设备列表 + 下线二次确认。
+- `diewei-app/lib/features/account/deletion_page.dart`（P-98）：未申请＝密码 + 原因 + 强警告表单；已申请＝状态卡 + 冷静期内撤销。
+- `diewei-app/lib/features/account/models_page.dart`（P-70）：按 modelType 分组 + 能力 chips + 上下文/价格 + 凭据模式（平台托管 / 需自带 Key）。
+
+**改动**
+- 新增 `diewei-app/lib/domain/models/billing.dart`：`UsageSummary` / `UsageByModel(List)` / `QuotaTransaction(Page)` / `Plan(List)` / `Device` / `AccountDeletion`（`fromJson` 缺字段一律给零值，不抛异常）。
+- `diewei-app/lib/data/repositories/me_repository.dart`：新增 11 方法（usageSummary / usageByModel / quotaTransactions / plans / subscription / changeSubscription[带 `Idempotency-Key`] / cancelSubscription / devices / unbindDevice / deletionStatus / requestDeletion / cancelDeletion）。
+- `diewei-app/lib/features/account/account_tab.dart`：新增 `_ManageCard`（用量明细 / 额度流水 / 订阅与套餐 / 模型目录 导航）；删除过期的 `_DisabledLine`（额度流水、订阅）；「登录设备」→DevicesPage、「注销账号」→DeletionPage、「导出我的数据」保留禁用并改文案「导出任务尚未开放」。
+
+**验证**：`flutter analyze lib test` → **No issues found**；`flutter test` → **12 passed / 1 skipped**（新增 `diewei-app/test/billing_pages_test.dart` 7 条：6 页渲染 + 空态/错态，全部走受控 `MockClient` 桩、断言真实 UI 文本）；`flutter build web --release` → EXIT=0。
+
+**明确不做（诚实登记）**：P-97「导出我的数据」后端 `EXPORT` 任务仍无 handler（第 8 批遗留 B2），保持禁用文案；订阅付费开通受支付通道未接（1706）限制；模型切换不在本页（在 Agent 用途级设置里）。
+
+**决策 D-152**：本批为纯前端接线批，不新增/不改后端端点与契约；占位文案「接口未实现（第8批）」属陈旧信息，随本批一并清除。
 
 ---
 

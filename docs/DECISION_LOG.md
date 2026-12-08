@@ -1640,6 +1640,17 @@
 
 ---
 
+## D-152 第 12 批 App 剩余页面为「纯前端接线批」：不改后端/契约，清除陈旧占位文案
+
+- 背景：第 11 批（会话/记忆/知识库）完成后，「我的」页签仍有多处禁用项写着「接口未实现（第8批）」，但对应端点第 8 批已实现（`/usage/summary`、`/usage/by-model`、`/quota/transactions`、`/plans`、`/subscription`、`/devices`、`/account/deletion-request`、`/models`）。属前端未接线，不是后端缺口。
+- 决策：新增 6 个页面（用量明细 P-80 / 额度流水 P-81 / 订阅与套餐 P-82 / 登录设备 P-96 / 注销账号 P-98 / 模型目录 P-70）、`billing.dart` 视图模型、`MeRepository` 11 个方法，并在 `account_tab.dart` 用 `_ManageCard` 导航替换过期占位。**只前端，不改任何后端端点 / 契约 / 迁移**；陈旧文案「接口未实现（第8批）」一并删除。
+- 理由：后端能力已在第 8 批就绪，纯接线即可消除「文档说做了、界面说没做」的自相矛盾；不动后端把风险面压到最小。
+- 诚实边界：P-97「导出我的数据」后端 `EXPORT` 任务仍无 handler（B2 遗留），保持禁用；付费订阅受支付通道未接（1706）限制；模型切换仍在 Agent 用途级设置，不在模型目录页。
+- 验证：`flutter analyze lib test` 0 issue；`flutter test` 12 passed/1 skipped（新增 `test/billing_pages_test.dart` 7 条）；`flutter build web --release` EXIT=0。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |
