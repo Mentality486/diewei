@@ -348,7 +348,7 @@
 - [x] **门禁** `bash database/scripts/gate_stage6_batch8.sh`：八组全绿 `ALL_GATES_PASSED`，含**十套既有冒烟回归**（`smoke_auth 48 / smoke_agent 118 / smoke_model 57 / smoke_chat 77 / smoke_byok 48 / smoke_memory 107 / smoke_worker 32 / smoke_quota 22 / smoke_knowledge 86 / smoke_media 91`，全部 0 失败）
 - [x] ~~**B1 R-ARC-04 额度并发压测**~~ → **2026-12-07 已做**：`bash database/scripts/stress_quota_concurrency.sh` → `PASS=15 FAIL=0` `R_ARC_04_PASSED`（12 并发真打上游，不变式恒等、`RESERVE`/`SETTLE` 各 12 条一一配对、`reserved` 归零、无重复幂等键、`SETTLE` 累计等于 `used_amount`、`model_usage` 12 行无负 token）
 - [x] ~~**B1b 额度并发压测扩面**~~ → **2026-12-08 已做**：`bash database/scripts/stress_quota_multipath.sh` → `PASS=23 FAIL=0` `R_ARC_04_B1B_PASSED`。四路并发同时打同一行 `quota_account`：同步×16 + **SSE 流式×16**（走 `ChatStreamService` 同一 reserve/settle）+ **管理员调额度×10 正 / ×6 负**（`POST /admin/users/{id}/quota/adjust`，行锁 + 乐观锁 + 幂等键）。核对：`available = total - used - reserved` 恒等、`reserved` 归零、管理员正调增量之和 = `total_granted` 净增、落库调整条数 = 响应成功条数、无重复幂等键、`model_usage` 无负 token、并发后账户仍可用。**过程中发现并修复一个真实额度泄漏**（D-145）：SSE 并发上限 1310 被拒时预扣不归还，`reserved` 卡 26624，已在 `StreamController` + `ChatStreamService.abortClaimed` 修复。**残留**：管理员写限流实测 16 并发里 13 条被 1005 挡（保护行为）；`smoke_quota.sh` 第 2 节 SSE-cancel-SETTLE 有上游时序竞态偶发（与本改动无关）
-- [ ] **B2 数据导出（`EXPORT`）只有 `JobType` 没有 handler**：第 8 批范围内未做，契约 `AccountDeletionRequest` 附近也没有对应端点；若产品要「注销前导出」，需新增契约 + handler
+- [x] ~~**B2 数据导出（`EXPORT`）只有 `JobType` 没有 handler**~~ → **2026-12-08 已做**（D-153）：新增 `ExportJobHandler` + `DataExportService`/`AccountExportService` + `POST/GET /api/v1/account/export-request`（202/200）+ App 导出页 P-97；`smoke_export.sh` 29/29。异步导出 JSON 快照（8 段：资料/设置/Agent/记忆/会话/消息/知识文档/媒体清单），产物入对象存储、`presignGet` 短链下载、**不含密码哈希/TOTP 密钥**。**残留**：媒体只导清单不含二进制；导出为快照，不保证与实时一致
 - [ ] **B3 冷静期撤销依赖「保留一条会话」**：若用户主动退出那台设备，或换设备，仍无法撤销（`login` 被 1113 拒）→ 需产品决定是否给「凭密码撤销」的独立入口（D-133 的残留）
 - [ ] **B4 `subscription` 表从未被写入**：`POST /subscription/change` 到付费档返 1706（D-131），到 FREE 只改 `auto_renew`，**全仓仍没有任何插入 `subscription` 的代码**。接支付后需要：创建订阅 → 首期账单 → `plan_code` 更新 → `entitlement` 同步
 - [ ] **B5 `entitlement` 表仍 0 行且全仓零引用**：当前 `entitlements` 取套餐 `features`（D-135）；若要做「单独授予」（促销、补偿），需接 `entitlement` 表
@@ -436,4 +436,4 @@
 - [x] 向量维度锁 1536 是否接受 → **已锁 1536 + halfvec**（D-036/D-037）
 - [ ] 记忆待确认阈值是否采用 0.75
 - [ ] 媒体保留期默认天数
-- [ ] 是否需要第一阶段就做数据导出（AC-AUTH-16 工作量不小）
+- [x] ~~是否需要第一阶段就做数据导出（AC-AUTH-16 工作量不小）~~ → **2026-12-08 已做**（D-153，用户 m08416「都做继续」）：异步导出端点 + handler + App 页已落地（见 B2）

@@ -1651,6 +1651,17 @@
 
 ---
 
+## D-153 账号数据导出复用 `JobType.EXPORT` + `async_job.result` 存产物元信息，不新增迁移
+
+- 背景：`JobType.EXPORT` 自第 8 批起只有枚举无 handler，App P-97「导出我的数据」一直禁用（B2 遗留）。用户 m08416「都做继续」要求补齐。
+- 决策：后端新增 `ExportJobHandler`（worker）+ `DataExportService`/`AccountExportService`（application）+ `AccountExportController`（`POST/GET /api/v1/account/export-request`，202/200）+ `DataExportMapper`（`diewei-domain`，独立 @Mapper，8 段手写 `@Select` 返回 `Map`）；产物 JSON 写入对象存储，下载走 `StorageGateway.presignGet(10min)`；**复用 `async_job.result` 列存 `{objectKey,sizeBytes,generatedAt,expiresAt}`，不新增迁移**。
+- 关键约束：①去重键 `export:{userId}:{ms}` 每次唯一——`ux_async_job_dedup` 把历史 `SUCCEEDED` 也算占用（D-109 同类坑），固定键会让「导出过一次就再也导不了」；②导出内容 `app_user` 段**剔除 password_hash / totp_secret** 等凭据；③`MessageMapper`/`ConversationMapper` 不继承 BaseMapper（`message` 为 HASH 分区），故导出用独立 `DataExportMapper` 而非复用实体 mapper，条件必带 `tenant_id`；④handler 先 `markSucceeded(jobId,result)` 再返回，`WorkerRuntime.closeJobAsSucceeded` 因 `WHERE status IN(PENDING,RUNNING)` 影响 0 行，不会冲掉 result。
+- 诚实边界：导出为异步快照，期间新增数据不含；媒体只导清单与元信息（不含二进制本体）；不改变无支付/无 embedding 的既有外部依赖限制。
+- 验证：`mvn package`/`mvn test` 绿（RateLimitPoliciesTest 160）；`smoke_export.sh` 29/29；契约 160/112/222 一致；app `flutter analyze` 0 issue、`flutter test` 10 passed、`build web` EXIT=0。
+- 状态：生效
+
+---
+
 ## 变更记录
 
 | 编号 | 说明 |

@@ -3,9 +3,9 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八；**第 12 批 App 剩余页面见 §五之二十**）
+**最后更新**：2026-12-08（阶段 6 收尾补丁：B1b 并发扩面 + R-OPS-02 真实 SMTP + R-EXT-09 向量化诚实化，见 §五之十九；第 11 批 App 补页面见 §五之十八；**第 12 批 App 剩余页面见 §五之二十**；**账号数据导出（EXPORT handler + 导出端点 + App 导出页 P-97）见 §五之二十一**）
 **当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；**第 11 批 App 补页面已由并行会话完成并提交**（`738f17c`/`7070f10`）
-**下一阶段**：**第 12 批 App 剩余页面已完成**（用量/额度流水/订阅/设备/注销/模型目录，analyze 0 issue、test 12 passed/1 skipped、build web EXIT=0，见 §五之二十）；第 10 批（后台前端 39 页）由另一会话负责；R-EXT-09 的「无上游时检索降级策略」与两条数据层假可用待用户定夺
+**下一阶段**：**第 12 批 App 剩余页面已完成**（用量/额度流水/订阅/设备/注销/模型目录，analyze 0 issue、test 12 passed/1 skipped、build web EXIT=0，见 §五之二十）；**账号数据导出已完成**（后端 EXPORT handler + `POST/GET /account/export-request` + App 导出页 P-97，mvn package/test 绿、smoke_export 29/29、app analyze 0 issue/test 10 passed/build EXIT=0，见 §五之二十一）；第 10 批（后台前端 39 页）由另一会话负责；下一步为阶段 7 E2E-01~13
 
 ---
 
@@ -1613,6 +1613,33 @@ POST /account/deletion-request (202)
 
 ---
 
+## 五之二十一、阶段 6 导出补批：账号数据导出（EXPORT handler + 导出端点 + App 导出页，2026-12-08）
+
+**背景**：第 8 批至第 12 批一直遗留 `JobType.EXPORT`「只有枚举没有 handler」，App P-97「导出我的数据」因此只能保持禁用（B2 / D-152 诚实边界）。本批补齐后端异步导出链路与 App 导出页，删掉最后一条「接口未实现」类占位。
+
+**后端（新增 6 文件 + 改 2 文件 + 契约重生成）**
+- 新建 `diewei-server/diewei-domain/.../export/mapper/DataExportMapper.java`：独立 `@Mapper`，8 个 `@Select` 查询返回 `List<Map<String,Object>>`，全部按 `tenant_id` + 用户归属过滤并带 LIMIT 上限——profile(app_user，**不含 password_hash / totp_secret**)、settings、agents、memories(join agent)、conversations、messages(join conversation)、knowledgeDocuments(join space+agent)、mediaAssets。
+- 新建 `diewei-application/.../billing/ExportRequestView.java`：record(requestId,status,requestedAt,expiresAt,sizeBytes,downloadUrl)。
+- 新建 `diewei-application/.../billing/DataExportService.java`：`generate(tenantId,userId,jobId)` 组装 8 段 + schema(`diewei-export-v1`)/generatedAt/tenantId/userId → Jackson 序列化 → `StorageGateway.putObject("{tenantId}/exports/{userId}/{jobId}-{ms}.json")` → 返回结果 JSON。
+- 新建 `diewei-application/.../billing/AccountExportService.java`：`begin`（去重键 `export:{userId}:{ms}` 唯一，避免 `ux_async_job_dedup` 把历史 SUCCEEDED 也当占用导致二次导出永远入不了队——D-109 同类坑）/ `status`（`AsyncJobMapper.findLatestExport`）/ `toView`（result 解析 objectKey/size/expiresAt，>过期→EXPIRED，否则 READY + `presignGet` 10min 下载链接）/ `mapStatus`。
+- 新建 `diewei-worker/.../job/handler/ExportJobHandler.java`：`jobType()=EXPORT`，`handle` 取 jobId→载荷 tenantId/userId→`DataExportService.generate`→`markSucceeded(jobId,result)`。
+- 新建 `diewei-api/.../billing/AccountExportController.java`：`POST /api/v1/account/export-request`→**202** ApiResponse.ok(view)；`GET /api/v1/account/export-request`→ApiResponse.ok(status)。
+- 改 `AsyncJobMapper.java`：新增 `findLatestExport(tenantId,userId)`（`payload->>'userId'` 匹配、按 id 倒序取 1）。
+- 契约：`tools/api/api_schemas.py` 加 `ExportRequestView`；`tools/api/api_endpoints.py` cat 30 加 `POST/GET /account/export-request`（USER，202/200，幂等键语义）→ 重跑生成器得 **160 接口 / 112 错误码 / 222 schema** 一致，`RateLimitPoliciesTest` 160 通过。
+
+**App（新增 1 页 + 改 2 文件 + 测试）**
+- 新建 `diewei-app/lib/features/account/export_page.dart`（P-97）：说明卡（含什么/不含什么/产物保留 7 天/下载链接 10 分钟）+ 未发起空态 + 状态卡（PROCESSING 3s 轮询进度 / READY 下载链接可复制 / EXPIRED / FAILED / 重新导出）。
+- `billing.dart` 加 `ExportRequest`；`me_repository.dart` 加 `exportStatus()`/`requestExport()`；`account_tab.dart` 把「导出我的数据」由禁用改为 → ExportPage。
+- `test/billing_pages_test.dart` 加 3 条（空态 / READY / PROCESSING），共 **10 passed**。
+
+**验证**：`mvn -q -DskipTests package` 成功（jar 96435269 字节）；`mvn -q test` 无 Failures（RateLimitPoliciesTest 158→160）；`database/scripts/smoke_export.sh` **PASS=29 FAIL=0**（202→SUCCEEDED→下载校验 8 段/不含敏感字段/越界拒绝/幂等新 requestId）；`flutter analyze lib test` 0 issue；`flutter test test/billing_pages_test.dart` 10 passed；`flutter build web --release` EXIT=0。
+
+**诚实边界**：导出为异步快照，期间新增数据不含；媒体只导出清单与元信息（不含二进制本体，避免对象存储大包）；无支付/无 embedding 的限制不影响导出。
+
+**决策 D-153**：导出复用 `JobType.EXPORT` + `async_job.result` 存产物元信息，不新增迁移；下载走对象存储 `presignGet` 短时链接；导出不含密码哈希/TOTP 密钥等凭据字段。
+
+---
+
 ## 六、未完成 / 明确不做（累计）
 
 - ~~未写任何业务代码（**按流程要求**，阶段 1–5 不写代码，见 D-014）。~~ **阶段 5 已开始写工程代码**（骨架，无业务逻辑），业务实现留阶段 6。
@@ -1664,6 +1691,7 @@ POST /account/deletion-request (202)
 | 9 | ✅ 第 9 批 | **后台接口**（`diewei-admin` 首次有纵向切片）+ **RBAC 到按钮级**（`PermissionAspect` + 权限码驱动），51 个新增端点（后台累计 54） | `ADMIN_PAGE_LIST.md` |
 | 10 | 第 10 批 | 后台前端补页面（39 页，按权限域分批） | `ADMIN_PAGE_LIST.md:60-98` |
 | 11 | ✅ 第 11 批 | App 补页面（会话/记忆/知识库）：聊天图片发送、记忆分类筛选+详情页、知识库上传+文档详情+检索 | `APP_PAGE_LIST.md` |
+| — | ✅ 导出补批 | 账号数据导出：`EXPORT` JobHandler + `POST/GET /account/export-request`（202/200）+ App 导出页 P-97，补齐 B2 遗留 | `APP_PAGE_LIST.md` P-97、FR-AUTH-09、AC-AUTH-16 |
 | — | 跨批 | ~~`docker build` 打通 api/worker（AC-P5-09）~~ **已补齐**；ArchUnit AR-01/AR-07 改回严格；`subject_hash` 盐管理；管理员 TOTP 流程；`openapi-generator` 生成 SDK | 见 `TODO.md` |
 
 ### 7.0 开工前需定夺（2026-12-04 第 5 批后现状）
