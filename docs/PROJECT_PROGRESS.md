@@ -3,7 +3,7 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-08（**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一；**阶段 8 部署上线 + 备份恢复演练见 §五之二十三**；**阶段 7 E2E 全量真跑见 §五之二十六**）
+**最后更新**：2026-12-09（**个人自定义 Key（D-168）见 §五之二十七**；**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一；**阶段 8 部署上线 + 备份恢复演练见 §五之二十三**；**阶段 7 E2E 全量真跑见 §五之二十六**）
 **当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；App 第 11/12 批 + 导出补批、**后台第 10 批前端 39 页** 均已完成
 **下一阶段**：**第 10 批（后台 Web 前端）已完成**——26 个新视图 + 8 个 api 模块，38 文件 `+4976/−53`，`pnpm build` 0 TS 错误（D-154~D-158，见 §五之二十二；3 页因无后端端点诚实跳过、C-1~C-3 契约缺口已按用户指示补齐、C-4 待定夺）；第 12 批 App 剩余页面与账号数据导出已完成（§五之二十/二十一）；**阶段 8 部署上线 + 备份恢复演练已完成**（生产编排六服务 healthy + 备份恢复演练 18/18 + 交付文档，见 §五之二十三 / D-159）；**阶段 8 运维补强（WAL 归档 + monitor.sh + basebackup，D-164）已完成**；**阶段 7 E2E 全量真跑完成**（13/13 场景 PASS、1058 断言 0 失败，见 §五之二十六 / D-167）。**剩余**：外部依赖项（embedding 真实上游、ASR/TTS 供应商、支付真实商户、多实例 HA）待上游/商户接入后复验；待用户确认进入下一阶段
 
@@ -1798,6 +1798,23 @@ POST /account/deletion-request (202)
 ### 5z.4 产出与证据
 
 - `database/scripts/e2e/run_e2e.sh`（编排器）、`database/scripts/e2e/e2e_gap.sh`（§A 切模型一致性 / §B 多设备同步与吊销）、`docs/07-testing/E2E_TEST_PLAN.md`（状态更新为已全量真跑）、`docs/07-testing/E2E_RESULTS.md`（真跑生成，1058/0）。
+
+## 五之二十七、个人自定义 OpenAI 兼容服务（个人 Key，2026-12-09）
+
+**目标**：让用户用自己的 OpenAI 兼容服务（自填 `baseUrl` + `key` + 模型名），对话、摘要、记忆抽取、向量化、语音全部可走个人 Key。
+
+**改动**：
+- 迁移 **V15**（`user_api_key.base_url/protocol`、`provider_id` 可空、`ux_user_api_key_base_url`；`model_provider` 种子 `custom-byok`；`model_definition.owner_user_id` + `ux_model_definition_owner_code`；`DO$$` 自检）。
+- 后端：`ApiKeyService`（自定义 baseUrl 校验/归一、`ApiKeyView` 加 baseUrl/protocol、test 用用户 baseUrl）、`ModelRouteResolver`（owner 隔离查询 + baseUrl/protocol 覆盖）、新增 `UserModelService` + `UserModelController`（`GET/POST /api/v1/me/models`、`DELETE /{id}`）、`ApiKeyCreateRequest` 加 baseUrl。
+- 契约：171 接口 / 233 schema / 115 错误码 / 19 限流策略，三个 `--check` 通过。
+- App：`我的 → API Key` 页支持「自定义服务地址」；新增「我的模型」卡片（新建/删除自定义模型）；`flutter analyze` 无 issue。
+- 端到端：`database/scripts/custom_key_mock.py` + `gate_custom_key_e2e.sh` → `PASS=26 FAIL=0`。
+
+**验证**：`mvn -o -B test` 全绿（application 197 / boot 8）、jar **96513247** 字节、V15 已在演示库执行成功。
+
+**未做 / 限制**：真实第三方服务凭据由用户自备（本机仅 mock 验证）；`base_url` 未做域名/IP 白名单（R-SEC-14）；App 端「按用途绑定模型」的入口沿用既有 Agent 设置页，本轮未新增该页交互。
+
+---
 
 ## 六、未完成 / 明确不做（累计）
 

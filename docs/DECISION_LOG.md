@@ -1771,3 +1771,24 @@
 - 决策③：`e2e_gap` §B 不再断言「被吊销后旧 access token 立即 401」。access token 为无状态 JWT（`jwt.user.access-ttl=900s`），拦截器只验签+过期、不查会话状态；吊销在 refresh 生效。改断言「被吊销会话 refresh 失效」，并将「≤15 分钟窗口」登记为已知设计权衡（`docs/TODO.md`）。worker ERROR 守卫扣除 `EMBEDDING 1509`（R-EXT-09）后判定。
 - 结果：13/13 场景 PASS，1058 断言 0 失败（`E2E_ALL_SCRIPTS_PASSED`）；E2E-07/08/09 标 LIMITED（embedding / ASR-TTS / 支付外部依赖）。
 - 状态：已生效。
+
+---
+
+## D-168 个人自定义 OpenAI 兼容服务：`model_definition.owner_user_id` + `user_api_key.base_url/protocol`
+
+**背景**：用户要求「支持个人配置 key 使用」，且选定范围为「自定义 OpenAI 兼容服务 + 全用途可用」（对话、摘要、记忆抽取、向量化、ASR/TTS 都能用个人 Key）。原 BYOK 只复用平台 `model_provider` 的 `base_url`，用户无法填自己的服务地址，也无法新增模型。
+
+**决策**：
+1. `user_api_key` 增加 `base_url VARCHAR(500)`、`protocol VARCHAR(32)`，`provider_id` 改为可空；新增 `ux_user_api_key_base_url (tenant_id, user_id, base_url) WHERE deleted_at IS NULL AND base_url IS NOT NULL`。种子一行 `model_provider`（`code='custom-byok'`，`protocol='OPENAI_COMPATIBLE'`，`base_url` 空）作为「自定义服务」的归属供应商。
+2. `model_definition` 增加 `owner_user_id BIGINT`（NULL = 平台模型），并加 `ux_model_definition_owner_code (owner_user_id, code) WHERE owner_user_id IS NOT NULL`；用户自建模型价格记 0、`is_platform=false`。
+3. `ModelRouteResolver` 的 BYOK 分支：requestedCode 先按 `owner_user_id = 当前用户 OR owner_user_id IS NULL` 查可用模型；`base_url`/`protocol` 优先取用户 Key 上填的自定义值，否则回落到供应商默认。
+
+**理由**：`agent_model_config.model_id` 是 NOT NULL 外键指向 `model_definition`，「随便填个模型名」在数据模型上无处安放；只有把用户自建模型登记成 `model_definition` 行（带 `owner_user_id`）才能让「按用途绑定」这条既有链路原样复用，且天然可做 owner 隔离（别人的模型查不到、删不掉）。
+
+**已钉住**：
+- `base_url` 只允许 http/https，去掉尾部 `/`；**未做域名/IP 白名单**（用户可填内网地址）——登记 **R-SEC-14**，生产建议加出口白名单。
+- 用户自建模型不走平台计费（价格为 0），用量记账主体为 `BYOK`。
+- 删除 Key 时把引用它的 `agent_model_config` 降级回 `PLATFORM`（沿用既有 `detachApiKey`）。
+- 删除模型前检查 `agent_model_config.countByModelId > 0` 则拒绝（400），避免断链。
+
+**验证**：契约 171 接口 / 233 schema / 115 错误码；单测 application 197、boot 8（含 ArchitectureTest 8/8）全绿；jar 96513247；`database/scripts/gate_custom_key_e2e.sh` `PASS=26 FAIL=0`（自定义 Key 建/测、自建 CHAT+EMBEDDING 模型、绑 agent 两用途、知识检索与对话都经 mock 服务收到用户 Key）。

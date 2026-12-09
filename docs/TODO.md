@@ -136,6 +136,17 @@
 
 ---
 
+### 阶段 6 补批：个人自定义 Key（2026-12-09，D-168）
+
+- [x] `user_api_key` 加 `base_url`/`protocol`、`model_definition` 加 `owner_user_id`（迁移 V15）
+- [x] `ApiKeyService` 支持自定义服务地址；`ModelRouteResolver` 按 owner 隔离 + baseUrl 覆盖
+- [x] `GET/POST /me/models`、`DELETE /me/models/{id}` 用户自建模型
+- [x] App「我的 → API Key」页增强 + 「我的模型」卡片
+- [x] 端到端 `gate_custom_key_e2e.sh` `PASS=26 FAIL=0`
+- [ ] K10 自定义 `base_url` 域名/IP 白名单（R-SEC-14）——生产放开前必须做
+- [ ] K11 用量报表区分 BYOK 与平台代付（R-OPS-04）
+- [ ] K12 真实第三方服务联调（需用户提供真实 baseUrl + key，目前仅本地 mock）
+
 ## 阶段 6（模块开发，11 批）— 第 9 批已完成、第 9.5 批收尾补丁已完成，待用户审核
 
 ### 第 1 批：认证纵向切片（20 个端点）
