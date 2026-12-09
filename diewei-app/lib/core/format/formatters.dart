@@ -78,6 +78,29 @@ class Timestamps {
     return '更早';
   }
 
+  /// 对话里跨天时的日期分隔标题：今天 / 昨天 / 「11 月 20 日」/ 「2025 年 12 月 1 日」。
+  ///
+  /// 与 `section`（列表分段）分开：分段只到「本週/更早」这种粗粒度，
+  /// 而消息流里用户想确认的是具体哪一天，所以这里给到「几月几号」。
+  static String dayHeader(DateTime? time, {DateTime? now}) {
+    if (time == null) {
+      return '';
+    }
+    final local = time.toLocal();
+    final base = (now ?? DateTime.now()).toLocal();
+    final days = _dayDiff(base, local);
+    if (days <= 0) {
+      return '今天';
+    }
+    if (days == 1) {
+      return '昨天';
+    }
+    if (local.year == base.year) {
+      return '${local.month} 月 ${local.day} 日';
+    }
+    return '${local.year} 年 ${local.month} 月 ${local.day} 日';
+  }
+
   /// 「剩余 12 天」这类倒计时。返回 null 表示没有截止时间。
   static String? countdown(DateTime? deadline, {DateTime? now}) {
     if (deadline == null) {

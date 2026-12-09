@@ -111,6 +111,22 @@ class _ChatTabState extends State<ChatTab> {
     });
   }
 
+  /// 两条消息是否跨了一天（用于在消息流里插日期分隔）。
+  /// 拿不到时间就不分隔，宁可少画一条，也不按错误日期分错组。
+  bool _shouldShowDay(ChatMessage? prev, ChatMessage current) {
+    final now = current.createdAt;
+    if (now == null) {
+      return false;
+    }
+    final before = prev?.createdAt;
+    if (before == null) {
+      return true;
+    }
+    final a = now.toLocal();
+    final b = before.toLocal();
+    return a.year != b.year || a.month != b.month || a.day != b.day;
+  }
+
   @override
   void dispose() {
     _controller?.removeListener(_onControllerChanged);
@@ -311,16 +327,47 @@ class _ChatTabState extends State<ChatTab> {
               ),
             ),
             for (final session in grouped[section]!)
-              _SessionTile(
-                session: session,
-                onTap: () async {
-                  await controller.openSession(session);
-                  setState(() {});
-                  _scrollToBottom();
+              Dismissible(
+                key: ValueKey('session-${session.id}'),
+                // 左滑归档、右滑删除——与长按菜单里的两个动作对齐。
+                // 用 confirmDismiss 执行动作并恒返回 false：Dismissible 不自删，
+                // 由 controller 从列表里移除后重建（返回 true 会让它在
+                // 「已 dismiss 但仍在 tree」时断言失败）。
+                background: _SwipeHint(
+                  alignment: Alignment.centerLeft,
+                  icon: Icons.archive_outlined,
+                  label: '归档',
+                  background: Theme.of(context).colorScheme.primaryContainer,
+                  foreground: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+                secondaryBackground: _SwipeHint(
+                  alignment: Alignment.centerRight,
+                  icon: Icons.delete_outline,
+                  label: '删除',
+                  background: Theme.of(context).colorScheme.errorContainer,
+                  foreground: Theme.of(context).colorScheme.onErrorContainer,
+                ),
+                confirmDismiss: (direction) async {
+                  if (direction == DismissDirection.endToStart) {
+                    if (await _askDelete(context, session)) {
+                      await controller.deleteSession(session);
+                    }
+                  } else {
+                    await controller.archiveSession(session);
+                  }
+                  return false;
                 },
-                onArchive: () => controller.archiveSession(session),
-                onRename: () => _promptRename(context, controller, session),
-                onDelete: () => _confirmDelete(context, controller, session),
+                child: _SessionTile(
+                  session: session,
+                  onTap: () async {
+                    await controller.openSession(session);
+                    setState(() {});
+                    _scrollToBottom();
+                  },
+                  onArchive: () => controller.archiveSession(session),
+                  onRename: () => _promptRename(context, controller, session),
+                  onDelete: () => _confirmDelete(context, controller, session),
+                ),
               ),
           ],
           const SizedBox(height: 72),
@@ -364,9 +411,10 @@ class _ChatTabState extends State<ChatTab> {
     }
   }
 
-  Future<void> _confirmDelete(
+  /// 只问「删不删」，不做删除动作——供长按菜单（问完自己删）与左滑
+  /// （问完由 Dismissible 回调删）两处复用，避免两份一样的对话框。
+  Future<bool> _askDelete(
     BuildContext context,
-    ChatController controller,
     Conversation session,
   ) async {
     final confirmed = await showDialog<bool>(
@@ -389,7 +437,15 @@ class _ChatTabState extends State<ChatTab> {
         ],
       ),
     );
-    if (confirmed == true) {
+    return confirmed == true;
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    ChatController controller,
+    Conversation session,
+  ) async {
+    if (await _askDelete(context, session)) {
       await controller.deleteSession(session);
     }
   }
@@ -436,7 +492,11 @@ class _ChatTabState extends State<ChatTab> {
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
-                    return MessageBubble(
+                    final showDay = _shouldShowDay(
+                      index > 0 ? messages[index - 1] : null,
+                      message,
+                    );
+                    final bubble = MessageBubble(
                       message: message,
                       streaming: controller.isStreaming(message),
                       onLongPress: () => _showMessageActions(
@@ -444,6 +504,20 @@ class _ChatTabState extends State<ChatTab> {
                         controller,
                         message,
                       ),
+                    );
+                    if (!showDay) {
+                      return bubble;
+                    }
+                    // 跨天插一条日期分隔：长对话里用户靠它确认「这句是今天说的
+                    // 还是上周说的」，比每条都挂时间戳干净。
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _DayDivider(
+                          label: Timestamps.dayHeader(message.createdAt),
+                        ),
+                        bubble,
+                      ],
                     );
                   },
                 ),
@@ -540,40 +614,50 @@ class _ChatTabState extends State<ChatTab> {
                   ),
                 )
               else
-                Tooltip(
-                  message: '发送',
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: FilledButton(
-                      onPressed: () async {
-                        final text = _composer.text;
-                        final mediaIds = <int>[
-                          for (final p in _pendingImages)
-                            if (p.assetId != null) p.assetId!,
-                        ];
-                        // 纯图片消息（无文字）也允许发；两者都空才拦截。
-                        if (text.trim().isEmpty && mediaIds.isEmpty) {
-                          return;
-                        }
-                        // 还有图片没上传完就发，会丢掉它们——明确挡住。
-                        if (_pendingImages.any((p) => p.assetId == null)) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('图片还在上传，稍等一下～')),
-                          );
-                          return;
-                        }
-                        _composer.clear();
-                        setState(_pendingImages.clear);
-                        await controller.send(text, mediaAssetIds: mediaIds);
-                      },
-                      style: FilledButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(44, 44),
+                // 输入为空（也没有图片）时把发送键置灰：可点但不能发的按钮，
+                // 用户点了没反应会以为卡住。用 `ValueListenableBuilder` 只听输入框，
+                // 不为每次按键重建整页。
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _composer,
+                  builder: (context, value, _) {
+                    final canSend = value.text.trim().isNotEmpty || hasImages;
+                    return Tooltip(
+                      message: '发送',
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: FilledButton(
+                          onPressed: canSend
+                              ? () async {
+                                  final text = _composer.text;
+                                  final mediaIds = <int>[
+                                    for (final p in _pendingImages)
+                                      if (p.assetId != null) p.assetId!,
+                                  ];
+                                  // 还有图片没上传完就发，会丢掉它们——明确挡住。
+                                  if (_pendingImages
+                                      .any((p) => p.assetId == null)) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text('图片还在上传，稍等一下～')),
+                                    );
+                                    return;
+                                  }
+                                  _composer.clear();
+                                  setState(_pendingImages.clear);
+                                  await controller.send(text,
+                                      mediaAssetIds: mediaIds);
+                                }
+                              : null,
+                          style: FilledButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(44, 44),
+                          ),
+                          child: const Icon(Icons.arrow_upward, size: 20),
+                        ),
                       ),
-                      child: const Icon(Icons.arrow_upward, size: 20),
-                    ),
-                  ),
+                    );
+                  },
                 ),
             ],
           ),
@@ -1004,6 +1088,83 @@ class _PendingThumb extends StatelessWidget {
                 ),
                 child: Icon(Icons.close, size: 14, color: scheme.onSurface),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 消息流里的日期分隔。居中的小字，两侧不需要横线——横线会把它读成
+/// 「另一个气泡」，而它只是时间路标。
+class _DayDivider extends StatelessWidget {
+  const _DayDivider({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    if (label.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppTheme.gapSmall, bottom: AppTheme.gap),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(AppTheme.radius),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 左滑/右滑时露出的动作提示条（归档 / 删除）。
+class _SwipeHint extends StatelessWidget {
+  const _SwipeHint({
+    required this.alignment,
+    required this.icon,
+    required this.label,
+    required this.background,
+    required this.foreground,
+  });
+
+  final Alignment alignment;
+  final IconData icon;
+  final String label;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: background,
+      alignment: alignment,
+      padding: const EdgeInsets.symmetric(horizontal: AppTheme.gap),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: foreground, size: 20),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: foreground,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
