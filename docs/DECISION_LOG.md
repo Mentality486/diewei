@@ -1807,3 +1807,21 @@
 **验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped（live_chat 需真后端）；`flutter build web --release` → ✓ Built。
 
 **限制 / 未做**：`database/scripts/shot_app.sh` 无头截图本轮失败（浏览器侧 fetch 报「网络异常」，而 curl 与 CORS 预检均 200，属既有 headless/CDP 环境 flaky，非本次改动引入），故本轮未附新截图；memory/growth/knowledge/account 未逐页重构细节（其颜色已随主题 token 生效）。
+
+---
+
+## D-170 App 二级页 UI/UX 打磨：修「编辑记忆」死菜单 + 删除知识空间入口 + 加载态统一
+
+**背景**：用户 m09882「2继续打磨」。承接 D-169 全局收敛，本轮聚焦记忆/成长/知识/我的四个二级页的具体粗糙点（加载态不一致、真实功能缺口、过时文案），不新增依赖、不改接口。
+
+**决策 / 改动**：
+1. **修真实 bug**：`diewei-app/lib/features/memory/memory_tab.dart` 的 `_MemoryTile` 长按菜单有「编辑」项但 `onSelected` 的 `switch` 只处理 lock/delete → 点击无反应。补 `final VoidCallback onEdit` 并复用 `_openEditor(existing: memory)`。
+2. **补功能缺口**：`diewei-app/lib/features/knowledge/knowledge_tab.dart` 后端已有 `DELETE /knowledge/spaces/{id}` 与 `knowledge.deleteSpace(id)`，但 UI 无入口 → 空间卡加 ⋯（`PopupMenuButton`）「删除空间」，二次确认提示 `docCount` 与不可撤销，删除后 `_reload()`，`ApiException` 走 `toDisplayString()` Toast。
+3. **加载态统一**：growth（3 处）/ knowledge（2 处）/ account 用量卡的裸 `Center(CircularProgressIndicator())` 改 `StateViews.loading(hint:)`，带语义文案（loading 组件本就用 token 上色）。
+4. **过时文案修正**：knowledge 页尾「当前环境没有向量模型，检索会返回 1509」在 D-165 本地哈希兜底后不再必然成立 → 改为「若当前环境未配置向量模型，检索可能返回 1509；文档仍可正常上传与解析」。
+
+**理由**：优先修真实功能缺陷（死菜单、缺失删除入口）而非纯视觉微调；加载态收敛到既有 `StateViews` 组件避免各页自造 spinner；文案随能力变化修正，避免误导。
+
+**验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped；`flutter build web --release` → ✓ Built（EXIT=0）。
+
+**限制 / 未做**：growth 人格版本对比/回滚仍只读；知识片段预览依赖向量上游；未附新截图（headless 环境 flaky）。
