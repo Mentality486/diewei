@@ -797,6 +797,11 @@ class _PendingCard extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 6),
+          Text(
+            '${item.memory.typeLabel} · 可信度 ${item.memory.confidenceLabel}',
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
           const SizedBox(height: AppTheme.gapSmall),
           Row(
             children: [
@@ -888,15 +893,83 @@ class _ConflictCardState extends State<_ConflictCard> {
               ),
             ],
           ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              onPressed: _busy ? null : _merge,
+              icon: const Icon(Icons.merge_type, size: 18),
+              label: const Text('两句都对，合并成一条'),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Future<void> _resolve(int winnerMemoryId, String decision) async {
+  /// 合并：两句话都保留，用户可编辑成一句再保存。
+  /// 后端 `MERGE` 把合并后的内容落在「既有那条」上（新说法没有可落库的归属行），
+  /// 因此 winnerMemoryId 传 existing.memoryId，correctedValue 必填
+  /// （见 `MemoryConfirmService` requireDecision）。
+  Future<void> _merge() async {
+    final conflict = widget.conflict;
+    final controller = TextEditingController(
+      text: '${conflict.existing.content}\n${conflict.incoming.content}',
+    );
+    final text = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('合并成一条'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '两句话都会保留。你可以把合并后的说法改得顺口、准确，再保存。',
+              style: TextStyle(fontSize: 12, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              minLines: 3,
+              maxLines: 6,
+              maxLength: 1000,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: '合并后的说法',
+                alignLabelWithHint: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (text == null || text.isEmpty) {
+      return;
+    }
+    await _resolve(conflict.existing.memoryId, 'MERGE', corrected: text);
+  }
+
+  Future<void> _resolve(
+    int winnerMemoryId,
+    String decision, {
+    String? corrected,
+  }) async {
     setState(() => _busy = true);
     try {
-      await widget.onResolve(winnerMemoryId, decision, null);
+      await widget.onResolve(winnerMemoryId, decision, corrected);
     } finally {
       if (mounted) {
         setState(() => _busy = false);
