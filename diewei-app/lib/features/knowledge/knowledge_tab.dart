@@ -82,7 +82,7 @@ class _KnowledgeTabState extends State<KnowledgeTab> {
                 future: _spaces,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator());
+                    return StateViews.loading(hint: '正在读取知识空间…');
                   }
                   if (snapshot.hasError) {
                     return ListView(
@@ -117,7 +117,7 @@ class _KnowledgeTabState extends State<KnowledgeTab> {
                         return Padding(
                           padding: const EdgeInsets.only(top: AppTheme.gap),
                           child: Text(
-                            '当前环境没有向量模型，检索会返回 1509；'
+                            '若当前环境未配置向量模型，检索可能返回 1509；'
                             '文档仍可正常上传与解析。',
                             style: TextStyle(
                               fontSize: 12,
@@ -133,6 +133,7 @@ class _KnowledgeTabState extends State<KnowledgeTab> {
                       return _SpaceCard(
                         space: space,
                         onTap: () => _openSpace(context, space),
+                        onDelete: () => _confirmDeleteSpace(context, space),
                       );
                     },
                   );
@@ -162,13 +163,62 @@ class _KnowledgeTabState extends State<KnowledgeTab> {
     );
     _reload();
   }
+
+  Future<void> _confirmDeleteSpace(
+    BuildContext context,
+    KnowledgeSpace space,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('删除这个知识空间？'),
+        content: Text(
+          '「${space.name}」里的 ${space.docCount} 份文件、正文、切块和向量都会一起删掉，'
+          '之后它回答时不再引用这些资料。此操作不可撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      return;
+    }
+    try {
+      await widget.state.knowledge.deleteSpace(space.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已删除知识空间')),
+        );
+      }
+      _reload();
+    } on ApiException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toDisplayString())),
+        );
+      }
+    }
+  }
 }
 
 class _SpaceCard extends StatelessWidget {
-  const _SpaceCard({required this.space, required this.onTap});
+  const _SpaceCard({
+    required this.space,
+    required this.onTap,
+    required this.onDelete,
+  });
 
   final KnowledgeSpace space;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -194,6 +244,18 @@ class _SpaceCard extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                  ),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_horiz, size: 20),
+                    tooltip: '更多',
+                    onSelected: (value) {
+                      if (value == 'delete') {
+                        onDelete();
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'delete', child: Text('删除空间')),
+                    ],
                   ),
                   const Icon(Icons.chevron_right, size: 20),
                 ],
@@ -468,7 +530,7 @@ class _SpaceDetailPageState extends State<SpaceDetailPage>
           future: _documents,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
+              return StateViews.loading(hint: '正在读取文档…');
             }
             if (snapshot.hasError) {
               return ListView(

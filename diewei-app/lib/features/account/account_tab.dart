@@ -345,9 +345,9 @@ class _QuotaCard extends StatelessWidget {
       builder: (context, snapshot) {
         final scheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
+          return SizedBox(
             height: 140,
-            child: Center(child: CircularProgressIndicator()),
+            child: StateViews.loading(hint: '正在读取用量…'),
           );
         }
         if (snapshot.hasError) {

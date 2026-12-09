@@ -279,6 +279,7 @@ class _MemoryTabState extends State<MemoryTab>
     return _MemoryTile(
       memory: memory,
       onTap: () => _openDetail(context, agentId, memory),
+      onEdit: () => _openEditor(context, agentId, existing: memory),
       onToggleLock: () async {
         await widget.state.memories.lock(agentId, [memory.id], !memory.isLocked);
         await _reload();
@@ -620,12 +621,14 @@ class _MemoryTile extends StatelessWidget {
   const _MemoryTile({
     required this.memory,
     required this.onTap,
+    required this.onEdit,
     required this.onToggleLock,
     required this.onDelete,
   });
 
   final Memory memory;
   final VoidCallback onTap;
+  final VoidCallback onEdit;
   final VoidCallback onToggleLock;
   final VoidCallback onDelete;
 
@@ -684,6 +687,8 @@ class _MemoryTile extends StatelessWidget {
               icon: const Icon(Icons.more_horiz, size: 18),
               onSelected: (value) {
                 switch (value) {
+                  case 'edit':
+                    onEdit();
                   case 'lock':
                     onToggleLock();
                   case 'delete':

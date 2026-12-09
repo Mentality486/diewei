@@ -138,9 +138,9 @@ class _GrowthCard extends StatelessWidget {
       builder: (context, snapshot) {
         final scheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
+          return SizedBox(
             height: 180,
-            child: Center(child: CircularProgressIndicator()),
+            child: StateViews.loading(hint: '正在读取成长档案…'),
           );
         }
         if (snapshot.hasError) {
@@ -285,9 +285,9 @@ class _PersonaCard extends StatelessWidget {
       builder: (context, snapshot) {
         final scheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
+          return SizedBox(
             height: 140,
-            child: Center(child: CircularProgressIndicator()),
+            child: StateViews.loading(hint: '正在读取它现在的样子…'),
           );
         }
         if (snapshot.hasError) {
@@ -400,9 +400,9 @@ class _VersionCard extends StatelessWidget {
       builder: (context, snapshot) {
         final scheme = Theme.of(context).colorScheme;
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
+          return SizedBox(
             height: 120,
-            child: Center(child: CircularProgressIndicator()),
+            child: StateViews.loading(hint: '正在读取版本记录…'),
           );
         }
         if (snapshot.hasError) {
