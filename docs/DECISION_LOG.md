@@ -1825,3 +1825,20 @@
 **验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped；`flutter build web --release` → ✓ Built（EXIT=0）。
 
 **限制 / 未做**：growth 人格版本对比/回滚仍只读；知识片段预览依赖向量上游；未附新截图（headless 环境 flaky）。
+
+---
+
+## D-171 成长页人格版本：退回入口显式化 + 与当前版本差异提示
+
+**背景**：用户 m09999「继续」。成长页原先退回只能「长按时间线」，无任何可见入口，也没有版本对比，用户根本发现不了。
+
+**决策 / 改动**（`diewei-app/lib/features/growth/growth_tab.dart`）：
+1. **退回显式化**：`_VersionTile` 对非最新版本在行尾提供「退回」`TextButton`（`visualDensity.compact`、最小高 36 不撑破行），长按保留为快捷方式；两处走同一 `_confirmRollback`（二次确认 + `rollbackPersona` + Toast + 刷新）。
+2. **差异对比**：`_VersionTile` 接收 `current`（时间线首条快照＝当前版本），新增 `_changesVsCurrent()` 逐字段比对六个人格维度；快照弹层顶部 `_DiffHint` 显示「与当前版本相比：<维度> 有变化」或「没有差异」。
+3. 更新底部提示文案，指向「退回」按钮。
+
+**理由**：`PersonaVersion.snapshot` 已随列表下发，无需新接口即可做维度级 diff；显式按钮解决可发现性，保留长按不破坏原有肌肉记忆。
+
+**验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped；`flutter build web --release` → ✓ Built（EXIT=0）。
+
+**限制 / 未做**：diff 为维度级而非逐字；成长页不自带「编辑人格」（在 Agent 设置页）。
