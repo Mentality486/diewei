@@ -3,7 +3,7 @@
 > 本文件是进度的**唯一真相源**。每轮工作结束必须更新：做了什么 / 没做什么 / 下一步。
 > 任何 Agent 接手项目时，先读本文件恢复到当前状态，不得从零开始。
 
-**最后更新**：2026-12-09（**个人自定义 Key（D-168）见 §五之二十七**；**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一；**阶段 8 部署上线 + 备份恢复演练见 §五之二十三**；**阶段 7 E2E 全量真跑见 §五之二十六**）
+**最后更新**：2026-12-09（**个人自定义 Key（D-168）见 §五之二十七**；**阶段 6 第 10 批：后台 Web 前端 39 页见 §五之二十二**；阶段 6 收尾补丁 B1b + R-OPS-02 + R-EXT-09 见 §五之十九；第 11 批 App 补页面见 §五之十八；第 12 批 App 剩余页面见 §五之二十；账号数据导出见 §五之二十一；**阶段 8 部署上线 + 备份恢复演练见 §五之二十三**；**阶段 7 E2E 全量真跑见 §五之二十六**；**个人自定义 Key 见 §五之二十七**；**App 全局 UI/UX 收敛见 §五之二十八（D-169）**）
 **当前阶段**：阶段 6（模块开发）第 9 批 **已完成**（51 新增后台端点 + RBAC + 管理员会话，冒烟 319/319、门禁十组全绿）；**B1b 四路并发 `PASS=23`（D-145）**、**R-OPS-02 邮件开通闭环 `PASS=22`（D-148~D-150）**、**R-EXT-09 embedding 测试诚实化（D-151）** 均已完成；App 第 11/12 批 + 导出补批、**后台第 10 批前端 39 页** 均已完成
 **下一阶段**：**第 10 批（后台 Web 前端）已完成**——26 个新视图 + 8 个 api 模块，38 文件 `+4976/−53`，`pnpm build` 0 TS 错误（D-154~D-158，见 §五之二十二；3 页因无后端端点诚实跳过、C-1~C-3 契约缺口已按用户指示补齐、C-4 待定夺）；第 12 批 App 剩余页面与账号数据导出已完成（§五之二十/二十一）；**阶段 8 部署上线 + 备份恢复演练已完成**（生产编排六服务 healthy + 备份恢复演练 18/18 + 交付文档，见 §五之二十三 / D-159）；**阶段 8 运维补强（WAL 归档 + monitor.sh + basebackup，D-164）已完成**；**阶段 7 E2E 全量真跑完成**（13/13 场景 PASS、1058 断言 0 失败，见 §五之二十六 / D-167）。**剩余**：外部依赖项（embedding 真实上游、ASR/TTS 供应商、支付真实商户、多实例 HA）待上游/商户接入后复验；待用户确认进入下一阶段
 
@@ -1813,6 +1813,22 @@ POST /account/deletion-request (202)
 **验证**：`mvn -o -B test` 全绿（application 197 / boot 8）、jar **96513247** 字节、V15 已在演示库执行成功。
 
 **未做 / 限制**：真实第三方服务凭据由用户自备（本机仅 mock 验证）；`base_url` 未做域名/IP 白名单（R-SEC-14）；App 端「按用途绑定模型」的入口沿用既有 Agent 设置页，本轮未新增该页交互。
+
+---
+
+## 五之二十八、App 全局 UI/UX 收敛（第 13 批 App UI/UX，2026-12-09）
+
+**目标**：按用户「优化app的ui/ux」，在不推翻版式、不引新依赖前提下，收敛主题 token、补齐 M3 组件默认样式与聊天关键交互。
+
+**改动（4 文件，surgical）**：
+- `diewei-app/lib/core/theme/app_theme.dart`：新增 `navigationBarTheme`（高 64 / 选中指示 primaryContainer / label 恒显 / 图标文字按 selected 切色）、`dialogTheme`、`bottomSheetTheme`（顶部 20 圆角）、`chipTheme`、`progressIndicatorTheme`；`cardTheme` 底色改 `surfaceContainerLow`。
+- `diewei-app/lib/core/widgets/state_views.dart`：6 个状态视图改用 `colorScheme` 语义色（Builder 取 context），全仓 `Colors.*` 硬编码 14 → 0；方法签名不变。
+- `diewei-app/lib/features/chat/chat_tab.dart`：发送键入参实时启停（空文本置灰）、消息按日分隔（新增 `Timestamps.dayHeader` + `_DayDivider`）、会话左滑归档/右滑删除（`Dismissible` + `confirmDismiss` 恒 false，移除交 controller）。
+- `diewei-app/lib/core/format/formatters.dart`：新增 `Timestamps.dayHeader`。
+
+**验证**：`flutter analyze lib test` No issues；`flutter test` 16 passed / 1 skipped；`flutter build web --release` ✓ Built。
+
+**未做 / 限制**：无头截图脚本 `shot_app.sh` 本轮登录失败（浏览器侧 fetch 报「网络异常」，curl 与 CORS 预检均 200，属既有 headless/CDP 环境 flaky），未附新截图；memory/growth/knowledge/account 未逐页重构细节（颜色随主题生效）。决策见 **D-169**。
 
 ---
 

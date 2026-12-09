@@ -1792,3 +1792,18 @@
 - 删除模型前检查 `agent_model_config.countByModelId > 0` 则拒绝（400），避免断链。
 
 **验证**：契约 171 接口 / 233 schema / 115 错误码；单测 application 197、boot 8（含 ArchitectureTest 8/8）全绿；jar 96513247；`database/scripts/gate_custom_key_e2e.sh` `PASS=26 FAIL=0`（自定义 Key 建/测、自建 CHAT+EMBEDDING 模型、绑 agent 两用途、知识检索与对话都经 mock 服务收到用户 Key）。
+
+## D-169 App 全局 UI/UX 收敛：主题 token 化 + M3 组件默认样式 + 聊天关键交互补齐
+
+**背景**：用户 m09677「优化app的ui/ux」。约束：不推翻既有版式、不引入新依赖，只做「一致性 + M3 观感 + 已知交互缺口」的收敛，并把散落的硬编码颜色收回主题，保证深色模式与字号缩放不破。
+
+**决策**：
+1. **主题集中化**（`diewei-app/lib/core/theme/app_theme.dart`）：为 `NavigationBarThemeData`（高度 64 / 选中指示 primaryContainer / label 恒显 / 图标与文字按 selected 用 `WidgetStateProperty` 切换色）、`DialogThemeData`、`BottomSheetThemeData`（顶部 20 圆角）、`ChipThemeData`、`ProgressIndicatorThemeData` 补默认样式；`cardTheme` 用 `surfaceContainerLow` 作底色。此后各页面无需逐个手写这些样式。
+2. **去硬编码颜色**（`diewei-app/lib/core/widgets/state_views.dart`）：6 个状态视图（loading/empty/error/forbidden/inlineError/comingSoon）全部改用 `Theme.of(context).colorScheme` 的语义色（outline / onSurfaceVariant / error / errorContainer），方法签名不变，调用方无需传 context。全仓 `Colors.*` 硬编码由 14 处降到 0（余下均在主题文件内作为语义色来源）。
+3. **聊天关键交互**（`diewei-app/lib/features/chat/chat_tab.dart`）：①发送键随输入实时启停（`ValueListenableBuilder<TextEditingValue>`，文本空且无图时置灰）；②消息按日期分组显示分隔条（新增 `Timestamps.dayHeader` + `_DayDivider`）；③会话列表支持左滑归档 / 右滑删除（`Dismissible` + `confirmDismiss` 恒返回 `false`，实际移除交给 controller 重建 list，避免「已 dismiss 但 item 仍在树」的断言崩溃）。
+
+**理由**：全部走设计 token 而非局部写死，保证深色/字号一致性；`Dismissible.confirmDismiss` 返回 false 是回避 Flutter 对「dismiss 后 item 仍存在」的断言——由数据层移除更稳。
+
+**验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped（live_chat 需真后端）；`flutter build web --release` → ✓ Built。
+
+**限制 / 未做**：`database/scripts/shot_app.sh` 无头截图本轮失败（浏览器侧 fetch 报「网络异常」，而 curl 与 CORS 预检均 200，属既有 headless/CDP 环境 flaky，非本次改动引入），故本轮未附新截图；memory/growth/knowledge/account 未逐页重构细节（其颜色已随主题 token 生效）。
