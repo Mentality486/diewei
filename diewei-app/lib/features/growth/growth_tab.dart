@@ -446,6 +446,7 @@ class _VersionCard extends StatelessWidget {
                     agentId: agentId,
                     version: items[i],
                     isLatest: i == 0,
+                    current: items.isEmpty ? null : items.first,
                     onRolledBack: onRolledBack,
                   ),
               ],
@@ -463,6 +464,7 @@ class _VersionTile extends StatelessWidget {
     required this.agentId,
     required this.version,
     required this.isLatest,
+    required this.current,
     required this.onRolledBack,
   });
 
@@ -470,7 +472,31 @@ class _VersionTile extends StatelessWidget {
   final int agentId;
   final PersonaVersion version;
   final bool isLatest;
+  final PersonaVersion? current;
   final VoidCallback onRolledBack;
+
+  /// 把本版快照与「当前版本」（时间线第一条）逐字段比对，返回变化的中文维度名。
+  /// 只比较人格真正承载的字段，缺失一律按空处理，避免 null 与空串误判。
+  List<String> _changesVsCurrent() {
+    final cur = current;
+    if (cur == null) {
+      return const [];
+    }
+    final a = version.snapshot ?? const <String, dynamic>{};
+    final b = cur.snapshot ?? const <String, dynamic>{};
+    String s(Map<String, dynamic> m, String k) =>
+        (m[k] as String? ?? '').trim();
+    String l(Map<String, dynamic> m, String k) =>
+        (m[k] as List<dynamic>? ?? []).whereType<String>().join('|');
+    final out = <String>[];
+    if (s(a, 'identityText') != s(b, 'identityText')) out.add('身份');
+    if (s(a, 'backgroundStory') != s(b, 'backgroundStory')) out.add('背景');
+    if (s(a, 'speakingStyle') != s(b, 'speakingStyle')) out.add('说话方式');
+    if (s(a, 'greetingText') != s(b, 'greetingText')) out.add('开场白');
+    if (l(a, 'personalityTraits') != l(b, 'personalityTraits')) out.add('性格');
+    if (l(a, 'behaviorRules') != l(b, 'behaviorRules')) out.add('规矩');
+    return out;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -511,9 +537,14 @@ class _VersionTile extends StatelessWidget {
               ),
             ),
             if (!isLatest)
-              Text(
-                '长按可退回',
-                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              TextButton(
+                onPressed: () => _confirmRollback(context),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 36),
+                ),
+                child: const Text('退回'),
               ),
           ],
         ),
@@ -562,6 +593,8 @@ class _VersionTile extends StatelessWidget {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
+                  if (!isLatest)
+                    _DiffHint(changes: _changesVsCurrent()),
                   const SizedBox(height: AppTheme.gap),
                   for (final entry in {
                     '身份': text('identityText'),
@@ -605,7 +638,7 @@ class _VersionTile extends StatelessWidget {
                   ],
                   const SizedBox(height: AppTheme.gap),
                   Text(
-                    '这一版只读。要回到这一版，长按时间线里的这一条。',
+                    '这一版只读。要回到这一版，点时间线里的「退回」，或长按那一条。',
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -678,6 +711,35 @@ class _Label extends StatelessWidget {
         style: TextStyle(
           fontSize: 12,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _DiffHint extends StatelessWidget {
+  const _DiffHint({required this.changes});
+
+  final List<String> changes;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+      ),
+      child: Text(
+        changes.isEmpty
+            ? '与当前版本相比：没有差异'
+            : '与当前版本相比：${changes.join('、')} 有变化',
+        style: TextStyle(
+          fontSize: 12,
+          color: scheme.onSecondaryContainer,
+          height: 1.5,
         ),
       ),
     );
