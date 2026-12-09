@@ -54,6 +54,7 @@ class MeRepository {
   Future<void> createApiKey({
     required String provider,
     required String apiKey,
+    String? baseUrl,
     String? label,
   }) =>
       _client.post(
@@ -61,11 +62,36 @@ class MeRepository {
         body: compact({
           'provider': provider,
           'apiKey': apiKey,
+          'baseUrl': baseUrl,
           'label': label?.trim(),
         }),
       );
 
   Future<void> deleteApiKey(int id) => _client.delete('/api-keys/$id');
+
+  /// 我的模型（平台 + 自建）。
+  Future<UserModelList> myModels() async =>
+      UserModelList.fromJson(await _client.get('/me/models'));
+
+  /// 新建自定义模型（需要先有一把自定义服务 Key）。
+  Future<void> createMyModel({
+    required String code,
+    required String displayName,
+    required String modelType,
+    String? upstreamName,
+  }) async {
+    await _client.post(
+      '/me/models',
+      body: compact({
+        'code': code,
+        'displayName': displayName,
+        'modelType': modelType,
+        'upstreamName': upstreamName,
+      }),
+    );
+  }
+
+  Future<void> deleteMyModel(int id) => _client.delete('/me/models/$id');
 
   Future<ApiKeyTestResult> testApiKey(int id) async =>
       ApiKeyTestResult.fromJson(await _client.post('/api-keys/$id/test'));

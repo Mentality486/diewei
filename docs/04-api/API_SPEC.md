@@ -89,7 +89,7 @@
 | 类别 | 名称 | 接口数 |
 | --- | --- | --- |
 | 1 | 用户认证 | 12 |
-| 2 | 用户资料 | 4 |
+| 2 | 用户资料 | 7 |
 | 3 | 用户设备 | 3 |
 | 4 | Agent 管理 | 9 |
 | 5 | Agent 人格 | 5 |
@@ -118,7 +118,7 @@
 | 28 | 异步任务 | 6 |
 | 29 | 审计日志 | 2 |
 | 30 | 数据删除 | 7 |
-| | **合计** | **168** |
+| | **合计** | **171** |
 
 ---
 
@@ -411,6 +411,60 @@
 | 成功状态码 | 200 |
 | 错误码 | `1001`, `1002`, `1604` |
 | 幂等要求 | 幂等：部分字段覆盖，同一请求体重复提交结果一致 |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### GET `/api/v1/me/models`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 我的模型列表 |
+| 说明 | 平台可用模型 + 用户自建的自定义模型。custom=true 表示用户自建（可删除）。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | `UserModelList` |
+| 成功状态码 | 200 |
+| 错误码 | `1002` |
+| 幂等要求 | 天然幂等（只读） |
+| 分页 | 无（不分页） |
+| 限流 | 600 次/分钟/用户 |
+
+### POST `/api/v1/me/models`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 新建自定义模型 |
+| 说明 | 需要已配置自定义服务 Key（baseUrl + Key）。创建后可在 Agent 设置中按用途绑定，对话/摘要/记忆抽取/向量化都会用你自己的 Key 调用（D-168）。价格记 0，不走平台计费。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | 无 |
+| Query 参数 | 无 |
+| Request | `UserModelCreateRequest` |
+| Response | `UserModelDto` |
+| 成功状态码 | 201 |
+| 错误码 | `1001`, `1002`, `1604`, `1612` |
+| 幂等要求 | 非幂等（重复调用会重复生效，客户端须自行防抖） |
+| 分页 | 无（不分页） |
+| 限流 | 120 次/分钟/用户 |
+
+### DELETE `/api/v1/me/models/{id}`
+
+| 项 | 内容 |
+| --- | --- |
+| 功能 | 删除自定义模型 |
+| 说明 | 仅能删除自己的自定义模型；被 Agent 用途绑定时拒绝并提示先改绑。 |
+| 认证 | 端用户 JWT |
+| 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
+| Path 参数 | `id`（资源 ID） |
+| Query 参数 | 无 |
+| Request | 无请求体 |
+| Response | 无 data |
+| 成功状态码 | 200 |
+| 错误码 | `1604`, `1001`, `1002` |
+| 幂等要求 | 非幂等（重复调用会重复生效，客户端须自行防抖） |
 | 分页 | 无（不分页） |
 | 限流 | 120 次/分钟/用户 |
 
@@ -1749,7 +1803,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 功能 | 添加 API Key |
-| 说明 | 格式预校验 → AES-GCM 加密（主密钥来自环境变量 AES_MASTER_KEY，不落库）→ 存 cipher_text + key_last4，status=UNVERIFIED。**明文只在内存中出现一次**；审计只记 key_hint。套餐不含 BYOK 时返回 1612。 |
+| 说明 | 格式预校验 → AES-GCM 加密（主密钥来自环境变量 AES_MASTER_KEY，不落库）→ 存 cipher_text + key_last4，status=UNVERIFIED。**明文只在内存中出现一次**；审计只记 key_hint。套餐不含 BYOK 时返回 1612。**baseUrl 非空**时按「自定义 OpenAI 兼容服务」保存（供应商 custom-byok），provider 可省略；此后用户自建模型的调用都走这个地址与这把钥匙（D-168）。 |
 | 认证 | 端用户 JWT |
 | 权限 | 资源归属校验：`tenant_id` + `user_id` 必须与 token 一致，否则 `1004` |
 | Path 参数 | 无 |
@@ -4865,6 +4919,8 @@ Agent 模型绑定列表
 | `status` | string (UNVERIFIED\\|VERIFIED\\|INVALID) | 是 | 校验状态 |
 | `lastVerifiedAt` | string `date-time` | 否 | 最后验证时间 |
 | `verifyError` | string | 否 | 验证失败原因（脱敏） |
+| `baseUrl` | string | 否 | 自定义服务地址（仅自定义 Key 有值） |
+| `protocol` | string | 否 | 自定义服务协议（仅自定义 Key 有值） |
 | `createdAt` | string `date-time` | 是 | 创建时间 |
 
 ### ApiKeyList
@@ -4881,9 +4937,10 @@ API Key 列表
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `provider` | string | 是 | 供应商 code，如 openai / anthropic |
+| `provider` | string | 否 | 供应商 code，如 openai / anthropic；填了 baseUrl 走自定义服务时可省略 |
 | `apiKey` | string `password` | 是 | 明文 Key（服务端 AES-GCM 加密后存储，明文不落库、不进日志） |
 | `label` | string | 否 | 别名，≤64 |
+| `baseUrl` | string | 否 | 自定义 OpenAI 兼容服务根地址（如 https://api.example.com/v1）；非空即自定义服务 |
 
 ### ApiKeyTestResult
 
@@ -4895,6 +4952,42 @@ Key 连通性测试结果
 | `latencyMs` | int32 | 否 | 上游往返耗时（毫秒） |
 | `models` | array<string> | 否 | 上游返回的可用模型 code |
 | `message` | string | 否 | 结果说明（成功/无效/不可达） |
+
+### UserModelDto
+
+用户可见模型（平台模型或自定义模型）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | int64 | 是 | 模型 ID |
+| `code` | string | 是 | 模型标识（客户端用） |
+| `displayName` | string | 是 | 显示名称 |
+| `modelType` | string (CHAT\\|EMBEDDING\\|ASR\\|TTS\\|VISION) | 是 | 类型 |
+| `upstreamName` | string | 否 | 上游真实模型名 |
+| `custom` | boolean | 是 | 是否为用户自建模型（可删除） |
+| `isDefault` | boolean | 是 | 是否该类型默认模型 |
+| `status` | string (ENABLED\\|DISABLED\\|DEPRECATED) | 是 | 状态 |
+| `contextWindow` | int32 | 否 | 上下文窗口 |
+| `maxOutputTokens` | int32 | 否 | 最大输出 token |
+
+### UserModelList
+
+我的模型列表
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `items` | array<UserModelDto> | 是 | 模型 |
+
+### UserModelCreateRequest
+
+新建自定义模型
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `code` | string | 是 | 模型标识（仅本人内唯一，如 my-gpt4o） |
+| `displayName` | string | 是 | 显示名称 |
+| `modelType` | string (CHAT\\|EMBEDDING\\|ASR\\|TTS\\|VISION) | 是 | 类型 |
+| `upstreamName` | string | 否 | 上游真实模型名（留空用 code） |
 
 ### QuotaAccountDto
 

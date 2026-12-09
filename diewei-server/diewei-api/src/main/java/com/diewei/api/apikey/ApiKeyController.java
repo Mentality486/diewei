@@ -48,7 +48,7 @@ public class ApiKeyController {
             @Valid @RequestBody ApiKeyCreateRequest request) {
         ApiKeyService.ApiKeyView view = apiKeyService.create(
                 Identity.tenantId(), Identity.userId(),
-                request.provider(), request.apiKey(), request.label());
+                request.provider(), request.apiKey(), request.label(), request.baseUrl());
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(view));
     }
 

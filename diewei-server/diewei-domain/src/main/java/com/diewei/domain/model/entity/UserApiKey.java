@@ -41,9 +41,16 @@ public class UserApiKey {
 
     private Long userId;
 
+    /** 平台供应商 id；自定义服务（{@code base_url} 非空）时可为空或指向 {@code custom-byok}。 */
     private Long providerId;
 
     private String keyAlias;
+
+    /** 自定义服务的 OpenAI 兼容根地址（如 {@code https://api.example.com/v1}）；平台 Key 为 null。 */
+    private String baseUrl;
+
+    /** 自定义服务的协议（当前只支持 {@code OPENAI_COMPATIBLE}）；平台 Key 为 null（用供应商的）。 */
+    private String protocol;
 
     /** 密文（含 iv/tag）。<b>本类不导出它</b>，见类注释。 */
     private String encryptedKey;

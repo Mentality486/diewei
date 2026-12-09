@@ -33,6 +33,7 @@ class AccountTab extends StatefulWidget {
 class _AccountTabState extends State<AccountTab> {
   Future<MeDetail>? _detail;
   Future<ApiKeyList>? _keys;
+  Future<UserModelList>? _myModels;
 
   @override
   void initState() {
@@ -44,6 +45,7 @@ class _AccountTabState extends State<AccountTab> {
     setState(() {
       _detail = widget.state.me.detail();
       _keys = widget.state.me.apiKeys();
+      _myModels = widget.state.me.myModels();
     });
   }
 
@@ -63,6 +65,12 @@ class _AccountTabState extends State<AccountTab> {
             _ManageCard(state: widget.state),
             const SizedBox(height: AppTheme.gap),
             _KeysCard(state: widget.state, keys: _keys!, onChanged: _load),
+            const SizedBox(height: AppTheme.gap),
+            _MyModelsCard(
+              state: widget.state,
+              models: _myModels!,
+              onChanged: _load,
+            ),
             const SizedBox(height: AppTheme.gap),
             _SettingsCard(state: widget.state, onChanged: _load),
             const SizedBox(height: AppTheme.gap),
@@ -643,6 +651,16 @@ class _KeyTile extends StatelessWidget {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
+                if (entry.isCustom)
+                  Text(
+                    entry.baseUrl ?? '自定义服务',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -720,6 +738,7 @@ class _KeyEditor extends StatefulWidget {
 class _KeyEditorState extends State<_KeyEditor> {
   final _key = TextEditingController();
   final _label = TextEditingController();
+  final _baseUrl = TextEditingController();
   String _provider = 'OPENAI';
   bool _busy = false;
   String? _error;
@@ -728,6 +747,7 @@ class _KeyEditorState extends State<_KeyEditor> {
   void dispose() {
     _key.dispose();
     _label.dispose();
+    _baseUrl.dispose();
     super.dispose();
   }
 
@@ -796,6 +816,16 @@ class _KeyEditorState extends State<_KeyEditor> {
                     labelText: '给它起个名字（可选）',
                   ),
                 ),
+                TextField(
+                  controller: _baseUrl,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: '自定义服务地址（可选）',
+                    hintText: 'https://api.example.com/v1',
+                    helperText: '填了就用你自己的服务（OpenAI 兼容），可自建模型；不填用平台预置供应商',
+                    helperMaxLines: 2,
+                  ),
+                ),
                 if (_error != null) StateViews.inlineError(_error!),
                 const SizedBox(height: AppTheme.gapSmall),
                 Row(
@@ -843,10 +873,12 @@ class _KeyEditorState extends State<_KeyEditor> {
     });
     try {
       final label = _label.text.trim();
+      final baseUrl = _baseUrl.text.trim();
       await widget.state.me.createApiKey(
-        provider: _provider,
+        provider: _provider.toLowerCase(),
         apiKey: text,
         label: label.isEmpty ? null : label,
+        baseUrl: baseUrl.isEmpty ? null : baseUrl,
       );
       if (mounted) {
         Navigator.of(context).pop(true);
@@ -859,6 +891,238 @@ class _KeyEditorState extends State<_KeyEditor> {
       if (mounted) {
         setState(() => _busy = false);
       }
+    }
+  }
+}
+
+class _MyModelsCard extends StatelessWidget {
+  const _MyModelsCard({
+    required this.state,
+    required this.models,
+    required this.onChanged,
+  });
+
+  final AppState state;
+  final Future<UserModelList> models;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppTheme.gap),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('我的模型',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+                TextButton.icon(
+                  onPressed: () => _add(context),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('新建'),
+                ),
+              ],
+            ),
+            Text(
+              '用自己服务里的模型。建好后可在 Agent 设置里按用途绑定，'
+              '对话、摘要、向量化都用你自己的 Key。',
+              style: TextStyle(fontSize: 12, height: 1.5, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: AppTheme.gapSmall),
+            FutureBuilder<UserModelList>(
+              future: models,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return StateViews.inlineError(
+                    snapshot.error is ApiException
+                        ? (snapshot.error! as ApiException).toDisplayString()
+                        : '读取模型失败',
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final custom =
+                    snapshot.data!.items.where((m) => m.custom).toList(growable: false);
+                if (custom.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text('还没有自定义模型。',
+                        style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                  );
+                }
+                return Column(
+                  children: [
+                    for (final m in custom)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${m.displayName}（${m.typeLabel}）',
+                                      style: const TextStyle(fontSize: 13)),
+                                  Text(m.code,
+                                      style: TextStyle(
+                                          fontSize: 11, color: scheme.onSurfaceVariant)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '删除',
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              onPressed: () => _remove(context, m),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _add(BuildContext context) async {
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (_) => _MyModelEditor(state: state),
+    );
+    if (created == true) {
+      onChanged();
+    }
+  }
+
+  Future<void> _remove(BuildContext context, UserModelEntry m) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await state.me.deleteMyModel(m.id);
+      onChanged();
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toDisplayString())));
+    }
+  }
+}
+
+class _MyModelEditor extends StatefulWidget {
+  const _MyModelEditor({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_MyModelEditor> createState() => _MyModelEditorState();
+}
+
+class _MyModelEditorState extends State<_MyModelEditor> {
+  final _code = TextEditingController();
+  final _name = TextEditingController();
+  final _upstream = TextEditingController();
+  String _type = 'CHAT';
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _name.dispose();
+    _upstream.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('新建自定义模型'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _code,
+              decoration: const InputDecoration(labelText: '模型标识', hintText: 'my-gpt4o'),
+            ),
+            TextField(
+              controller: _name,
+              decoration: const InputDecoration(labelText: '显示名称', hintText: '我的 GPT-4o'),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _type,
+              decoration: const InputDecoration(labelText: '类型'),
+              items: const [
+                DropdownMenuItem(value: 'CHAT', child: Text('对话')),
+                DropdownMenuItem(value: 'EMBEDDING', child: Text('向量')),
+                DropdownMenuItem(value: 'VISION', child: Text('视觉')),
+                DropdownMenuItem(value: 'ASR', child: Text('语音识别')),
+                DropdownMenuItem(value: 'TTS', child: Text('语音合成')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _type = v);
+              },
+            ),
+            TextField(
+              controller: _upstream,
+              decoration: const InputDecoration(
+                labelText: '上游模型名（可选）',
+                hintText: '留空则用上面的标识',
+              ),
+            ),
+            if (_error != null) StateViews.inlineError(_error!),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(
+                  width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('创建'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _submit() async {
+    final code = _code.text.trim();
+    final name = _name.text.trim();
+    if (code.isEmpty || name.isEmpty) {
+      setState(() => _error = '模型标识与显示名称都要填');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final upstream = _upstream.text.trim();
+      await widget.state.me.createMyModel(
+        code: code,
+        displayName: name,
+        modelType: _type,
+        upstreamName: upstream.isEmpty ? null : upstream,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.toDisplayString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 }

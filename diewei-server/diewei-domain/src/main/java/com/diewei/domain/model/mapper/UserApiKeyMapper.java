@@ -80,8 +80,8 @@ public interface UserApiKeyMapper extends BaseMapper<UserApiKey> {
      * 自己没存过。按创建时间倒序，新建的在最上面。
      */
     @Select("""
-            SELECT id, tenant_id, user_id, provider_id, key_alias, key_last4,
-                   key_version, status, last_verified_at, verify_error,
+            SELECT id, tenant_id, user_id, provider_id, key_alias, base_url, protocol,
+                   key_last4, key_version, status, last_verified_at, verify_error,
                    created_at, updated_at, deleted_at
             FROM user_api_key
             WHERE tenant_id = #{tenantId}
@@ -91,6 +91,26 @@ public interface UserApiKeyMapper extends BaseMapper<UserApiKey> {
             """)
     List<UserApiKey> listOfUser(@Param("tenantId") Long tenantId,
                                 @Param("userId") Long userId);
+
+    /**
+     * 取该用户在某供应商下最近一条可用的 Key（D-168）。
+     *
+     * <p>用于「Agent 绑了模型但没显式绑 Key」的兜底：只要供应商对得上，
+     * 用最新那把 ACTIVE 的钥匙即可，不必让用户在两个页面之间来回选。
+     */
+    @Select("""
+            SELECT * FROM user_api_key
+            WHERE tenant_id = #{tenantId}
+              AND user_id = #{userId}
+              AND provider_id = #{providerId}
+              AND status = 'ACTIVE'
+              AND deleted_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    UserApiKey findLatestUsableByProvider(@Param("tenantId") Long tenantId,
+                                          @Param("userId") Long userId,
+                                          @Param("providerId") Long providerId);
 
     /** 同一用户在同一个供应商下是否已存在同名 Key（别名冲突直接 1608）。 */
     @Select("""

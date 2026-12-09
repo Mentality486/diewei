@@ -46,6 +46,15 @@ public class ModelDefinition {
 
     private Long providerId;
 
+    /**
+     * 用户自建模型的归属用户；平台模型为 null（D-168）。
+     *
+     * <p>非空表示这行是「某用户为自己配的模型」：只对该用户可见可绑定，
+     * 价格一律 0（不走平台计费，走用户自己的 Key）。查询时必须带
+     * {@code is_platform = TRUE OR owner_user_id = ?} 才不会把它暴露给别的用户。
+     */
+    private Long ownerUserId;
+
     /** 平台内的模型标识，如 {@code deepseek-chat}。客户端看到的是它。 */
     private String code;
 

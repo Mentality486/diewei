@@ -59,6 +59,12 @@ public class ApiKeyService {
     public static final String CONTRACT_VERIFIED = "VERIFIED";
     public static final String CONTRACT_INVALID = "INVALID";
 
+    /** 自定义 OpenAI 兼容服务的供应商 code（V15 种子行）。 */
+    public static final String CUSTOM_PROVIDER_CODE = "custom-byok";
+    /** 自定义服务当前支持的协议。 */
+    public static final String CUSTOM_PROTOCOL = "OPENAI_COMPATIBLE";
+    private static final int MAX_BASE_URL_LENGTH = 500;
+
     private final UserApiKeyMapper userApiKeyMapper;
     private final ModelProviderMapper modelProviderMapper;
     private final AgentModelConfigMapper agentModelConfigMapper;
@@ -86,7 +92,7 @@ public class ApiKeyService {
     /** 列表项。{@code masked} 由 {@code key_last4} 拼出，库里没有任何可还原的明文片段。 */
     public record ApiKeyView(Long id, String providerCode, String keyAlias, String masked,
                              String status, Instant lastVerifiedAt, String verifyError,
-                             Instant createdAt) {
+                             Instant createdAt, String baseUrl, String protocol) {
     }
 
     public record ApiKeyTestResult(String status, Long latencyMs, List<String> models,
@@ -117,15 +123,28 @@ public class ApiKeyService {
      */
     @Transactional
     public ApiKeyView create(Long tenantId, Long userId, String providerCode,
-                             String rawApiKey, String label) {
+                             String rawApiKey, String label, String rawBaseUrl) {
         if (!secretCipher.isConfigured()) {
             throw new BizException(ErrorCode.BYOK_NOT_ENABLED,
                     "服务端未配置 AES_MASTER_KEY，暂时无法保存自带 Key");
         }
-        String provider = requireText(providerCode, "provider");
-        ModelProvider modelProvider = modelProviderMapper.findByCode(provider);
-        if (modelProvider == null) {
-            throw new BizException(ErrorCode.PROVIDER_NOT_FOUND, "供应商不存在：" + provider);
+        // 自定义服务：baseUrl 非空即走自定义分支，供应商固定为 custom-byok
+        String baseUrl = normalizeBaseUrl(rawBaseUrl);
+        ModelProvider modelProvider;
+        String provider;
+        if (baseUrl != null) {
+            modelProvider = modelProviderMapper.findByCode(CUSTOM_PROVIDER_CODE);
+            if (modelProvider == null) {
+                throw new BizException(ErrorCode.BYOK_NOT_ENABLED,
+                        "自定义服务尚未初始化（缺少 " + CUSTOM_PROVIDER_CODE + " 供应商），请联系管理员");
+            }
+            provider = CUSTOM_PROVIDER_CODE;
+        } else {
+            provider = requireText(providerCode, "provider");
+            modelProvider = modelProviderMapper.findByCode(provider);
+            if (modelProvider == null) {
+                throw new BizException(ErrorCode.PROVIDER_NOT_FOUND, "供应商不存在：" + provider);
+            }
         }
         String plaintext = rawApiKey == null ? "" : rawApiKey.trim();
         if (plaintext.length() < MIN_KEY_LENGTH || plaintext.length() > MAX_KEY_LENGTH) {
@@ -154,6 +173,8 @@ public class ApiKeyService {
         entity.setUserId(userId);
         entity.setProviderId(modelProvider.getId());
         entity.setKeyAlias(alias);
+        entity.setBaseUrl(baseUrl);
+        entity.setProtocol(baseUrl == null ? null : CUSTOM_PROTOCOL);
         entity.setEncryptedKey(secretCipher.encrypt(plaintext));
         entity.setKeyLast4(last4(plaintext));
         entity.setKeyVersion(1);
@@ -210,7 +231,9 @@ public class ApiKeyService {
         if (key == null) {
             throw new BizException(ErrorCode.APIKEY_NOT_FOUND);
         }
-        ModelProvider provider = modelProviderMapper.findById(providerIdOf(key));
+        ModelProvider provider = key.getProviderId() != null
+                ? modelProviderMapper.findById(key.getProviderId())
+                : modelProviderMapper.findByCode(CUSTOM_PROVIDER_CODE);
         if (provider == null) {
             throw new BizException(ErrorCode.PROVIDER_NOT_FOUND);
         }
@@ -229,7 +252,9 @@ public class ApiKeyService {
         // 探活只需要「地址 + 钥匙」，与具体模型无关：用户此刻还没选模型，
         // 硬造一个 modelId 会让日志与熔断桶里出现一个不存在的模型
         ModelRoute probeRoute = new ModelRoute(null, provider.getCode(), provider.getCode(),
-                protocolOf(provider.getProtocol()), provider.getBaseUrl(), provider.getApiPath(),
+                protocolOf(key.getProtocol() != null ? key.getProtocol() : provider.getProtocol()),
+                key.getBaseUrl() != null ? key.getBaseUrl() : provider.getBaseUrl(),
+                provider.getApiPath(),
                 provider.getAuthType(), plaintext,
                 provider.getTimeoutMs() == null ? 10_000 : Math.min(provider.getTimeoutMs(), 10_000),
                 0, provider.getSupportsStream() != null && provider.getSupportsStream(),
@@ -297,7 +322,38 @@ public class ApiKeyService {
                 contractStatusOf(key),
                 key.getLastVerifiedAt(),
                 key.getVerifyError(),
-                key.getCreatedAt());
+                key.getCreatedAt(),
+                key.getBaseUrl(),
+                key.getProtocol());
+    }
+
+    /**
+     * 规范化自定义服务地址（D-168）：只接受 http/https、去掉尾部斜杠、限长。
+     *
+     * <p>不做「必须以 /v1 结尾」这种猜测：有的兼容服务根路径就是 /v1，有的
+     * 把前缀放在网关后面；猜错只会把请求发到 404，用户却以为是 Key 无效。
+     */
+    static String normalizeBaseUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String url = raw.trim();
+        if (url.length() > MAX_BASE_URL_LENGTH) {
+            throw new BizException(ErrorCode.INVALID_PARAM,
+                    "服务地址不能超过 " + MAX_BASE_URL_LENGTH + " 个字符");
+        }
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            throw new BizException(ErrorCode.INVALID_PARAM,
+                    "服务地址必须以 http:// 或 https:// 开头");
+        }
+        while (url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        if (url.length() <= "https://".length()) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "服务地址不完整");
+        }
+        return url;
     }
 
     /**

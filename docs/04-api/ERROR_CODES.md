@@ -259,6 +259,9 @@
 | 2 | 更新资料 | PATCH | `/api/v1/me/profile` | `1001`, `1002`, `1801` |
 | 2 | 获取设置 | GET | `/api/v1/me/settings` | `1002` |
 | 2 | 更新设置 | PATCH | `/api/v1/me/settings` | `1001`, `1002`, `1604` |
+| 2 | 我的模型列表 | GET | `/api/v1/me/models` | `1002` |
+| 2 | 新建自定义模型 | POST | `/api/v1/me/models` | `1001`, `1002`, `1604`, `1612` |
+| 2 | 删除自定义模型 | DELETE | `/api/v1/me/models/{id}` | `1604`, `1001`, `1002` |
 | 3 | 注册或更新设备 | POST | `/api/v1/devices` | `1001`, `1002`, `1112` |
 | 3 | 设备列表 | GET | `/api/v1/devices` | `1002` |
 | 3 | 解绑设备 | DELETE | `/api/v1/devices/{id}` | `1112`, `1004`, `1003`, `1002` |

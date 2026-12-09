@@ -482,6 +482,76 @@ curl -X PATCH 'http://127.0.0.1:8080/api/v1/me/settings' \
 
 常见错误：`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`、`1604 MODEL_NOT_AVAILABLE`。
 
+## GET `/api/v1/me/models`
+
+我的模型列表。
+
+```bash
+curl -X GET 'http://127.0.0.1:8080/api/v1/me/models' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+成功响应 `data`（`UserModelList`）：
+
+```json
+{
+  "items": []
+}
+```
+
+常见错误：`1002 UNAUTHENTICATED`。
+
+## POST `/api/v1/me/models`
+
+新建自定义模型。
+
+```bash
+curl -X POST 'http://127.0.0.1:8080/api/v1/me/models' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d' \
+  -H 'Content-Type: application/json' \
+  -d '{"code": "string", "displayName": "string", "modelType": "CHAT"}'
+```
+
+请求体（`UserModelCreateRequest`，仅列必填字段）：
+
+```json
+{
+  "code": "string",
+  "displayName": "string",
+  "modelType": "CHAT"
+}
+```
+
+成功响应 `data`（`UserModelDto`）：
+
+```json
+{
+  "id": 1,
+  "code": "string",
+  "displayName": "string",
+  "modelType": "CHAT",
+  "custom": true,
+  "isDefault": true,
+  "status": "ENABLED"
+}
+```
+
+常见错误：`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`、`1604 MODEL_NOT_AVAILABLE`、`1612 BYOK_NOT_ENABLED`。
+
+## DELETE `/api/v1/me/models/{id}`
+
+删除自定义模型。
+
+```bash
+curl -X DELETE 'http://127.0.0.1:8080/api/v1/me/models/{id}' \
+  -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
+  -H 'X-Request-Id: 9f1c2a7e4b8d'
+```
+
+常见错误：`1604 MODEL_NOT_AVAILABLE`、`1001 INVALID_PARAM`、`1002 UNAUTHENTICATED`。
+
 ## POST `/api/v1/devices`
 
 注册或更新设备。
@@ -2346,14 +2416,13 @@ curl -X POST 'http://127.0.0.1:8080/api/v1/api-keys' \
   -H 'Authorization: Bearer <USER_ACCESS_TOKEN>' \
   -H 'X-Request-Id: 9f1c2a7e4b8d' \
   -H 'Content-Type: application/json' \
-  -d '{"provider": "string", "apiKey": "********"}'
+  -d '{"apiKey": "********"}'
 ```
 
 请求体（`ApiKeyCreateRequest`，仅列必填字段）：
 
 ```json
 {
-  "provider": "string",
   "apiKey": "********"
 }
 ```

@@ -98,9 +98,7 @@ public class ModelRouteResolver {
         if (requestedCode != null && !requestedCode.isBlank()) {
             // 用户显式点名：按 code 找「可用」模型。findUsableByCode 只认平台模型，
             // BYOK 场景要另一条路（findEnabledByCode 不限 is_platform）
-            ModelDefinition picked = config != null && AgentModelConfig.CREDENTIAL_BYOK.equals(config.getCredentialMode())
-                    ? modelDefinitionMapper.findEnabledByCode(requestedCode, modelType)
-                    : modelDefinitionMapper.findUsableByCode(requestedCode, modelType);
+            ModelDefinition picked = modelDefinitionMapper.findEnabledByCodeForUser(requestedCode, modelType, userId);
             if (picked == null) {
                 throw new BizException(ErrorCode.MODEL_NOT_AVAILABLE,
                         "模型 " + requestedCode + " 不可用");
@@ -138,10 +136,15 @@ public class ModelRouteResolver {
         }
 
         String apiKey = null;
+        String byokBaseUrl = null;
+        String byokProtocol = null;
         boolean byok = config != null
                 && AgentModelConfig.CREDENTIAL_BYOK.equals(config.getCredentialMode());
         if (byok) {
-            apiKey = resolveByokKey(tenantId, userId, config);
+            ByokCredential credential = resolveByokKey(tenantId, userId, config, definition);
+            apiKey = credential.apiKey();
+            byokBaseUrl = credential.baseUrl();
+            byokProtocol = credential.protocol();
         }
 
         return new ModelRoute(
@@ -150,8 +153,8 @@ public class ModelRouteResolver {
                 // upstreamName 可能为空（历史数据），回落 code 而不是发一个空 model 给上游
                 definition.getUpstreamName() == null || definition.getUpstreamName().isBlank()
                         ? definition.getCode() : definition.getUpstreamName(),
-                toProtocol(provider.getProtocol()),
-                provider.getBaseUrl(),
+                toProtocol(byokProtocol != null ? byokProtocol : provider.getProtocol()),
+                byokBaseUrl != null ? byokBaseUrl : provider.getBaseUrl(),
                 provider.getApiPath(),
                 provider.getAuthType(),
                 apiKey,
@@ -166,38 +169,66 @@ public class ModelRouteResolver {
     }
 
     /**
+     * BYOK 凭据：Key 明文 + （自定义服务时）地址与协议。
+     *
+     * <p>地址与协议跟 Key 一起返回，是因为「用户自定义 OpenAI 兼容服务」这一形态下，
+     * 平台供应商行（custom-byok）的 base_url 是空的，真正的地址存在 user_api_key 上。
+     * 早先只返回 apiKey，模型就会打到空地址上（D-168）。
+     */
+    private record ByokCredential(String apiKey, String baseUrl, String protocol) {
+    }
+
+    /**
      * BYOK：取用户钥匙并解密。
      *
      * <p>四种失败都要能区分，因为用户看到的提示不同：
      * 没配主密钥（1612，是部署问题）、key 记录不存在（1609，可能已被删）、
      * key 状态不是 ACTIVE（1601，用户自己去修）、解密失败（1601 + 日志）。
+     *
+     * <p>取钥匙有两种来源：绑定里显式写了 {@code user_api_key_id} 就用它；
+     * 没写（用户自建模型时常见的宽松绑定）就按供应商取该用户最近一把 ACTIVE 的钥匙。
      */
-    private String resolveByokKey(Long tenantId, Long userId, AgentModelConfig config) {
+    private ByokCredential resolveByokKey(Long tenantId, Long userId,
+                                          AgentModelConfig config, ModelDefinition definition) {
         if (!secretCipher.isConfigured()) {
             throw new BizException(ErrorCode.BYOK_NOT_ENABLED,
                     "服务端未配置 AES_MASTER_KEY，自带 Key 功能不可用");
         }
         Long keyId = config.getUserApiKeyId();
-        if (keyId == null) {
-            // 理论上 ck_agent_model_byok 挡住了，这里是防御：配置被人绕过时不静默降级
-            throw new BizException(ErrorCode.APIKEY_NOT_FOUND, "该 Agent 未绑定有效的 API Key");
-        }
-        UserApiKey key = userApiKeyMapper.findOwned(keyId, tenantId, userId);
-        if (key == null) {
-            throw new BizException(ErrorCode.APIKEY_NOT_FOUND);
+        UserApiKey key;
+        if (keyId != null) {
+            key = userApiKeyMapper.findOwned(keyId, tenantId, userId);
+            if (key == null) {
+                throw new BizException(ErrorCode.APIKEY_NOT_FOUND);
+            }
+            // 绑定里的 key 与模型供应商必须匹配：拿 A 供应商的钥匙去调 B 的地址，
+            // 结果只会是上游 401（或更糟——把钥匙泄露给了 B）
+            if (key.getProviderId() != null && definition.getProviderId() != null
+                    && !key.getProviderId().equals(definition.getProviderId())) {
+                throw new BizException(ErrorCode.APIKEY_INVALID,
+                        "该 Agent 绑定的 Key 与模型供应商不匹配，请重新选择 Key");
+            }
+        } else {
+            key = userApiKeyMapper.findLatestUsableByProvider(tenantId, userId, definition.getProviderId());
+            if (key == null) {
+                throw new BizException(ErrorCode.APIKEY_NOT_FOUND,
+                        "该模型需要你自己的 API Key，请先在「我的 → API Key」添加");
+            }
         }
         if (!key.isUsable()) {
             throw new BizException(ErrorCode.APIKEY_INVALID,
                     "该 API Key 状态为 " + key.getStatus() + "，请重新验证");
         }
+        String plaintext;
         try {
-            return secretCipher.decrypt(key.getEncryptedKey());
+            plaintext = secretCipher.decrypt(key.getEncryptedKey());
         } catch (RuntimeException e) {
             // 不把异常原文给用户：可能是主密钥轮换过，用户无从处理
             log.error("解密用户 Key 失败 keyId={} tenantId={}：{}",
-                    keyId, tenantId, e.getMessage());
+                    key.getId(), tenantId, e.getMessage());
             throw new BizException(ErrorCode.APIKEY_INVALID, "API Key 无法解密，请重新添加");
         }
+        return new ByokCredential(plaintext, key.getBaseUrl(), key.getProtocol());
     }
 
     /**

@@ -271,6 +271,8 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/knowledge/spaces", "user.read");
         m.put("POST /api/v1/knowledge/spaces", "user.write");
         m.put("GET /api/v1/me", "user.read");
+        m.put("GET /api/v1/me/models", "user.read");
+        m.put("POST /api/v1/me/models", "user.write");
         m.put("PATCH /api/v1/me/profile", "user.write");
         m.put("GET /api/v1/me/settings", "user.read");
         m.put("PATCH /api/v1/me/settings", "user.write");
@@ -347,6 +349,7 @@ public final class RateLimitPolicies {
         m.put("GET /api/v1/knowledge/spaces/*", "user.read");
         m.put("DELETE /api/v1/knowledge/spaces/*", "user.write");
         m.put("GET /api/v1/knowledge/spaces/*/documents", "user.read");
+        m.put("DELETE /api/v1/me/models/*", "user.write");
         m.put("GET /api/v1/media/*", "user.read");
         m.put("DELETE /api/v1/media/*", "user.write");
         m.put("GET /api/v1/media/*/analysis", "user.read");

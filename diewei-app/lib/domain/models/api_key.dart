@@ -17,6 +17,8 @@ class ApiKeyEntry {
     this.keyAlias,
     this.lastVerifiedAt,
     this.verifyError,
+    this.baseUrl,
+    this.protocol,
     this.createdAt,
   });
 
@@ -28,6 +30,8 @@ class ApiKeyEntry {
         keyAlias: json['keyAlias'] as String?,
         lastVerifiedAt: _time(json['lastVerifiedAt']),
         verifyError: json['verifyError'] as String?,
+        baseUrl: json['baseUrl'] as String?,
+        protocol: json['protocol'] as String?,
         createdAt: _time(json['createdAt']),
       );
 
@@ -47,6 +51,15 @@ class ApiKeyEntry {
 
   /// 上次验证失败的原因（已截断到 200 字）。
   final String? verifyError;
+
+  /// 自定义 OpenAI 兼容服务的根地址；为空表示用的是平台预置供应商。
+  final String? baseUrl;
+
+  /// 自定义服务的协议（当前只有 OPENAI_COMPATIBLE）。
+  final String? protocol;
+
+  bool get isCustom =>
+      (baseUrl != null && baseUrl!.trim().isNotEmpty) || providerCode == 'custom-byok';
 
   final DateTime? createdAt;
 
@@ -160,4 +173,77 @@ DateTime? _time(Object? raw) {
     return DateTime.tryParse(raw);
   }
   return null;
+}
+
+
+/// 一个「我的模型」：平台模型（custom=false）或用户自建模型（custom=true）。
+///
+/// 对齐 `UserModelService.UserModelView`。自建模型价格记 0，不走平台计费，
+/// 调用时用用户自己的 Key（D-168）。
+class UserModelEntry {
+  const UserModelEntry({
+    required this.id,
+    required this.code,
+    required this.displayName,
+    required this.modelType,
+    required this.custom,
+    required this.isDefault,
+    required this.status,
+    this.upstreamName,
+    this.contextWindow,
+    this.maxOutputTokens,
+  });
+
+  factory UserModelEntry.fromJson(Map<String, dynamic> json) => UserModelEntry(
+        id: _int(json['id']),
+        code: json['code'] as String? ?? '',
+        displayName: json['displayName'] as String? ?? '',
+        modelType: json['modelType'] as String? ?? 'CHAT',
+        custom: json['custom'] == true,
+        isDefault: json['isDefault'] == true,
+        status: json['status'] as String? ?? 'ENABLED',
+        upstreamName: json['upstreamName'] as String?,
+        contextWindow: json['contextWindow'] is int ? json['contextWindow'] as int : null,
+        maxOutputTokens: json['maxOutputTokens'] is int ? json['maxOutputTokens'] as int : null,
+      );
+
+  final int id;
+  final String code;
+  final String displayName;
+  final String modelType;
+  final bool custom;
+  final bool isDefault;
+  final String status;
+  final String? upstreamName;
+  final int? contextWindow;
+  final int? maxOutputTokens;
+
+  String get typeLabel => switch (modelType.toUpperCase()) {
+        'CHAT' => '对话',
+        'EMBEDDING' => '向量',
+        'VISION' => '视觉',
+        'ASR' => '语音识别',
+        'TTS' => '语音合成',
+        _ => modelType,
+      };
+}
+
+/// `GET /me/models` 的响应。
+class UserModelList {
+  const UserModelList(this.items);
+
+  factory UserModelList.fromJson(Object? json) {
+    if (json is Map<String, dynamic>) {
+      final raw = json['items'];
+      if (raw is List) {
+        return UserModelList(raw
+            .whereType<Map<String, dynamic>>()
+            .map(UserModelEntry.fromJson)
+            .toList(growable: false));
+      }
+    }
+    return const UserModelList([]);
+  }
+
+  final List<UserModelEntry> items;
 }

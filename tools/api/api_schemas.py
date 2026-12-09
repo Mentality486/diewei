@@ -976,21 +976,45 @@ add(O("ApiKeyDto", "用户 API Key（**永不返回明文**）", [
     F("status", "string", "校验状态", enum=["UNVERIFIED", "VERIFIED", "INVALID"]),
     F("lastVerifiedAt", "string", "最后验证时间", fmt="date-time", req=False, nullable=True),
     F("verifyError", "string", "验证失败原因（脱敏）", req=False, nullable=True),
+    F("baseUrl", "string", "自定义服务地址（仅自定义 Key 有值）", req=False, nullable=True),
+    F("protocol", "string", "自定义服务协议（仅自定义 Key 有值）", req=False, nullable=True),
     F("createdAt", "string", "创建时间", fmt="date-time"),
 ]))
 add(O("ApiKeyList", "API Key 列表", [
     F("items", "array", "Key", items="ApiKeyDto"),
 ]))
 add(O("ApiKeyCreateRequest", "添加 API Key", [
-    F("provider", "string", "供应商 code，如 openai / anthropic"),
+    F("provider", "string", "供应商 code，如 openai / anthropic；填了 baseUrl 走自定义服务时可省略", req=False, max=32),
     F("apiKey", "string", "明文 Key（服务端 AES-GCM 加密后存储，明文不落库、不进日志）", fmt="password"),
     F("label", "string", "别名，≤64", req=False, max=64),
+    F("baseUrl", "string", "自定义 OpenAI 兼容服务根地址（如 https://api.example.com/v1）；非空即自定义服务", req=False, max=500),
 ]))
 add(O("ApiKeyTestResult", "Key 连通性测试结果", [
     F("status", "string", "校验结果", enum=["VERIFIED", "INVALID", "UNREACHABLE"]),
     F("latencyMs", "int32", "上游往返耗时（毫秒）", req=False),
     F("models", "array", "上游返回的可用模型 code", items="string", req=False),
     F("message", "string", "结果说明（成功/无效/不可达）", req=False),
+]))
+add(O("UserModelDto", "用户可见模型（平台模型或自定义模型）", [
+    F("id", "int64", "模型 ID"),
+    F("code", "string", "模型标识（客户端用）"),
+    F("displayName", "string", "显示名称"),
+    F("modelType", "string", "类型", enum=["CHAT", "EMBEDDING", "ASR", "TTS", "VISION"]),
+    F("upstreamName", "string", "上游真实模型名", req=False, nullable=True),
+    F("custom", "boolean", "是否为用户自建模型（可删除）"),
+    F("isDefault", "boolean", "是否该类型默认模型"),
+    F("status", "string", "状态", enum=["ENABLED", "DISABLED", "DEPRECATED"]),
+    F("contextWindow", "int32", "上下文窗口", req=False),
+    F("maxOutputTokens", "int32", "最大输出 token", req=False),
+]))
+add(O("UserModelList", "我的模型列表", [
+    F("items", "array", "模型", items="UserModelDto"),
+]))
+add(O("UserModelCreateRequest", "新建自定义模型", [
+    F("code", "string", "模型标识（仅本人内唯一，如 my-gpt4o）", max=64),
+    F("displayName", "string", "显示名称", max=100),
+    F("modelType", "string", "类型", enum=["CHAT", "EMBEDDING", "ASR", "TTS", "VISION"]),
+    F("upstreamName", "string", "上游真实模型名（留空用 code）", req=False, max=128),
 ]))
 
 # --------------------------------------------------------------------------- #

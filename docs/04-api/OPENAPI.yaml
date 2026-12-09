@@ -941,6 +941,163 @@ paths:
           $ref: '#/components/responses/Error401'
         '409':
           $ref: '#/components/responses/Error409'
+  /api/v1/me/models:
+    get:
+      operationId: get_me_models
+      tags:
+      - 资料
+      summary: 我的模型列表
+      description: 平台可用模型 + 用户自建的自定义模型。custom=true 表示用户自建（可删除）。
+      security:
+      - userAuth: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/UserModelList'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/Error401'
+    post:
+      operationId: post_me_models
+      tags:
+      - 资料
+      summary: 新建自定义模型
+      description: 需要已配置自定义服务 Key（baseUrl + Key）。创建后可在 Agent 设置中按用途绑定，对话/摘要/记忆抽取/向量化都会用你自己的 Key 调用（D-168）。价格记 0，不走平台计费。
+      security:
+      - userAuth: []
+      parameters:
+      - $ref: '#/components/parameters/X-Request-Id'
+      requestBody:
+        required: true
+        description: 新建自定义模型
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserModelCreateRequest'
+      responses:
+        '201':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    $ref: '#/components/schemas/UserModelDto'
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+  /api/v1/me/models/{id}:
+    delete:
+      operationId: delete_me_models_id
+      tags:
+      - 资料
+      summary: 删除自定义模型
+      description: 仅能删除自己的自定义模型；被 Agent 用途绑定时拒绝并提示先改绑。
+      security:
+      - userAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 资源 ID
+        schema:
+          type: integer
+          format: int64
+      - $ref: '#/components/parameters/X-Request-Id'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            X-Request-Id:
+              description: 请求追踪 ID
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - timestamp
+                properties:
+                  code:
+                    type: string
+                    example: '0'
+                  message:
+                    type: string
+                    example: 成功
+                  data:
+                    type: object
+                    nullable: true
+                    description: 无数据（恒为 null）
+                  requestId:
+                    type: string
+                  timestamp:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '409':
+          $ref: '#/components/responses/Error409'
   /api/v1/devices:
     post:
       operationId: post_devices
@@ -5400,7 +5557,7 @@ paths:
       tags:
       - BYOK
       summary: 添加 API Key
-      description: 格式预校验 → AES-GCM 加密（主密钥来自环境变量 AES_MASTER_KEY，不落库）→ 存 cipher_text + key_last4，status=UNVERIFIED。**明文只在内存中出现一次**；审计只记 key_hint。套餐不含 BYOK 时返回 1612。
+      description: 格式预校验 → AES-GCM 加密（主密钥来自环境变量 AES_MASTER_KEY，不落库）→ 存 cipher_text + key_last4，status=UNVERIFIED。**明文只在内存中出现一次**；审计只记 key_hint。套餐不含 BYOK 时返回 1612。**baseUrl 非空**时按「自定义 OpenAI 兼容服务」保存（供应商 custom-byok），provider 可省略；此后用户自建模型的调用都走这个地址与这把钥匙（D-168）。
       security:
       - userAuth: []
       parameters:
@@ -13556,6 +13713,14 @@ components:
           type: string
           nullable: true
           description: 验证失败原因（脱敏）
+        baseUrl:
+          type: string
+          nullable: true
+          description: 自定义服务地址（仅自定义 Key 有值）
+        protocol:
+          type: string
+          nullable: true
+          description: 自定义服务协议（仅自定义 Key 有值）
         createdAt:
           type: string
           format: date-time
@@ -13584,7 +13749,8 @@ components:
       properties:
         provider:
           type: string
-          description: 供应商 code，如 openai / anthropic
+          maxLength: 32
+          description: 供应商 code，如 openai / anthropic；填了 baseUrl 走自定义服务时可省略
         apiKey:
           type: string
           format: password
@@ -13593,8 +13759,11 @@ components:
           type: string
           maxLength: 64
           description: 别名，≤64
+        baseUrl:
+          type: string
+          maxLength: 500
+          description: 自定义 OpenAI 兼容服务根地址（如 https://api.example.com/v1）；非空即自定义服务
       required:
-      - provider
       - apiKey
     ApiKeyTestResult:
       type: object
@@ -13621,6 +13790,102 @@ components:
           description: 结果说明（成功/无效/不可达）
       required:
       - status
+    UserModelDto:
+      type: object
+      description: 用户可见模型（平台模型或自定义模型）
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: 模型 ID
+        code:
+          type: string
+          description: 模型标识（客户端用）
+        displayName:
+          type: string
+          description: 显示名称
+        modelType:
+          type: string
+          enum:
+          - CHAT
+          - EMBEDDING
+          - ASR
+          - TTS
+          - VISION
+          description: 类型
+        upstreamName:
+          type: string
+          nullable: true
+          description: 上游真实模型名
+        custom:
+          type: boolean
+          description: 是否为用户自建模型（可删除）
+        isDefault:
+          type: boolean
+          description: 是否该类型默认模型
+        status:
+          type: string
+          enum:
+          - ENABLED
+          - DISABLED
+          - DEPRECATED
+          description: 状态
+        contextWindow:
+          type: integer
+          format: int32
+          description: 上下文窗口
+        maxOutputTokens:
+          type: integer
+          format: int32
+          description: 最大输出 token
+      required:
+      - id
+      - code
+      - displayName
+      - modelType
+      - custom
+      - isDefault
+      - status
+    UserModelList:
+      type: object
+      description: 我的模型列表
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserModelDto'
+          description: 模型
+      required:
+      - items
+    UserModelCreateRequest:
+      type: object
+      description: 新建自定义模型
+      properties:
+        code:
+          type: string
+          maxLength: 64
+          description: 模型标识（仅本人内唯一，如 my-gpt4o）
+        displayName:
+          type: string
+          maxLength: 100
+          description: 显示名称
+        modelType:
+          type: string
+          enum:
+          - CHAT
+          - EMBEDDING
+          - ASR
+          - TTS
+          - VISION
+          description: 类型
+        upstreamName:
+          type: string
+          maxLength: 128
+          description: 上游真实模型名（留空用 code）
+      required:
+      - code
+      - displayName
+      - modelType
     QuotaAccountDto:
       type: object
       description: 额度账户（quota_account）

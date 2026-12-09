@@ -107,4 +107,12 @@ public interface AgentModelConfigMapper extends BaseMapper<AgentModelConfig> {
     int detachApiKey(@Param("tenantId") Long tenantId,
                      @Param("userApiKeyId") Long userApiKeyId,
                      @Param("now") java.time.Instant now);
+
+    /** 该模型被多少个 Agent 用途绑定（删除用户自建模型前要先挡一下）。 */
+    @org.apache.ibatis.annotations.Select("""
+            SELECT count(*) FROM agent_model_config
+            WHERE model_id = #{modelId}
+              AND deleted_at IS NULL
+            """)
+    long countByModelId(@Param("modelId") Long modelId);
 }

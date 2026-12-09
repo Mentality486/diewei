@@ -6,7 +6,9 @@ import com.diewei.domain.model.model.ModelWithProviderRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -312,4 +314,56 @@ public interface ModelDefinitionMapper extends BaseMapper<ModelDefinition> {
             + "ORDER BY d.id ASC "
             + "</script>")
     List<ModelWithProviderRow> listWithProviderByIds(@Param("ids") List<Long> ids);
+
+    // ------------------------------------------------------------------
+    // 第 9.x 批（个人自定义模型，D-168）新增。上面已有的方法一律不改。
+    // ------------------------------------------------------------------
+
+    /**
+     * 按 code 查对该用户可用的模型：平台模型 或 自己建的自定义模型。
+     *
+     * <p>平台优先（{@code ORDER BY is_platform DESC}）：同一个 code 用户自建过，
+     * 但平台也有，选平台的——平台的 Key 一定有，用户自己的 Key 未必还有效。
+     */
+    @Select("""
+            SELECT * FROM model_definition
+            WHERE code = #{code}
+              AND model_type = #{modelType}
+              AND status = 'ENABLED'
+              AND deleted_at IS NULL
+              AND (is_platform = TRUE OR owner_user_id = #{userId})
+            ORDER BY is_platform DESC, id
+            LIMIT 1
+            """)
+    ModelDefinition findEnabledByCodeForUser(@Param("code") String code,
+                                             @Param("modelType") String modelType,
+                                             @Param("userId") Long userId);
+
+    /** 该用户可见的模型：平台模型 + 自己建的自定义模型。 */
+    @Select("""
+            SELECT * FROM model_definition
+            WHERE status = 'ENABLED'
+              AND deleted_at IS NULL
+              AND (is_platform = TRUE OR owner_user_id = #{userId})
+            ORDER BY is_platform DESC, model_type, sort_order, id
+            """)
+    List<ModelDefinition> listForUser(@Param("userId") Long userId);
+
+    /**
+     * 软删用户自建模型（只删自己的）。
+     *
+     * <p>显式写 {@code deleted_at} 而不是走 {@code updateById}：{@code @TableLogic}
+     * 列在 {@code updateById} 里会被静默忽略（D-112 的老坑）。
+     */
+    @Update("""
+            UPDATE model_definition
+               SET deleted_at = #{now},
+                   updated_at = #{now}
+             WHERE id = #{id}
+               AND owner_user_id = #{userId}
+               AND deleted_at IS NULL
+            """)
+    int softDeleteOwn(@Param("id") Long id,
+                      @Param("userId") Long userId,
+                      @Param("now") Instant now);
 }

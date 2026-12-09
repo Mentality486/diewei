@@ -285,6 +285,18 @@ add(
        "只传要改的字段。memoryConfirmThreshold 影响记忆自动保存策略（FR-MEM-03）。",
        "USER", body="UserSettingUpdateRequest", resp="UserSettingDto",
        errors=["1001", "1002", "1604"], rate="user.write", tags=["资料"]),
+    _e(C, "GET", "/api/v1/me/models", "我的模型列表",
+       "平台可用模型 + 用户自建的自定义模型。custom=true 表示用户自建（可删除）。",
+       "USER", resp="UserModelList", errors=["1002"], rate="user.read", tags=["资料"]),
+    _e(C, "POST", "/api/v1/me/models", "新建自定义模型",
+       "需要已配置自定义服务 Key（baseUrl + Key）。创建后可在 Agent 设置中按用途绑定，"
+       "对话/摘要/记忆抽取/向量化都会用你自己的 Key 调用（D-168）。价格记 0，不走平台计费。",
+       "USER", body="UserModelCreateRequest", resp="UserModelDto", status=201,
+       errors=["1001", "1002", "1604", "1612"], rate="user.write", tags=["资料"]),
+    _e(C, "DELETE", "/api/v1/me/models/{id}", "删除自定义模型",
+       "仅能删除自己的自定义模型；被 Agent 用途绑定时拒绝并提示先改绑。",
+       "USER", resp=None, errors=["1604", "1001", "1002"],
+       path_params=[P_ID], rate="user.write", tags=["资料"]),
 )
 
 # =========================================================================== #
@@ -835,7 +847,9 @@ add(
     _e(C, "POST", "/api/v1/api-keys", "添加 API Key",
        "格式预校验 → AES-GCM 加密（主密钥来自环境变量 AES_MASTER_KEY，不落库）→ "
        "存 cipher_text + key_last4，status=UNVERIFIED。**明文只在内存中出现一次**；"
-       "审计只记 key_hint。套餐不含 BYOK 时返回 1612。",
+       "审计只记 key_hint。套餐不含 BYOK 时返回 1612。"
+       "**baseUrl 非空**时按「自定义 OpenAI 兼容服务」保存（供应商 custom-byok），"
+       "provider 可省略；此后用户自建模型的调用都走这个地址与这把钥匙（D-168）。",
        "USER", body="ApiKeyCreateRequest", resp="ApiKeyDto", status=201,
        errors=["1612", "1608", "1610", "1001", "1003", "1002"],
        idem="同 provider 下 key 指纹唯一（1608）", rate="user.write", tags=["BYOK"]),
