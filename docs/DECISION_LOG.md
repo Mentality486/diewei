@@ -1842,3 +1842,22 @@
 **验证**：`flutter analyze lib test` → No issues；`flutter test` → 16 passed / 1 skipped；`flutter build web --release` → ✓ Built（EXIT=0）。
 
 **限制 / 未做**：diff 为维度级而非逐字；成长页不自带「编辑人格」（在 Agent 设置页）。
+
+---
+
+## D-172 记忆冲突页接「合并(MERGE)」+ 待确认卡片显示类型与可信度
+
+**背景**：用户 m10051「继续」。打磨记忆页时发现：后端 `MemoryConfirmService` 明确支持三种裁决 `KEEP_EXISTING`/`TAKE_INCOMING`/`MERGE`（`requireDecision` 校验，MERGE 时 `correctedValue` 必填，合并结果落在「既有那条」上，见 `MemoryConfirmService.java:321-346/418-434`），而 App 冲突卡片只暴露前两种，`onResolve` 的 `corrected` 形参自始至终传 `null`——**能力已存在但前端未接**。
+
+**决策 / 改动**（`diewei-app/lib/features/memory/memory_tab.dart`）：
+1. **接合并**：`_ConflictCard` 增加「两句都对，合并成一条」`TextButton.icon` → `_merge()` 弹 `AlertDialog`（TextField 预填 `existing.content`+`incoming.content`、可编辑、maxLength 1000）→ `_resolve(conflict.existing.memoryId, 'MERGE', corrected: text)`。`_resolve` 增加 `{String? corrected}` 并透传给 `widget.onResolve`。
+   - winner 取 `existing.memoryId` 的依据：后端 MERGE 分支把合并内容写到「既有那条」（新说法无归属行）。
+2. **待确认卡片补信息**：`_PendingCard` 内容下方加「<类型> · 可信度 <定性>」，取 `memory.typeLabel` + `memory.confidenceLabel`（0.9+/0.7+/0.5+/其余 四档文案），帮助用户在「记住 / 不用记」前判断可信度。
+
+**理由**：优先把后端已有、前端漏接的能力补齐（真实功能缺口），并给决策所需的最小信息（类型+可信度定性）。
+
+**验证**：`flutter analyze lib/features/memory/memory_tab.dart` → No issues；`flutter test` → 16 passed / 1 skipped；`flutter build web --release` → ✓ Built（EXIT=0）。
+
+**门禁说明**：全量 analyze 此轮有 1 条 `unused_import`（auth/login_page.dart:10）来自并行会话在改的 auth 文件，非本批引入。
+
+**限制 / 未做**：无批量确认/忽略；冲突未标两侧时间戳。
